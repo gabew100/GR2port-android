@@ -20,7 +20,7 @@ on:
       version_code:
         description: Increasing Android version code
         type: string
-        default: '2'
+        default: '3'
 
 permissions:
   contents: read

@@ -160,6 +160,8 @@ def main():
 
         unaligned = work / "unaligned.apk"
         aligned = work / "aligned.apk"
+        resources = work / "resources.zip"
+        run(aapt, "compile", "--dir", app / "res", "-o", resources)
         manifest = work / "AndroidManifest.xml"
         android_ns = "http://schemas.android.com/apk/res/android"
         ElementTree.register_namespace("android", android_ns)
@@ -170,7 +172,7 @@ def main():
         if args.unsigned_release:
             root.find("application").set(f"{{{android_ns}}}debuggable", "false")
         manifest_tree.write(manifest, encoding="utf-8", xml_declaration=True)
-        run(aapt, "link", "-I", platform, "--manifest", manifest, "-o", unaligned)
+        run(aapt, "link", "-I", platform, "--manifest", manifest, "-o", unaligned, resources)
         with ZipFile(unaligned, "a", compression=ZIP_STORED) as apk:
             apk.write(work / "classes.dex", "classes.dex")
             apk.write(app / "ps4-pkg-tool-license.txt", "assets/licenses/ps4-pkg-tool.txt")

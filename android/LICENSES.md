@@ -14,7 +14,7 @@ GR2port is GPL-2.0-or-later. The public alpha is intended to contain no game dum
 | GSR 2 | Qualcomm Innovation Center BSD-style notice in `android/app/gsr2-license.txt`. |
 | Other libraries and fonts | Pinned `externals/` and `third_party/` sources and their license notices; Android NDK r30 toolchain notices. |
 
-The APK's `assets/licenses/` directory contains the dependency notices, including `REUSE.toml` attribution for embedded fonts and shadPS4 icons and trophy sounds, the original Turnip notices, and Android NDK toolchain notices. The alpha APK uses the Android system launcher icon. It omits the desktop Gravity Rush 2 artwork. The Android build excludes FDK AAC.
+The APK's `assets/licenses/` directory contains the dependency notices, including `REUSE.toml` attribution for embedded fonts and shadPS4 icons and trophy sounds, the original Turnip notices, and Android NDK toolchain notices. The alpha APK uses the original Android Gravity Rush 2 launcher icon. The Android build excludes FDK AAC.
 
 ## Corresponding source
 
