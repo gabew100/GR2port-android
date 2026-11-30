@@ -133,8 +133,9 @@ def main():
         controller.write_bytes(controller.read_bytes().replace(b"\r\n", b"\n"))
         # Keep git apply from filtering patch paths against the enclosing worktree.
         patch_env = env | {"GIT_CEILING_DIRECTORIES": str(work.resolve())}
-        subprocess.run(("git", "apply", "--no-index", controller_patch), cwd=sdl_sources,
-                       env=patch_env, check=True)
+        patch = controller_patch.read_bytes().replace(b"\r\n", b"\n")
+        subprocess.run(("git", "apply", "--no-index", "-"), cwd=sdl_sources,
+                       input=patch, env=patch_env, check=True)
         java = sorted(sdl_sources.rglob("*.java")) + sorted((app / "java").rglob("*.java"))
         classes = work / "classes"
         classes.mkdir()

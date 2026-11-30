@@ -206,7 +206,8 @@ jobs:
           GR2_KEYSTORE_B64: ${{ secrets.GR2_ANDROID_KEYSTORE_B64 }}
           GR2_SIGN_PASSWORD: ${{ secrets.GR2_ANDROID_KEYSTORE_PASSWORD }}
         run: |
-          test -n "$GR2_KEYSTORE_B64" && test -n "$GR2_SIGN_PASSWORD"
+          test -n "$GR2_KEYSTORE_B64"
+          test -n "$GR2_SIGN_PASSWORD"
           umask 077
           keystore=$(mktemp "$RUNNER_TEMP/gr2-release.XXXXXX")
           trap 'rm -f "$keystore"' EXIT
