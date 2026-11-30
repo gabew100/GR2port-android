@@ -128,6 +128,7 @@ public:
         return m_gyro.load(std::memory_order_relaxed);
     }
     void SetBuiltinGyro(bool enabled);
+    void SetTouchscreenSlide(bool held);
 #endif
 
     float gyro_buf[3] = {0.0f, 0.0f, 0.0f}, accel_buf[3] = {0.0f, 9.81f, 0.0f};
@@ -136,6 +137,7 @@ public:
 
 private:
     // m_state_mutex must be held by the caller.
+    State SnapshotLocked() const;
     void PushStateLocked(u64 timestamp = 0);
     void UpdateOrientationLocked(u64 timestamp);
     void ApplySyntheticMotionLocked(u64 timestamp);
@@ -148,6 +150,7 @@ private:
     std::atomic<bool> m_gyro{};
 #ifdef __ANDROID__
     std::atomic<bool> m_builtin_gyro{};
+    bool m_touchscreen_slide{};
 #endif
     bool m_shake_held{};
     u64 m_shake_start{};

@@ -77,7 +77,7 @@ You can also stage an extracted base game and update using ADB and the Python st
 
 With no physical gamepad connected, the game displays a translucent touchscreen controller with both analog sticks, L3/R3, directional and face buttons, shoulder buttons, triggers, Options and a two-finger touchpad. Multi-touch lets you move the sticks while holding other buttons.
 
-When a connected gamepad has no built-in touchpad, the gameplay touchscreen acts as the PS4 touchpad. Tap to click, hold for a sustained click, or swipe for touch gestures. With Type A controls, swipe up to switch to Lunar style or down to switch to Jupiter style after unlocking them. On the Thor, use the top screen for these gestures. A four-finger tap toggles the companion. With the touchscreen controller visible, tap outside its buttons for that shortcut.
+When a connected gamepad has no built-in touchpad, the gameplay touchscreen acts as the PS4 touchpad. Tap to click when the game prompts for a boss finisher, or hold for a sustained click. With Type A controls, swipe up for Lunar or down for Jupiter after unlocking them. With Types B–E, swipe to dodge. Hold both lower corners to start Gravity Slide and lift either thumb to release it. On the Thor, use the top screen for these gestures. A four-finger tap toggles the companion. With the touchscreen controller visible, tap outside its buttons for that shortcut.
 
 ## Mobile graphics presets
 

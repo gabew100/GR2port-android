@@ -163,7 +163,9 @@ Player one can use the Android device's built-in gyro and accelerometer when the
 
 When no physical gamepad is connected, the game displays a translucent touchscreen controller with both analog sticks, L3/R3, directional and face buttons, shoulders, triggers, Options, and a two-finger touchpad. Drag the sticks or touchpad and hold buttons together using multiple fingers. Touching the overlay's pad also presses its click button.
 
-With a controller that lacks a built-in touchpad, the gameplay touchscreen acts as the PS4 touchpad. On Thor this is the top screen. Tap to click, hold for a sustained click, or swipe for touch gestures. With Type A controls, swipe up for Lunar and down for Jupiter after unlocking them. A four-finger tap still toggles the companion. When the touchscreen controller is visible, use an area outside its buttons for that shortcut.
+With a controller that lacks a built-in touchpad, the gameplay touchscreen acts as the PS4 touchpad. On Thor this is the top screen. Tap to click when the game prompts for a boss finisher, or hold for a sustained click. With Type A controls, swipe up for Lunar or down for Jupiter after unlocking them. With Types B–E, swipe to dodge.
+
+Hold the two lower corners of the same screen to press L2 for Gravity Slide. The gesture waits about 350 ms from the first touch so a four-finger tap can still toggle the companion. Lifting either thumb or moving it out of its corner releases the gesture. Steer with the game's usual slide controls. When the touchscreen controller is visible, use its L2 button to slide and tap outside its buttons for the companion shortcut.
 
 With GR2port in the foreground and the built-in controller in Xbox mode, use the Thor's serial from `adb devices -l`. Run these commands from the repository root:
 

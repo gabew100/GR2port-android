@@ -8,6 +8,7 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.os.SystemClock;
 import android.util.SparseArray;
 import android.view.DisplayCutout;
 import android.view.MotionEvent;
@@ -21,8 +22,9 @@ final class TouchControls extends View {
             DOWN = 5, LEFT = 6, L2 = 7, R2 = 8, L1 = 9, R1 = 10,
             TRIANGLE = 11, CIRCLE = 12, CROSS = 13, SQUARE = 14, TOUCH_CLICK = 15,
             LEFT_STICK = 16, RIGHT_STICK = 17, TOUCH_FIRST = 18, TOUCH_SECOND = 19,
-            DPAD = 20;
+            DPAD = 20, GRAVITY_SLIDE = 21;
     private static final int TAP_CLICK_MS = 100;
+    private static final float SLIDE_CORNER_FRACTION = .2f;
     private static native void nativeInput(int control, int x, int y, boolean down,
                                            boolean touchpadOnly);
 
@@ -50,13 +52,18 @@ final class TouchControls extends View {
     private int touchCount;
     private int insetLeft, insetTop, insetRight, insetBottom;
     private boolean touchpadOnly;
-    private boolean tapEligible, touchpadClickHeld;
+    private boolean tapEligible, touchpadClickHeld, slideHeld;
+    private RectF slideBounds;
     private float tapX, tapY;
     private final Runnable pressTouchpad = () -> {
         touchpadClickHeld = true;
         sendInput(TOUCH_CLICK, 0, 0, true);
     };
     private final Runnable releaseTap = this::releaseAll;
+    private final Runnable pressSlide = () -> {
+        slideHeld = true;
+        sendInput(GRAVITY_SLIDE, 0, 0, true);
+    };
 
     TouchControls(Context context) {
         super(context);
@@ -262,6 +269,8 @@ final class TouchControls extends View {
     void releaseAll() {
         removeCallbacks(releaseTap);
         cancelTap();
+        stopSlide();
+        slideBounds = null;
         for (int i = 0; i < fingers.size(); i++) release(fingers.valueAt(i));
         fingers.clear();
         invalidate();
@@ -270,6 +279,48 @@ final class TouchControls extends View {
     private void cancelTap() {
         tapEligible = false;
         removeCallbacks(pressTouchpad);
+    }
+
+    private static int slideCorner(RectF bounds, float x, float y) {
+        if (!bounds.contains(x, y) || y < bounds.bottom - bounds.height() * SLIDE_CORNER_FRACTION) {
+            return 0;
+        }
+        float edge = bounds.width() * SLIDE_CORNER_FRACTION;
+        if (x < bounds.left + edge) return -1;
+        return x >= bounds.right - edge ? 1 : 0;
+    }
+
+    private static boolean inSlideCorners(MotionEvent event, RectF bounds) {
+        if (event.getPointerCount() != 2) return false;
+        int first = slideCorner(bounds, event.getX(0), event.getY(0));
+        return first != 0 && first == -slideCorner(bounds, event.getX(1), event.getY(1));
+    }
+
+    private boolean beginSlide(MotionEvent event, int secondIndex) {
+        if (!touchpadOnly || !tapEligible || touchpadClickHeld || event.getPointerCount() != 2
+                || event.getToolType(secondIndex) != MotionEvent.TOOL_TYPE_FINGER
+                || (event.getFlags() & MotionEvent.FLAG_CANCELED) != 0) return false;
+        int firstIndex = 1 - secondIndex;
+        Control first = fingers.get(event.getPointerId(firstIndex));
+        if (first == null || !inSlideCorners(event, first.bounds)
+                || slideCorner(first.bounds, tapX, tapY) !=
+                        slideCorner(first.bounds, event.getX(firstIndex), event.getY(firstIndex))) {
+            return false;
+        }
+        releaseAll();
+        slideBounds = first.bounds;
+        // A four-finger companion tap can start with the same two corners.
+        long deadline = event.getDownTime() + FourFingerTap.MAX_TAP_MS + 1;
+        postDelayed(pressSlide, Math.max(0, deadline - SystemClock.uptimeMillis()));
+        return true;
+    }
+
+    private void stopSlide() {
+        removeCallbacks(pressSlide);
+        if (slideHeld) {
+            slideHeld = false;
+            sendInput(GRAVITY_SLIDE, 0, 0, false);
+        }
     }
 
     private void updateTap(MotionEvent event) {
@@ -289,10 +340,22 @@ final class TouchControls extends View {
 
     @Override public boolean onTouchEvent(MotionEvent event) {
         int action = event.getActionMasked(), index = event.getActionIndex();
+        if (slideBounds != null && action != MotionEvent.ACTION_DOWN) {
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                releaseAll();
+            } else if (action != MotionEvent.ACTION_MOVE || !inSlideCorners(event, slideBounds)
+                    || (event.getFlags() & MotionEvent.FLAG_CANCELED) != 0) {
+                stopSlide();
+            }
+            return true;
+        }
         if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
             boolean first = action == MotionEvent.ACTION_DOWN;
             if (first) releaseAll();
-            else cancelTap();
+            else {
+                if (beginSlide(event, index)) return true;
+                cancelTap();
+            }
             if (touchpadOnly && event.getToolType(index) != MotionEvent.TOOL_TYPE_FINGER) return !first;
             Control c = hit(event.getX(index), event.getY(index));
             if (c == null) return action != MotionEvent.ACTION_DOWN;

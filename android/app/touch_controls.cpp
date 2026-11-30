@@ -25,6 +25,7 @@ constexpr int touch_click = 15;
 constexpr int left_stick = 16;
 constexpr int right_stick = 17;
 constexpr int first_touch = 18;
+constexpr int gravity_slide = 21;
 std::atomic<bool> physical_controller_present{};
 std::atomic<bool> physical_controller_needs_touchpad{};
 
@@ -40,6 +41,12 @@ void SDLCALL ApplyInput(void* userdata) {
     const std::unique_ptr<ControlInput> input(static_cast<ControlInput*>(userdata));
     auto* player = (*Common::Singleton<Input::GameControllers>::Instance())[0];
     SDL_Gamepad* pad = player->m_sdl_gamepad;
+    if (input->control == gravity_slide) {
+        if (!input->down || (pad && SDL_GetNumGamepadTouchpads(pad) == 0)) {
+            player->SetTouchscreenSlide(input->down);
+        }
+        return;
+    }
     if (!player->ReadState().connected || (pad != nullptr) != input->touchpad_only) {
         return;
     }
@@ -80,9 +87,11 @@ Java_org_gr2port_android_GameActivity_nativePhysicalControllerPresent(JNIEnv*, j
 extern "C" JNIEXPORT void JNICALL
 Java_org_gr2port_android_TouchControls_nativeInput(JNIEnv*, jclass, jint control, jint x, jint y,
                                                  jboolean down, jboolean touchpad_only) {
-    if (control < 0 || control > first_touch + 1 ||
-        (touchpad_only && control < first_touch && control != touch_click) ||
-        !SDL_WasInit(SDL_INIT_GAMEPAD)) {
+    const bool valid = control == gravity_slide
+                           ? touchpad_only
+                           : control >= 0 && control <= first_touch + 1 &&
+                                 (!touchpad_only || control == touch_click || control >= first_touch);
+    if (!valid || !SDL_WasInit(SDL_INIT_GAMEPAD)) {
         return;
     }
     auto input = std::make_unique<ControlInput>(ControlInput{

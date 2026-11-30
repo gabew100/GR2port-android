@@ -73,7 +73,7 @@ GameController::GameController() : m_states_queue(64) {}
 
 State GameController::ReadState() {
     std::lock_guard lock{m_state_mutex};
-    return m_state;
+    return SnapshotLocked();
 }
 
 int GameController::ReadStates(State* states, int states_num) {
@@ -83,14 +83,14 @@ int GameController::ReadStates(State* states, int states_num) {
     }
 
     if (!m_state.connected) {
-        states[0] = m_state;
+        states[0] = SnapshotLocked();
         return 1;
     }
 
     if (states_num == 1) {
         // Retained history can make a later multi-sample read return up to 64 stale reports, so
         // mixed single- and multi-sample reads require dedicated tests.
-        states[0] = m_state;
+        states[0] = SnapshotLocked();
         return 1;
     }
 
@@ -147,6 +147,13 @@ void GameController::SetBuiltinGyro(bool enabled) {
     std::memcpy(accel_buf, rest, sizeof(accel_buf));
     m_last_orientation_update = 0;
     PushStateLocked();
+}
+
+void GameController::SetTouchscreenSlide(bool held) {
+    std::lock_guard lock{m_state_mutex};
+    if (std::exchange(m_touchscreen_slide, held) != held) {
+        PushStateLocked();
+    }
 }
 #endif
 
@@ -224,6 +231,9 @@ void GameController::DisconnectController() {
     m_states_queue.Clear();
     m_sdl_gamepad = nullptr;
     m_gyro = false;
+#ifdef __ANDROID__
+    m_touchscreen_slide = false;
+#endif
 
     const u8 connected_count = m_state.connected_count;
     m_state = {};
@@ -308,6 +318,19 @@ void GameController::ApplySyntheticMotionLocked(u64 timestamp) {
                             -g * cos_roll * std::sin(m_synthetic_pitch)};
 }
 
+State GameController::SnapshotLocked() const {
+#ifdef __ANDROID__
+    if (m_touchscreen_slide) {
+        // Keep the physical trigger state so it can resume as soon as the gesture ends.
+        State state = m_state;
+        state.OnButton(OrbisPadButtonDataOffset::L2, true);
+        state.axes[std::to_underlying(Axis::TriggerLeft)] = 255;
+        return state;
+    }
+#endif
+    return m_state;
+}
+
 void GameController::PushStateLocked(u64 timestamp) {
     if (timestamp == 0) {
         timestamp = Libraries::Kernel::sceKernelGetProcessTime();
@@ -320,7 +343,7 @@ void GameController::PushStateLocked(u64 timestamp) {
     m_state.time = timestamp;
     m_state.touch_time_since_held_down =
         m_touch_down_timestamp == 0 ? 0 : timestamp - m_touch_down_timestamp;
-    m_states_queue.Push(m_state);
+    m_states_queue.Push(SnapshotLocked());
 }
 
 void GameController::SetLightBarRGB(u8 const r, u8 const g, u8 const b) {
