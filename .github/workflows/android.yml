@@ -133,7 +133,7 @@ jobs:
           echo '256a9ac2a2bf80c215f3c2d2e820cf0ccb74874e20bd28d059c6d2bbebfc7df0  out/uncharted.apk' | sha256sum -c -
           unzip -p out/uncharted.apk lib/arm64-v8a/libvulkan_freedreno.so > out/libvulkan_freedreno.so
           echo 'adef7df9cdaf1d7a768f40a5cbc600821dfa97597ca54d64be4324cb953dd7ed  out/libvulkan_freedreno.so' | sha256sum -c -
-      - name: Package and verify stock and Turnip debug APKs
+      - name: Package and verify Turnip debug APK
         run: |
           tools="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           mkdir -p out/android-app out/artifacts
@@ -142,22 +142,25 @@ jobs:
           if "$tools/llvm-readelf" -d out/android-app/libgr2port.so | grep -F '[libc++_shared.so]'; then
             common+=(--libcxx "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so")
           fi
-          python3 android/scripts/package_game.py "${common[@]}" --output out/android-app/gr2port-stock-debug.apk
           python3 android/scripts/package_game.py "${common[@]}" --turnip-driver out/libvulkan_freedreno.so \
             --hooks-dir out/android-game-configure/adrenotools/src/hook --output out/android-app/gr2port-turnip-debug.apk
           python3 - <<'PY'
           from pathlib import Path
           from zipfile import ZipFile
           licenses = {'assets/licenses/ps4-pkg-tool.txt', 'assets/licenses/GPL-2.0.txt', 'assets/licenses/gsr2.txt'}
-          for apk in Path('out/android-app').glob('*.apk'):
-              with ZipFile(apk) as archive:
-                  assets = {name for name in archive.namelist() if name.startswith('assets/')}
-                  assert assets == licenses, (apk, assets)
-                  assert all(name.startswith('lib/arm64-v8a/') for name in archive.namelist() if name.startswith('lib/'))
+          apk = Path('out/android-app/gr2port-turnip-debug.apk')
+          with ZipFile(apk) as archive:
+              names = set(archive.namelist())
+              assets = {name for name in names if name.startswith('assets/')}
+              assert assets == licenses, (apk, assets)
+              assert all(name.startswith('lib/arm64-v8a/') for name in names if name.startswith('lib/'))
+              required = {'libgr2port.so', 'libgr2_pkg_tool.so', 'libvulkan_freedreno.so',
+                          'libmain_hook.so', 'libfile_redirect_hook.so', 'libgsl_alloc_hook.so', 'libhook_impl.so'}
+              assert {f'lib/arm64-v8a/{name}' for name in required} <= names, apk
           PY
-          cp out/android-app/*.apk out/artifacts/
+          cp out/android-app/gr2port-turnip-debug.apk out/artifacts/
           cp out/android-game-configure/gr2-fex-import-smoke out/artifacts/
-          (cd out/artifacts && sha256sum *.apk gr2-fex-import-smoke > SHA256SUMS)
+          (cd out/artifacts && sha256sum gr2port-turnip-debug.apk gr2-fex-import-smoke > SHA256SUMS)
       - uses: actions/upload-artifact@v7
         with:
           name: gr2port-android-arm64-${{ github.sha }}

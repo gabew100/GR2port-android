@@ -9,9 +9,9 @@ The [ARM64 probe](probe/README.md) checks guest execution and Vulkan without a g
 
 ## GitHub Actions builds
 
-The [Android ARM64 workflow](../.github/workflows/android.yml) builds the pinned host tools, Android dependencies, native game library, import smoke executable and package extractor on Ubuntu. It runs on branch pushes, pull requests and manual dispatches. Download `gr2port-android-arm64-<commit>` from the successful run's Artifacts section. The archive contains stock Vulkan and Turnip debug APKs, the ARM64 import smoke executable and SHA-256 checksums, retained for 14 days.
+The [Android ARM64 workflow](../.github/workflows/android.yml) builds the pinned host tools, Android dependencies, native game library, import smoke executable and package extractor on Ubuntu. It runs on branch pushes, pull requests and manual dispatches. Download `gr2port-android-arm64-<commit>` from the successful run's Artifacts section. The archive contains `gr2port-turnip-debug.apk`, the ARM64 import smoke executable and SHA-256 checksums, retained for 14 days. The initial public alpha will distribute the Turnip APK for compatible Snapdragon/Adreno devices. Developers can still build a stock Vulkan APK locally.
 
-The workflow validates benchmark manifests and checks APK signatures, 16 KiB native library and ZIP alignment, and the absence of game assets. The import smoke executable still needs an ARM64 Android device to run. Each CI run generates its own debug signing key, so upgrading an APK from another run may require uninstalling it first. Back up saves before uninstalling. Both APKs from the same run share a signing key.
+The workflow validates benchmark manifests and checks the APK signature, 16 KiB native library and ZIP alignment, inclusion of the Turnip driver and hooks, and the absence of game assets. The import smoke executable still needs an ARM64 Android device to run. Each CI run generates its own debug signing key, so upgrading an APK from another run may require uninstalling it first. Back up saves before uninstalling. Public releases require a persistent signing key.
 
 On a dual-screen device with **Second Screen Companion** enabled, the **Map** tab opens the game's native map during gameplay. Tap a marker to set a waypoint in the gameplay HUD and see **Waypoint set** on the companion. The district map opens at about 3.91× zoom. Drag to browse, pinch or use **+** and **−** to zoom up to 6.4×, and use **Center on Kat** to resume following. Switch to the **World** map from the heading, or tap a row in the **Quick menu** to run a game map command.
 
@@ -118,7 +118,7 @@ python android/scripts/package_game.py --sdk "$ANDROID_SDK_ROOT" --jdk "$JAVA_HO
     --output out/android-app/gr2port-debug.apk
 ```
 
-For an APK that uses the system Vulkan driver, omit both `--turnip-driver` and `--hooks-dir`. Packaging checks that each native library is AArch64 and has 16 KiB-aligned ELF load segments, then verifies the signed APK and its ZIP alignment. Runtime checks on a 16 KiB device are still pending.
+For a developer APK that uses the system Vulkan driver, omit both `--turnip-driver` and `--hooks-dir`. This remains available for compatibility testing outside the initial alpha. Packaging checks that each native library is AArch64 and has 16 KiB-aligned ELF load segments, then verifies the signed APK and its ZIP alignment. Runtime checks on a 16 KiB device are still pending.
 
 Install the APK and open **GR2port**. On a new install, choose the base game FPKG and matching 1.11 update FPKG from your own dump, then press **Install game**. The app extracts the packages under its external files directory and shows **Play** after validation. Leave space for the extracted files alongside the source packages. File providers that cannot offer direct file access may require a temporary copy of the package being extracted. The importer supports repacked PS4 FPKGs. Official encrypted PlayStation packages are unsupported. The APK contains no game files. Keep the debug signing key and APK under ignored `out/`.
 

@@ -12,6 +12,12 @@ Target the AYN Thor first. The first playable build should install on the device
 
 The ARM64 app has reached gameplay and reloaded a manual save after a cold restart on the AYN Thor. All 29 campaign checkpoint routes are defined. A complete run at 30 FPS with the Steam Deck preset, a continuous playthrough, and runtime verification on a 16 KiB Android device are still pending. The System menu opened during the Episode 4 restart test. The Episode 0 elevator exit still needs an in-game retest.
 
+### Initial public alpha
+
+Ship one Turnip APK for compatible Snapdragon/Adreno devices, with the AYN Thor (Android 13, Adreno 740) as the primary tested device. Keep the stock Vulkan build path for developer testing and future driver selection. Android CI packages the Turnip APK and verifies its bundled driver and hooks. Before publishing, verify the candidate's fresh installation, in-app import, gameplay and save reload on hardware, provision persistent release signing, and review third-party redistribution requirements. Publish the APK with its SHA-256 checksum and known issues. Full campaign completion and consistent 30 FPS remain later milestones.
+
+On November 30, 2026, at `25909a9a` plus Turnip-only workflow changes, `out/actionlint/actionlint.exe .github/workflows/android.yml`, `python -m compileall -q android/scripts` and `git -c core.whitespace=cr-at-eol diff --check` passed. The workflow's new archive checks passed against the previously packaged `out/android-game-configure/gr2port-upstream-sync-debug.apk`, including the Turnip driver and all four hooks. The new hosted build and physical release-candidate checks remain pending.
+
 ### Upstream PC fixes (November 30, 2026)
 
 Imported 13 fixes from upstream `junminlee2004/GR2port` through `9b818de7e10ba369f317512868f79a3cc20f8002` into the Android fork (previous main `0aebbfaf`, imported range `a2073154` through `4315468a`). The cherry-picks retain their original commit references. They cover prompt-pack invalidation, recompiled allocator calls, gyro prompts, Mesa leaf quads, comic aspect ratio, graphics menu scaling, ImGui event threading, sky transitions, localized save dialogs, desktop FSR allocation, Turnip outline render passes, FPS counter sizes and simpler far-shadow indices. The far-shadow import retains Android packed vertices and falls back to the original index allocation if the optional copy cannot fit.
@@ -22,9 +28,9 @@ The full upstream merge has 46 conflicting files. The geometry/tessellation remo
 
 ### Android continuous integration
 
-The [Android ARM64 workflow](.github/workflows/android.yml) defines clean-checkout builds of the stock and Turnip debug APKs, benchmark manifest validation, asset-free packaging checks, 16 KiB ELF and ZIP alignment checks, and signature verification. It also builds the ARM64 import smoke executable for device testing. On November 30, 2026, at `ca144b62` plus CI changes, `actionlint` 1.7.7, `python -m compileall -q android/scripts` and `thor_benchmark.read_manifest` for all 31 manifests passed on Windows. Hosted build completion and physical runtime verification are pending.
+The initial [Android ARM64 workflow](.github/workflows/android.yml) defined clean-checkout builds of the stock and Turnip debug APKs, benchmark manifest validation, asset-free packaging checks, 16 KiB ELF and ZIP alignment checks, and signature verification. It also builds the ARM64 import smoke executable for device testing. On November 30, 2026, at `ca144b62` plus CI changes, `actionlint` 1.7.7, `python -m compileall -q android/scripts` and `thor_benchmark.read_manifest` for all 31 manifests passed on Windows. Physical runtime verification is pending.
 
-Hosted runs at `0aebbfaf` and `909bcc98` failed in SDK setup with `sdkmanager: command not found` (exit 127). The workflow now provisions the Android command-line tools and SDK packages explicitly using the pinned setup-android action. A clean hosted build is still pending.
+Hosted runs at `0aebbfaf` and `909bcc98` failed in SDK setup with `sdkmanager: command not found` (exit 127). The workflow now provisions the Android command-line tools and SDK packages explicitly using the pinned setup-android action. The [hosted run at `25909a9a`](https://github.com/gabew100/GR2port-android/actions/runs/46489413230) passed both APK builds and artifact upload. The revised Turnip-only workflow requires its own hosted verification.
 
 ### In-app game import
 
