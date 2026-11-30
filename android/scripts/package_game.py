@@ -9,6 +9,7 @@ from shutil import copytree
 from struct import Struct
 import subprocess
 from tempfile import TemporaryDirectory
+from xml.etree import ElementTree
 from zipfile import ZIP_STORED, ZipFile
 
 
@@ -56,7 +57,7 @@ def verify_native_library(path):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Package the Android GR2port debug app")
+    parser = argparse.ArgumentParser(description="Package the Android GR2port app")
     parser.add_argument("--sdk", required=True, type=Path)
     parser.add_argument("--jdk", required=True, type=Path)
     parser.add_argument("--library", required=True, type=Path)
@@ -66,7 +67,14 @@ def main():
     parser.add_argument("--turnip-driver", type=Path)
     parser.add_argument("--hooks-dir", type=Path)
     parser.add_argument("--libcxx", type=Path, help="NDK libc++_shared.so if the game links it")
+    parser.add_argument("--unsigned-release", action="store_true",
+                        help="Build a non-debuggable, aligned APK for external signing")
+    parser.add_argument("--version-name", default="0.1-dev")
+    parser.add_argument("--version-code", type=int, default=1)
+    parser.add_argument("--license-bundle", type=Path, help="Additional third-party license notices")
     args = parser.parse_args()
+    if args.version_code < 1:
+        parser.error("--version-code must be positive")
 
     source = Path(__file__).resolve().parents[2]
     app = source / "android" / "app"
@@ -113,7 +121,7 @@ def main():
     args.output.parent.mkdir(parents=True, exist_ok=True)
     debug_key = args.output.parent / "gr2-game-debug.keystore"
     password = "pass:android"
-    if not debug_key.exists():
+    if not args.unsigned_release and not debug_key.exists():
         run(keytool, "-genkeypair", "-keystore", debug_key, "-storepass", "android",
             "-keypass", "android", "-alias", "androiddebugkey", "-keyalg", "RSA", "-keysize",
             "2048", "-validity", "3650", "-dname", "CN=GR2port Debug")
@@ -142,21 +150,36 @@ def main():
         aligned = work / "aligned.apk"
         resources = work / "resources.zip"
         run(aapt, "compile", "--dir", app / "res", "-o", resources)
-        run(aapt, "link", "-I", platform, "--manifest", app / "AndroidManifest.xml", "-o", unaligned,
-            resources)
+        manifest = work / "AndroidManifest.xml"
+        android_ns = "http://schemas.android.com/apk/res/android"
+        ElementTree.register_namespace("android", android_ns)
+        manifest_tree = ElementTree.parse(app / "AndroidManifest.xml")
+        root = manifest_tree.getroot()
+        root.set(f"{{{android_ns}}}versionCode", str(args.version_code))
+        root.set(f"{{{android_ns}}}versionName", args.version_name)
+        if args.unsigned_release:
+            root.find("application").set(f"{{{android_ns}}}debuggable", "false")
+        manifest_tree.write(manifest, encoding="utf-8", xml_declaration=True)
+        run(aapt, "link", "-I", platform, "--manifest", manifest, "-o", unaligned, resources)
         with ZipFile(unaligned, "a", compression=ZIP_STORED) as apk:
             apk.write(work / "classes.dex", "classes.dex")
             apk.write(app / "ps4-pkg-tool-license.txt", "assets/licenses/ps4-pkg-tool.txt")
             apk.write(source / "LICENSE", "assets/licenses/GPL-2.0.txt")
             apk.write(app / "gsr2-license.txt", "assets/licenses/gsr2.txt")
+            if args.license_bundle:
+                apk.write(args.license_bundle, "assets/licenses/third-party.txt")
             for name, path in libraries.items():
                 apk.write(path, f"lib/arm64-v8a/{name}")
         run(align, "-P", "16", "-f", "4", unaligned, aligned)
-        run(signer, "sign", "--ks", debug_key, "--ks-key-alias", "androiddebugkey", "--ks-pass",
-            password, "--key-pass", password, "--out", args.output, aligned)
+        if args.unsigned_release:
+            aligned.replace(args.output)
+        else:
+            run(signer, "sign", "--ks", debug_key, "--ks-key-alias", "androiddebugkey", "--ks-pass",
+                password, "--key-pass", password, "--out", args.output, aligned)
 
     run(align, "-c", "-P", "16", "4", args.output)
-    run(signer, "verify", "--verbose", args.output)
+    if not args.unsigned_release:
+        run(signer, "verify", "--verbose", args.output)
 
 
 if __name__ == "__main__":

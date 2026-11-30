@@ -13,6 +13,12 @@ The [Android ARM64 workflow](../.github/workflows/android.yml) builds the pinned
 
 The workflow validates benchmark manifests and checks the APK signature, 16 KiB native library and ZIP alignment, inclusion of the Turnip driver and hooks, and the absence of game assets. The import smoke executable still needs an ARM64 Android device to run. Each CI run generates its own debug signing key, so upgrading an APK from another run may require uninstalling it first. Back up saves before uninstalling. Public releases require a persistent signing key.
 
+### Release candidates
+
+The manual workflow dispatch supports `release=true`, a release version name and an increasing Android version code. It builds a non-debuggable Turnip APK, signs it with the persistent `gr2port-release` key, verifies the signature and 16 KiB alignment, and uploads `gr2port-turnip.apk` plus checksums. The GitHub repository needs the `GR2_ANDROID_KEYSTORE_B64` and `GR2_ANDROID_KEYSTORE_PASSWORD` Actions secrets. Keep the original keystore and password in a secure, recoverable backup outside the repository. The release workflow never publishes a GitHub Release automatically. Existing debug installations must be backed up before switching signing identities.
+
+See [Android redistribution review](LICENSES.md) for the license inventory and release blockers.
+
 On a dual-screen device with **Second Screen Companion** enabled, the **Map** tab opens the game's native map during gameplay. Tap a marker to set a waypoint in the gameplay HUD and see **Waypoint set** on the companion. The district map opens at about 3.91× zoom. Drag to browse, pinch or use **+** and **−** to zoom up to 6.4×, and use **Center on Kat** to resume following. Switch to the **World** map from the heading, or tap a row in the **Quick menu** to run a game map command.
 
 The bottom bar stays available on the map. **Missions** shows the current mission and checkpoint, plus unstarted missions available in the game's Missions menu. **Set waypoint** and **Clear waypoint** update the game's HUD waypoint. A mission stays available after you clear its waypoint. **Show objective on map** runs the game's Find Objective command. **Gear** shows equipped talismans and Power Up levels. **Camera** previews the game view and provides photo mode, viewfinder and screenshot controls. The game's picture roll opens on the main screen.
