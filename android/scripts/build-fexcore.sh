@@ -15,8 +15,16 @@ ndk=$(cd -- "$3" && pwd)
 fex_revision=f2b679f6028ce1c38875233aecfcf5d3f8ebecec
 reference_revision=aa151a51852be858e0a66e18a8c67c814c56fa97
 
-if [[ $(git -C "$source_dir" rev-parse HEAD) != "$fex_revision" ||
-      $(git -C "$reference_dir" rev-parse HEAD) != "$reference_revision" ]]; then
+source_revision() {
+    if [[ -e "$1/.git" ]]; then
+        git -C "$1" rev-parse HEAD
+    else
+        cat "$1/.source-revision"
+    fi
+}
+
+if [[ $(source_revision "$source_dir") != "$fex_revision" ||
+      $(source_revision "$reference_dir") != "$reference_revision" ]]; then
     echo "Use FEX at $fex_revision and Uncharted Android at $reference_revision" >&2
     exit 2
 fi
@@ -33,5 +41,6 @@ cmake -S "$source_dir" -B "$4" -G Ninja \
     -DBUILD_FEXCONFIG=OFF -DBUILD_TESTING=OFF -DBUILD_THUNKS=OFF \
     -DENABLE_JEMALLOC_GLIBC_ALLOC=OFF -DENABLE_LTO=OFF \
     -DENABLE_OFFLINE_TELEMETRY=OFF -DENABLE_CCACHE=OFF -DTUNE_CPU=cortex-a78 \
+    -DOVERRIDE_HASH="$fex_revision" \
     -DBUILD_FEXCORE_ONLY=ON -DFEXCORE_SMOKE_SOURCE=
 cmake --build "$4" --target FEXCore Common CommonTools JemallocLibs rpmalloc --parallel "${JOBS:-4}"

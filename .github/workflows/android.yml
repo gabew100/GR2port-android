@@ -120,9 +120,9 @@ jobs:
           git -C out/ps4-pkg-tools submodule update --init --depth 1 -- \
             externals/cryptopp externals/cryptopp-cmake externals/zlib
           for patch in "$PWD"/out/uncharted-source/android/scripts/port-arm64/patches/fex-*.patch; do
-            git -C out/fex-source apply --whitespace=nowarn "$patch"
+            git -C out/fex-source apply --index --whitespace=nowarn "$patch"
           done
-          git -C out/ps4-pkg-tools apply "$PWD/android/patches/ps4-pkg-tool.patch"
+          git -C out/ps4-pkg-tools apply --index "$PWD/android/patches/ps4-pkg-tool.patch"
       - name: Build FFmpeg and FEXCore
         run: |
           bash android/scripts/build-ffmpeg.sh out/ffmpeg-source "$ANDROID_NDK_HOME" out/android-ffmpeg
@@ -164,15 +164,22 @@ jobs:
           tools="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           mkdir -p out/android-app out/artifacts
           "$tools/llvm-strip" --strip-debug -o out/android-app/libgr2port.so out/android-game-configure/libgr2port.so
-          common=(--sdk "$ANDROID_SDK_ROOT" --jdk "$JAVA_HOME" --library out/android-app/libgr2port.so --pkg-tool out/android-pkg-tool/ps4-pkg-tool)
+          common=(--sdk "$ANDROID_SDK_ROOT" --jdk "$JAVA_HOME" --library out/android-app/libgr2port.so
+                  --pkg-tool out/android-pkg-tool/ps4-pkg-tool --ffmpeg-dir out/android-ffmpeg/install
+                  --openal out/android-game-configure/externals/openal-soft/libopenal.so)
+          for library in out/android-ffmpeg/install/lib/*.so out/android-game-configure/externals/openal-soft/libopenal.so; do
+            "$tools/llvm-readelf" -d "$library" | grep -F "Library soname: [${library##*/}]"
+          done
+          "$tools/llvm-nm" out/android-game-configure/libgr2port.so > out/android-app/native-symbols.txt
+          if grep -E 'aacDecoder_(Open|DecodeFrame)$' out/android-app/native-symbols.txt; then exit 1; fi
           if "$tools/llvm-readelf" -d out/android-app/libgr2port.so | grep -F '[libc++_shared.so]'; then
             common+=(--libcxx "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so")
           fi
           apk=out/android-app/gr2port-turnip-debug.apk
+          python3 android/scripts/collect_licenses.py --ndk "$ANDROID_NDK_HOME" \
+            --reference-apk out/uncharted.apk --output out/android-app/third-party.txt
+          common+=(--license-bundle out/android-app/third-party.txt)
           if [[ "$RELEASE" == true ]]; then
-            python3 android/scripts/collect_licenses.py --ndk "$ANDROID_NDK_HOME" \
-              --reference-apk out/uncharted.apk --output out/android-app/third-party.txt
-            common+=(--license-bundle out/android-app/third-party.txt)
             apk=out/android-app/gr2port-turnip-unsigned.apk
             common+=(--unsigned-release --version-name "$VERSION_NAME" --version-code "$VERSION_CODE")
           fi
@@ -183,9 +190,8 @@ jobs:
           import os
           from pathlib import Path
           from zipfile import ZipFile
-          licenses = {'assets/licenses/ps4-pkg-tool.txt', 'assets/licenses/GPL-2.0.txt', 'assets/licenses/gsr2.txt'}
-          if os.environ.get('RELEASE') == 'true':
-              licenses.add('assets/licenses/third-party.txt')
+          licenses = {'assets/licenses/ps4-pkg-tool.txt', 'assets/licenses/GPL-2.0.txt',
+                      'assets/licenses/gsr2.txt', 'assets/licenses/third-party.txt'}
           apk = Path(os.environ['APK_PATH'])
           with ZipFile(apk) as archive:
               names = set(archive.namelist())
@@ -193,13 +199,15 @@ jobs:
               assert assets == licenses, (apk, assets)
               assert all(name.startswith('lib/arm64-v8a/') for name in names if name.startswith('lib/'))
               required = {'libgr2port.so', 'libgr2_pkg_tool.so', 'libvulkan_freedreno.so',
+                          'libopenal.so', 'libavformat.so', 'libavfilter.so', 'libavcodec.so',
+                          'libswscale.so', 'libswresample.so', 'libavutil.so',
                           'libmain_hook.so', 'libfile_redirect_hook.so', 'libgsl_alloc_hook.so', 'libhook_impl.so'}
               assert {f'lib/arm64-v8a/{name}' for name in required} <= names, apk
           PY
           if [[ "$RELEASE" != true ]]; then
             cp "$apk" out/artifacts/
+            cp out/android-game-configure/gr2-fex-import-smoke out/artifacts/
           fi
-          cp out/android-game-configure/gr2-fex-import-smoke out/artifacts/
       - name: Sign release candidate
         if: inputs.release
         env:
@@ -220,8 +228,14 @@ jobs:
             --out "$apk" out/android-app/gr2port-turnip-unsigned.apk
           "$tools/apksigner" verify --verbose --print-certs "$apk"
           "$tools/zipalign" -c -P 16 4 "$apk"
+      - name: Archive corresponding source
+        if: inputs.release
+        run: |
+          curl --fail --location --retry 3 https://archive.mesa3d.org/mesa-26.2.5.tar.xz -o out/mesa-26.2.5.tar.xz
+          echo '794b3d1729075dae7ebd47c7283b7ca0cdb5dec668f7f11cc0a5d82f6138a0a5  out/mesa-26.2.5.tar.xz' | sha256sum -c -
+          bash android/scripts/archive-release-source.sh
       - name: Generate checksums
-        run: (cd out/artifacts && sha256sum *.apk gr2-fex-import-smoke > SHA256SUMS)
+        run: (cd out/artifacts && sha256sum * > "$RUNNER_TEMP/gr2-sha256sums" && mv "$RUNNER_TEMP/gr2-sha256sums" SHA256SUMS)
       - uses: actions/upload-artifact@v7
         with:
           name: gr2port-android-arm64-${{ github.sha }}

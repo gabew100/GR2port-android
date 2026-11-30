@@ -19,6 +19,8 @@ PAGE_SIZE = 16 * 1024
 ET_DYN = 3
 EM_AARCH64 = 183
 PT_LOAD = 1
+FFMPEG_LIBRARIES = ("libavformat.so", "libavfilter.so", "libavcodec.so", "libswscale.so",
+                    "libswresample.so", "libavutil.so")
 
 
 def verify_native_library(path):
@@ -67,6 +69,8 @@ def main():
     parser.add_argument("--turnip-driver", type=Path)
     parser.add_argument("--hooks-dir", type=Path)
     parser.add_argument("--libcxx", type=Path, help="NDK libc++_shared.so if the game links it")
+    parser.add_argument("--ffmpeg-dir", type=Path, help="FFmpeg install prefix for Android ARM64")
+    parser.add_argument("--openal", type=Path, help="Android ARM64 libopenal.so")
     parser.add_argument("--unsigned-release", action="store_true",
                         help="Build a non-debuggable, aligned APK for external signing")
     parser.add_argument("--version-name", default="0.1-dev")
@@ -75,6 +79,10 @@ def main():
     args = parser.parse_args()
     if args.version_code < 1:
         parser.error("--version-code must be positive")
+    if bool(args.ffmpeg_dir) != bool(args.openal):
+        parser.error("--ffmpeg-dir and --openal must be provided together")
+    if args.unsigned_release and not (args.ffmpeg_dir and args.license_bundle):
+        parser.error("--unsigned-release requires the shared media libraries and --license-bundle")
 
     source = Path(__file__).resolve().parents[2]
     app = source / "android" / "app"
@@ -96,6 +104,9 @@ def main():
     libraries = {"libgr2port.so": args.library, "libgr2_pkg_tool.so": args.pkg_tool}
     if args.libcxx:
         libraries["libc++_shared.so"] = args.libcxx
+    if args.ffmpeg_dir:
+        libraries.update({name: args.ffmpeg_dir / "lib" / name for name in FFMPEG_LIBRARIES})
+        libraries["libopenal.so"] = args.openal
     if bool(args.turnip_driver) != bool(args.hooks_dir):
         parser.error("--turnip-driver and --hooks-dir must be provided together")
     if args.turnip_driver:
@@ -149,8 +160,6 @@ def main():
 
         unaligned = work / "unaligned.apk"
         aligned = work / "aligned.apk"
-        resources = work / "resources.zip"
-        run(aapt, "compile", "--dir", app / "res", "-o", resources)
         manifest = work / "AndroidManifest.xml"
         android_ns = "http://schemas.android.com/apk/res/android"
         ElementTree.register_namespace("android", android_ns)
@@ -161,7 +170,7 @@ def main():
         if args.unsigned_release:
             root.find("application").set(f"{{{android_ns}}}debuggable", "false")
         manifest_tree.write(manifest, encoding="utf-8", xml_declaration=True)
-        run(aapt, "link", "-I", platform, "--manifest", manifest, "-o", unaligned, resources)
+        run(aapt, "link", "-I", platform, "--manifest", manifest, "-o", unaligned)
         with ZipFile(unaligned, "a", compression=ZIP_STORED) as apk:
             apk.write(work / "classes.dex", "classes.dex")
             apk.write(app / "ps4-pkg-tool-license.txt", "assets/licenses/ps4-pkg-tool.txt")

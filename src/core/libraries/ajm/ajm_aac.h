@@ -10,7 +10,9 @@
 #include <span>
 #include <vector>
 
+#ifndef __ANDROID__
 struct AAC_DECODER_INSTANCE;
+#endif
 
 namespace Libraries::Ajm {
 
@@ -51,19 +53,28 @@ private:
         u32 sampling_freq_type;
     };
 
+#ifndef __ANDROID__
     template <class T>
     size_t WriteOutputSamples(SparseOutputBuffer& output, std::span<const s16> pcm);
     std::span<const s16> GetOuputPcm(u32 skipped_pcm, u32 max_pcm) const;
+#endif
 
     const AjmFormatEncoding m_format;
     const AjmAacCodecFlags m_flags;
     const u32 m_channels;
+#ifndef __ANDROID__
     std::vector<s16> m_pcm_buffer;
     std::vector<float> m_resample_buffer;
+#endif
 
     u32 m_skip_frames = 0;
     InitializeParameters m_init_params = {};
+#ifdef __ANDROID__
+    struct Decoder;
+    std::unique_ptr<Decoder> m_decoder;
+#else
     AAC_DECODER_INSTANCE* m_decoder = nullptr;
+#endif
 };
 
 } // namespace Libraries::Ajm

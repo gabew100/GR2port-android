@@ -255,7 +255,9 @@ if (WIN32)
 add_subdirectory(ext-wepoll)
 endif()
 
-add_subdirectory(aacdec)
+if (NOT ANDROID)
+    add_subdirectory(aacdec)
+endif()
 
 #nlohmann json 
 if (NOT TARGET nlohmann_json::nlohmann_json)
@@ -297,7 +299,11 @@ target_include_directories(dr_flac INTERFACE dr_flac)
 #openal
 if (NOT TARGET OpenAL::OpenAL)
 set(ALSOFT_ENABLE_MODULES OFF CACHE BOOL "" FORCE)
-set(LIBTYPE "STATIC" CACHE STRING "" FORCE)
+if (ANDROID)
+    set(LIBTYPE "SHARED")
+else()
+    set(LIBTYPE "STATIC" CACHE STRING "" FORCE)
+endif()
 # Disable everything we don't need
 set(ALSOFT_UTILS OFF CACHE BOOL "" FORCE)
 set(ALSOFT_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -324,6 +330,9 @@ set(ALSOFT_BACKEND_NULL ON CACHE BOOL "" FORCE)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 
 add_subdirectory(openal-soft EXCLUDE_FROM_ALL)
+if (ANDROID)
+    set_target_properties(OpenAL PROPERTIES NO_SONAME OFF SOVERSION "" VERSION "")
+endif()
 endif()
 
 # LibreSSL

@@ -281,7 +281,6 @@ include_directories(src)
 
 set(AJM_LIB src/core/libraries/ajm/ajm.cpp
             src/core/libraries/ajm/ajm.h
-            src/core/libraries/ajm/ajm_aac.cpp
             src/core/libraries/ajm/ajm_aac.h
             src/core/libraries/ajm/ajm_at9.cpp
             src/core/libraries/ajm/ajm_at9.h
@@ -297,6 +296,11 @@ set(AJM_LIB src/core/libraries/ajm/ajm.cpp
             src/core/libraries/ajm/ajm_mp3.cpp
             src/core/libraries/ajm/ajm_mp3.h
 )
+if (ANDROID)
+    list(APPEND AJM_LIB android/ajm_aac.cpp)
+else()
+    list(APPEND AJM_LIB src/core/libraries/ajm/ajm_aac.cpp)
+endif()
 
 set(AUDIO_LIB src/core/libraries/audio/audioin.cpp
               src/core/libraries/audio/audioin.h
@@ -1174,7 +1178,12 @@ create_target_directory_groups(gr2port)
 target_link_libraries(gr2port PRIVATE spdlog::spdlog)
 target_link_libraries(gr2port PRIVATE magic_enum::magic_enum fmt::fmt toml11::toml11 tsl::robin_map xbyak::xbyak Tracy::TracyClient FFmpeg::ffmpeg Dear_ImGui half::half ZLIB::ZLIB PNG::PNG minimp3 dr_flac)
 target_link_libraries(gr2port PRIVATE Boost::headers GPUOpen::VulkanMemoryAllocator LibAtrac9 SPIRV-Headers::SPIRV-Headers Vulkan::Headers Zydis::Zydis SDL3::SDL3 pugixml::pugixml)
-target_link_libraries(gr2port PRIVATE stb::headers lfreist-hwinfo::hwinfo nlohmann_json::nlohmann_json miniz::miniz fdk-aac CLI11::CLI11 OpenAL::OpenAL Cpp_Httplib miniupnpc::miniupnpc)
+target_link_libraries(gr2port PRIVATE stb::headers lfreist-hwinfo::hwinfo nlohmann_json::nlohmann_json miniz::miniz CLI11::CLI11 OpenAL::OpenAL Cpp_Httplib miniupnpc::miniupnpc)
+if (ANDROID)
+    set_target_properties(gr2port PROPERTIES SKIP_BUILD_RPATH ON)
+else()
+    target_link_libraries(gr2port PRIVATE fdk-aac)
+endif()
 target_link_libraries(gr2port PRIVATE Freetype::Freetype)
 target_link_libraries(gr2port PRIVATE libprotobuf)
 target_link_libraries(gr2port PRIVATE ZArchive::zarchive)
@@ -1354,9 +1363,11 @@ cmrc_add_resource_library(embedded-resources
         src/resources/bronze.png
         src/resources/gold.png
         src/resources/platinum.png
-        src/resources/gr2port.png
         src/resources/silver.png
         src/resources/trophy.wav)
+if (NOT ANDROID)
+    cmrc_add_resources(embedded-resources src/resources/gr2port.png)
+endif()
 target_link_libraries(gr2port PRIVATE res::embedded)
 include("${CMAKE_CURRENT_SOURCE_DIR}/src/launcher/launcher.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/src/core/game_check/game_check.cmake")

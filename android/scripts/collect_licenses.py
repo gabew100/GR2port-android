@@ -17,13 +17,18 @@ def main():
     trees = ("externals", "third_party", "LICENSES", "out/ffmpeg-source",
              "out/fex-source", "out/adrenotools-source", "out/ps4-pkg-tools")
     notice_name = re.compile(r"^(licen[cs]e|copying|copyright|notice|authors)([._ -]|$)", re.I)
-    sections = ["GR2port Android third-party notices. See android/LICENSES.md for sources."]
+    sections = [
+        "GR2port Android third-party notices. See android/LICENSES.md for sources and "
+        "instructions for substituting modified FFmpeg and OpenAL Soft libraries.",
+        (source / "REUSE.toml").read_text(encoding="utf-8"),
+    ]
     for tree in trees:
         root = source / tree
         if not root.is_dir():
             raise FileNotFoundError(root)
         paths = sorted(path for path in root.rglob("*") if path.is_file()
                        and ".git" not in path.relative_to(root).parts
+                       and not path.relative_to(source).is_relative_to("externals/aacdec/fdk-aac")
                        and (tree == "LICENSES" or notice_name.match(path.name))
                        and path.suffix.lower() in ("", ".txt", ".md", ".rst", ".html", ".1", ".0", ".license"))
         if not paths:

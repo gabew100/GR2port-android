@@ -22,13 +22,15 @@ endif()
 add_library(FFmpeg::ffmpeg INTERFACE IMPORTED GLOBAL)
 target_include_directories(FFmpeg::ffmpeg INTERFACE "${ffmpeg_include}")
 foreach(component IN ITEMS avformat avfilter avcodec swscale swresample avutil)
-    set(library "${GR2_ANDROID_FFMPEG_DIR}/lib/lib${component}.a")
+    set(library "${GR2_ANDROID_FFMPEG_DIR}/lib/lib${component}.so")
     if (NOT EXISTS "${library}")
-        message(FATAL_ERROR "Missing Android FFmpeg static archive: ${library}")
+        message(FATAL_ERROR "Missing Android FFmpeg shared library: ${library}. Rebuild with android/scripts/build-ffmpeg.sh")
     endif()
-    target_link_libraries(FFmpeg::ffmpeg INTERFACE "${library}")
-    # ARM64 assembly addresses some FFmpeg tables directly. Keep those symbols local to the JNI library.
-    target_link_options(FFmpeg::ffmpeg INTERFACE "LINKER:--exclude-libs,lib${component}.a")
+    add_library(gr2_ffmpeg_${component} SHARED IMPORTED)
+    set_target_properties(gr2_ffmpeg_${component} PROPERTIES
+        IMPORTED_LOCATION "${library}"
+        IMPORTED_SONAME "lib${component}.so")
+    target_link_libraries(FFmpeg::ffmpeg INTERFACE gr2_ffmpeg_${component})
 endforeach()
 
 add_executable(glslang-standalone IMPORTED GLOBAL)

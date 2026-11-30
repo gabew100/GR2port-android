@@ -19,7 +19,9 @@ std::queue<NotificationInfo> notif_queue;
 std::mutex queueMtx;
 
 const std::map<shadNotifications::stockIcons, std::string> iconMap = {
+#ifndef __ANDROID__
     {shadNotifications::stockIcons::GR2port, "src/resources/gr2port.png"},
+#endif
     {shadNotifications::stockIcons::Settings, "src/resources/icons/settings.png"},
     {shadNotifications::stockIcons::Profiles, "src/resources/icons/profiles.png"},
     {shadNotifications::stockIcons::Input, "src/resources/icons/controller.png"},
@@ -109,8 +111,8 @@ void NotificationsUI::Draw() {
             }
             ImGui::Image(currentInfo.icon.GetTexture().im_id,
                          ImVec2((50 * AdjustWidth), (50 * AdjustHeight)));
+            ImGui::SameLine();
         }
-        ImGui::SameLine();
         ImGui::TextWrapped("%s", currentInfo.message.c_str());
     }
 
@@ -130,9 +132,12 @@ void NotificationsUI::Draw() {
 }
 
 void QueueNotification(std::string message, float timer, position pos, stockIcons icon) {
-    auto resource = cmrc::res::get_filesystem();
-    auto file = resource.open(iconMap.at(icon));
-    std::vector<u8> imgdata = std::vector<u8>(file.begin(), file.end());
+    std::vector<u8> imgdata;
+    if (const auto entry = iconMap.find(icon); entry != iconMap.end()) {
+        const auto resource = cmrc::res::get_filesystem();
+        const auto file = resource.open(entry->second);
+        imgdata.assign(file.begin(), file.end());
+    }
 
     bool addBackground = false;
     if (icon == shadNotifications::stockIcons::Input ||
@@ -152,7 +157,9 @@ void QueueNotification(std::string message, float timer, position pos, std::vect
     info.message = message;
     info.timer = timer;
     info.pos = pos;
-    info.icon = ImGui::RefCountedTexture::DecodePngTexture(pngData);
+    if (!pngData.empty()) {
+        info.icon = ImGui::RefCountedTexture::DecodePngTexture(std::move(pngData));
+    }
     info.addIconBackground = addBackground;
 
     if (!current_notif.has_value()) {

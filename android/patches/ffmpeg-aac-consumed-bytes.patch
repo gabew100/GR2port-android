@@ -1,0 +1,33 @@
+--- a/libavcodec/aac/aacdec.c
++++ b/libavcodec/aac/aacdec.c
+@@ -2527,6 +2527,11 @@
+         return err;
+
+     buf_consumed = (get_bits_count(&gb) + 7) >> 3;
++    if (ac->ajm_raw_bytes > 0) {
++        /* AJM reports consumed bytes and resubmits the remainder itself. */
++        ac->ajm_raw_bytes = buf_consumed;
++        return buf_size;
++    }
+     for (buf_offset = buf_consumed; buf_offset < buf_size; buf_offset++)
+         if (buf[buf_offset])
+             break;
+@@ -2561,6 +2566,8 @@
+       { "coded",    "order in which the channels are coded in the bitstream",
+         0, AV_OPT_TYPE_CONST, { .i64 = CHANNEL_ORDER_CODED }, .flags = AACDEC_FLAGS, .unit = "channel_order" },
+
++    {"ajm_raw_bytes", "Consume one raw AAC access unit and report its size",
++     OFF(ajm_raw_bytes), AV_OPT_TYPE_INT, {.i64=0}, 0, INT_MAX, AACDEC_FLAGS},
+     {NULL},
+ };
+
+--- a/libavcodec/aac/aacdec.h
++++ b/libavcodec/aac/aacdec.h
+@@ -523,6 +523,7 @@
+     /** @} */
+
+     enum AACOutputChannelOrder output_channel_order;
++    int ajm_raw_bytes;
+
+     OutputConfiguration oc[2];
+     int warned_num_aac_frames;

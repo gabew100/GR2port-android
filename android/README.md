@@ -15,7 +15,7 @@ The workflow validates benchmark manifests and checks the APK signature, 16 KiB 
 
 ### Release candidates
 
-The manual workflow dispatch supports `release=true`, a release version name and an increasing Android version code. It builds a non-debuggable Turnip APK, signs it with the persistent `gr2port-release` key, verifies the signature and 16 KiB alignment, and uploads `gr2port-turnip.apk` plus checksums. The GitHub repository needs the `GR2_ANDROID_KEYSTORE_B64` and `GR2_ANDROID_KEYSTORE_PASSWORD` Actions secrets. Keep the original keystore and password in a secure, recoverable backup outside the repository. The release workflow never publishes a GitHub Release automatically. Existing debug installations must be backed up before switching signing identities.
+The manual workflow dispatch supports `release=true`, a release version name and an increasing Android version code. It builds a non-debuggable Turnip APK, signs it with the persistent `gr2port-release` key, verifies the signature and 16 KiB alignment, and uploads `gr2port-turnip.apk`, `gr2port-android-source.tar.gz` and `SHA256SUMS`. The GitHub repository needs the `GR2_ANDROID_KEYSTORE_B64` and `GR2_ANDROID_KEYSTORE_PASSWORD` Actions secrets. Keep the original keystore and password in a secure, recoverable backup outside the repository. The release workflow never publishes a GitHub Release automatically. Back up saves before uninstalling an existing debug build to switch signing identities.
 
 See [Android redistribution review](LICENSES.md) for the license inventory and release blockers.
 
@@ -31,7 +31,7 @@ The game build runs generators on the build machine and links libraries compiled
 | `GR2_HOST_GLSLANG` | A host `glslang` built from `externals/glslang`. The shader build uses Vulkan 1.3 code generation. |
 | `GR2_HOST_SPIRV_OPT` | A host `spirv-opt` built from `externals/spirv-tools` and the pinned SPIR-V headers. |
 | `GR2_HOST_FONT_EMBED` | A host executable built from `externals/imgui/misc/fonts/binary_to_compressed_c.cpp`. |
-| `GR2_ANDROID_FFMPEG_DIR` | The install prefix of FFmpeg 7.1 built for ARM64 Android with static, position-independent libraries. Desktop Linux FFmpeg is incompatible with Android. |
+| `GR2_ANDROID_FFMPEG_DIR` | The install prefix of FFmpeg 7.1 built for ARM64 Android with shared libraries. |
 
 The Android target skips the desktop launcher and its Qt dependency, and skips the optional desktop upscalers. Keep path overrides and generated files under the ignored `out/` directory.
 
@@ -48,7 +48,7 @@ On Linux or macOS, cross-compile [FFmpeg 7.1.5](https://ffmpeg.org/download.html
 bash android/scripts/build-ffmpeg.sh /path/to/ffmpeg "$ANDROID_NDK_HOME" out/android-ffmpeg
 ```
 
-Pass the resulting `out/android-ffmpeg/install` path as `GR2_ANDROID_FFMPEG_DIR`. When building the game from another OS, copy the entire install prefix with both headers and archives.
+The script applies the AJM AAC patch. Pass the resulting `out/android-ffmpeg/install` path as `GR2_ANDROID_FFMPEG_DIR`. When building the game from another OS, copy the entire install prefix with both headers and shared libraries.
 
 [Uncharted Android](https://github.com/revvv991/uncharted-android/tree/aa151a51852be858e0a66e18a8c67c814c56fa97) pins FEXCore at `f2b679f6028ce1c38875233aecfcf5d3f8ebecec` and carries its Android build patches. The [shadPS4 ARM64 source](https://github.com/zenithblue-oss/shadps4-arm64/tree/be6bc2e9c60799e071dd2fafa6216e8d80ec619c) supplies the reference FEXCore smoke test.
 
@@ -95,7 +95,7 @@ cmake --build out/android-game-configure --target gr2port gr2-fex-import-smoke \
     main_hook file_redirect_hook gsl_alloc_hook hook_impl
 ```
 
-Build `gr2-fex-import-smoke` from that root build and copy it and `libgr2port.so` into the same test directory on the device. Run `LD_LIBRARY_PATH=. ./gr2-fex-import-smoke` and expect `GR2_FEX_GAME_IMPORT_OK`, `GR2_FEX_FIBER_OK`, `GR2_FEX_FIBER_MIGRATION_OK`, `GR2_FEX_UNALIGNED_OK`, `GR2_FEX_CALLRET_OK`, `GR2_FEX_TSC_OK`, `GR2_FEX_SNPRINTF_OK`, and exit status zero. The test covers typed imports and renderer callbacks, `snprintf` argument passing, 512-byte fiber stacks, floating-point control and TLS across a fiber handoff, an unaligned x86 atomic instruction, return-prediction stack recovery, and agreement between translated `RDTSC` and the native counter used by kernel time imports.
+Build `gr2-fex-import-smoke` from that root build. Copy it, `libgr2port.so`, `libopenal.so` and the Android FFmpeg shared libraries into the same test directory on the device. Include the ARM64 `libc++_shared.so` if the build links it. Run `LD_LIBRARY_PATH=. ./gr2-fex-import-smoke` and expect `GR2_FEX_GAME_IMPORT_OK`, `GR2_FEX_FIBER_OK`, `GR2_FEX_FIBER_MIGRATION_OK`, `GR2_FEX_UNALIGNED_OK`, `GR2_FEX_CALLRET_OK`, `GR2_FEX_TSC_OK`, `GR2_FEX_SNPRINTF_OK`, and exit status zero. The test covers typed imports and renderer callbacks, `snprintf` argument passing, 512-byte fiber stacks, floating-point control and TLS across a fiber handoff, an unaligned x86 atomic instruction, return-prediction stack recovery, and agreement between translated `RDTSC` and the native counter used by kernel time imports.
 
 The Android debug app uses the Java sources from the pinned SDL submodule and the `SDL_main` in `libgr2port.so`. To package it, use Git, JDK 17, Android SDK Platform 36 and Build Tools 36.0.0. The packager applies the Android joystick lock patch to a temporary copy of SDL's Java sources. On the Thor, the renderer uses Turnip for the Vulkan instance and Android window surface.
 
@@ -119,12 +119,30 @@ cmake --build out/android-pkg-tool --target ps4-pkg-tool
 python android/scripts/package_game.py --sdk "$ANDROID_SDK_ROOT" --jdk "$JAVA_HOME" \
     --library out/android-game-configure/libgr2port.so \
     --pkg-tool out/android-pkg-tool/ps4-pkg-tool \
+    --ffmpeg-dir "$FFMPEG_INSTALL" \
+    --openal out/android-game-configure/externals/openal-soft/libopenal.so \
     --turnip-driver /path/to/libvulkan_freedreno.so \
     --hooks-dir out/android-game-configure/adrenotools/src/hook \
     --output out/android-app/gr2port-debug.apk
 ```
 
 For a developer APK that uses the system Vulkan driver, omit both `--turnip-driver` and `--hooks-dir`. This remains available for compatibility testing outside the initial alpha. Packaging checks that each native library is AArch64 and has 16 KiB-aligned ELF load segments, then verifies the signed APK and its ZIP alignment. Runtime checks on a 16 KiB device are still pending.
+
+### Build from the release source archive
+
+Extract `gr2port-android-source.tar.gz` and work from its `gr2port-android-source` directory. Use the host-tool, CMake and packaging commands above. Set the dependency paths as follows and use the extractor CMake command with `-S "$PWD/dependencies/ps4-pkg-tools"`. The archive's FEXCore, FFmpeg and extractor trees already contain the release patches.
+
+```sh
+export FEX_SOURCE="$PWD/dependencies/fex"
+export UNCHARTED_SOURCE="$PWD/dependencies/uncharted-android"
+export FEX_BUILD="$PWD/out/fex-android"
+export ADRENOTOOLS_SOURCE="$PWD/dependencies/libadrenotools"
+export FFMPEG_INSTALL="$PWD/out/android-ffmpeg/install"
+bash android/scripts/build-ffmpeg.sh dependencies/ffmpeg "$ANDROID_NDK_HOME" out/android-ffmpeg
+bash android/scripts/build-fexcore.sh "$FEX_SOURCE" "$UNCHARTED_SOURCE" "$ANDROID_NDK_HOME" "$FEX_BUILD"
+```
+
+For Turnip, apply the `mesa-*.patch` files from `$UNCHARTED_SOURCE/android/scripts/port-arm64/patches/` in order to the `dependencies/mesa-26.2.5` tree. Use the included `build_turnip_android.sh` with `SRC` set to that tree and `NDK` set to the same NDK. The script lists the Mesa build dependencies. Pass its `libvulkan_freedreno.so` output to the packager.
 
 Install the APK and open **GR2port**. On a new install, choose the base game FPKG and matching 1.11 update FPKG from your own dump, then press **Install game**. The app extracts the packages under its external files directory and shows **Play** after validation. Leave space for the extracted files alongside the source packages. File providers that cannot offer direct file access may require a temporary copy of the package being extracted. The importer supports repacked PS4 FPKGs. Official encrypted PlayStation packages are unsupported. The APK contains no game files. Keep the debug signing key and APK under ignored `out/`.
 

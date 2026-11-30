@@ -10,6 +10,7 @@ if [[ $# != 3 ]]; then
 fi
 
 source_dir=$(cd -- "$1" && pwd)
+patch=$(cd -- "$(dirname -- "$0")/../patches" && pwd)/ffmpeg-aac-consumed-bytes.patch
 ndk=$(cd -- "$2" && pwd)
 mkdir -p -- "$3"
 work=$(cd -- "$3" && pwd)
@@ -27,13 +28,17 @@ if [[ ! -x "$source_dir/configure" || ! -x "$compiler" ]]; then
     exit 2
 fi
 
+if ! git -C "$source_dir" apply --reverse --check "$patch" 2>/dev/null; then
+    git -C "$source_dir" apply "$patch"
+fi
+
 mkdir -p -- "$work/build"
 cd -- "$work/build"
 "$source_dir/configure" --prefix="$work/install" --enable-cross-compile \
     --target-os=android --arch=aarch64 --cc="$compiler" --cxx="${compiler}++" \
     --ar="$toolchain/llvm-ar" --nm="$toolchain/llvm-nm" \
     --ranlib="$toolchain/llvm-ranlib" --strip="$toolchain/llvm-strip" \
-    --enable-static --disable-shared --enable-pic --disable-autodetect \
+    --disable-static --enable-shared --enable-pic --disable-autodetect \
     --disable-programs --disable-doc --disable-network --disable-avdevice --disable-postproc
 make -j "${JOBS:-4}"
 make install

@@ -555,11 +555,13 @@ void SetWindowIcon(SDL_Window* window, const std::vector<u8>& png) {
 }
 #endif
 
-void SetDefaultWindowIcon(SDL_Window* window) {
+void SetDefaultWindowIcon([[maybe_unused]] SDL_Window* window) {
+#ifndef __ANDROID__
     const auto resource = cmrc::res::get_filesystem();
     const auto file = resource.open("src/resources/gr2port.png");
     const std::vector<u8> texData = std::vector<u8>(file.begin(), file.end());
     SetWindowIcon(window, texData);
+#endif
 }
 
 } // namespace Frontend
