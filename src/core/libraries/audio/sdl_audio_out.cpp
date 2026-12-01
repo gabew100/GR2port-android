@@ -134,6 +134,9 @@ public:
         }
 #ifdef __ANDROID__
         else {
+            if (submitted_blocks == 0) {
+                audio_started.store(true, std::memory_order_release);
+            }
             ++submitted_blocks;
         }
 #endif
@@ -296,6 +299,14 @@ private:
     }
 
 #ifdef __ANDROID__
+    static void SDLCALL CountShortReads(void* userdata, SDL_AudioStream*, int missing_bytes, int) {
+        auto& port = *static_cast<SDLPortBackend*>(userdata);
+        if (missing_bytes > 0 && port.audio_started.load(std::memory_order_acquire) &&
+            (android_audio_generation.load(std::memory_order_relaxed) & 1) == 0) {
+            port.short_reads.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+
     bool DiscardForAndroidLifecycle() {
         const u64 generation = android_audio_generation.load();
         const bool background = (generation & 1) != 0;
@@ -346,9 +357,10 @@ private:
         queue_clear_checks += static_cast<u32>(queued) >= queue_threshold;
         if (sample && ++queue_checks == 64) {
             LOG_INFO(Lib_AudioOut,
-                     "Android audio {}ch: queue {}-{} bytes, empty {}/64, waits {}, clears {}",
+                     "Android audio {}ch: queue {}-{} bytes, empty {}/64, waits {}, clears {}, "
+                     "short reads {}",
                      num_channels, queue_min, queue_max, queue_empty_checks, queue_waits,
-                     queue_clear_checks);
+                     queue_clear_checks, short_reads.exchange(0, std::memory_order_relaxed));
             queue_min = std::numeric_limits<int>::max();
             queue_max = 0;
             queue_empty_checks = 0;
@@ -429,6 +441,12 @@ private:
         if (!SDL_SetAudioStreamGain(stream, initial_gain)) {
             LOG_WARNING(Lib_AudioOut, "Failed to set initial audio gain: {}", SDL_GetError());
         }
+
+#ifdef __ANDROID__
+        if (!SDL_SetAudioStreamGetCallback(stream, &CountShortReads, this)) {
+            LOG_WARNING(Lib_AudioOut, "Failed to monitor Android audio reads: {}", SDL_GetError());
+        }
+#endif
 
         // Start playback
         if (!SDL_ResumeAudioStreamDevice(stream)) {
@@ -774,6 +792,8 @@ private:
 #ifdef __ANDROID__
     u64 audio_generation{0};
     u64 submitted_blocks{0};
+    std::atomic<bool> audio_started{false};
+    std::atomic<u32> short_reads{0};
     int queue_min{std::numeric_limits<int>::max()};
     int queue_max{0};
     u32 queue_checks{0};

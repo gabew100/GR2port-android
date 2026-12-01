@@ -12,6 +12,18 @@ Target the AYN Thor first. The first playable build should install on the device
 
 The ARM64 app has reached gameplay and reloaded a manual save after a cold restart on the AYN Thor. All 29 campaign checkpoint routes are defined. A complete run at 30 FPS with the Steam Deck preset, a continuous playthrough, and runtime verification on a 16 KiB Android device are still pending. The System menu opened during the Episode 4 restart test. The Episode 0 elevator exit still needs an in-game retest.
 
+### Companion map glow performance (December 1, 2026)
+
+The original APK tests used the same scene with the live companion map open. The earlier frame-rate drop did not recur when the white-spot fix was toggled during a single session on the AYN Thor (Android 13/API 33, Turnip 26.2.5). At `1becb766` plus local audio and timing diagnostics, both settings sustained 30 FPS at 1280x720 internal resolution. The final two measured phases recorded 1.504 and 1.509 ms of render-thread work, of which 0.107 and 0.108 ms were spent recording UI commands. The index count varied between phases within the same scene. The cause of the earlier slowdown remains unverified.
+
+NDK r30 `cmake --build out/android-game-configure --target gr2port -j 8`, APK v3 signature and 16 KiB ZIP alignment verification passed. Both APK installs used `adb -P 5039 install --no-incremental -r`. `adb shell sha256sum` verified the installed probe and the restored `fa3a93ed` APK with the filter off. The original install timestamp was retained. Evidence and commands are in `out/map-glow-probe/`.
+
+In a follow-up on the same Thor and save, the user confirmed that the white spots were gone with the live map open when the filter was active from app startup. The signed `1becb766` APK with audio diagnostics was installed in place and verified by SHA-256 (`9219a540021863b9861ad70b5271fd15eb8ec2f01c275c96edb18b75f87a0eca`). The final three 600-frame windows logged about 30 FPS, with zero skipped frames or failed presents. This APK remains installed. The first run's slowdown did not recur. Log: `out/map-glow-probe/always-on-thor.log`.
+
+### Android audio diagnostics (December 1, 2026)
+
+The SDL queue summaries now count playback requests for more audio than the game supplied. At `1becb766` with this diagnostic, the NDK r30 ARM64 `gr2port` build, `cmd.exe /d /c out\verify-desktop-regression.cmd`, and APK packaging checks passed. During the always-on map glow test on the AYN Thor (Android 13/API 33), the main eight-channel port reported one short read in its first summary and zero in the next two. The audible crackle and a possible link to first launch after installation remain unverified.
+
 ### Snapdragon 8 Elite Gen 5 graphics report (December 1, 2026)
 
 The public Android alpha (`50ea2667`) already ships libadrenotools hooks and loads its bundled Turnip driver at startup. Driver selection is fixed at packaging time. Windows inspection of the published APK with `Get-FileHash`, `tar`, NDK r30 `llvm-strings` and `llvm-readelf`, and the packager's `verify_native_library` confirmed the published APK checksum and an ARM64, 16 KiB-aligned Mesa Turnip `26.2.5 (git-ddaf85e353)` driver. The driver contains the three-slice Adreno 840 ID `0xffff44050A31`. Mesa 26.3.0 also lists the two-slice ID `0xffff44050A21`, which is absent from the bundled driver. [Public alpha](https://github.com/gabew100/GR2port-android/releases/tag/android-v0.1.0-alpha.1) · [Mesa 26.2.5 GPU table](https://gitlab.freedesktop.org/mesa/mesa/-/blob/mesa-26.2.5/src/freedreno/common/freedreno_devices.py) · [Mesa 26.3.0 GPU table](https://gitlab.freedesktop.org/mesa/mesa/-/blob/mesa-26.3.0/src/freedreno/common/freedreno_devices.py)
