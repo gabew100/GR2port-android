@@ -12,6 +12,16 @@ Target the AYN Thor first. The first playable build should install on the device
 
 The ARM64 app has reached gameplay and reloaded a manual save after a cold restart on the AYN Thor. All 29 campaign checkpoint routes are defined. A complete run at 30 FPS with the Steam Deck preset, a continuous playthrough, and runtime verification on a 16 KiB Android device are still pending. The System menu opened during the Episode 4 restart test. The Episode 0 elevator exit still needs an in-game retest.
 
+### Android touchscreen controller detection (December 1, 2026)
+
+At `b00f840d` plus local changes, the touchscreen overlay follows the SDL gamepad assigned to player one. An unassigned Android input device leaves the full on-screen gamepad available. A primary controller without a touchpad enables the fullscreen touchscreen gestures, and a primary controller with a touchpad hides the overlay.
+
+The offline Robolectric suite (`sh /work/out/companion-pc-test/run-touch-modes.sh` in `gr2port-package-tools:local`, mocked JNI) passed 14 tests. The new overlay regression reproduced the hidden controls in the previous activity on API 33 and 35. It passed with the fix and checked a face-button press and release through a controller-mode change. The existing API 33 multi-touch and gesture tests also passed. Android 17 and in-game touch input still need a physical device check.
+
+Windows Release `cmd.exe /d /c out\verify-desktop-regression.cmd` and Android NDK r30 `cmake --build out/android-game-configure --config Release --target gr2port gr2-fex-import-smoke main_hook file_redirect_hook gsl_alloc_hook hook_impl -j 4` passed. The stripped game library exports both touchscreen JNI methods, and the FEX smoke executable's load segments are 16 KiB aligned. Linux desktop and FEX smoke runtime remain unchecked for this change.
+
+`sh /work/out/gpu-driver-picker/package.sh` in `gr2port-package-tools:local` built both debug APKs from the current checkout, including its other local changes. Both passed ARM64 ELF and ZIP 16 KiB alignment and APK v3 signature checks. The APKs are in `out/touch-controls-check/`. The stock APK SHA-256 is `b9ae6eb32c90216176b4dfef124b9bed1f45465bb6f20f0131e2dea3aee35db0`. The Turnip APK SHA-256 is `4578df8a3f2994cb63518d94fe041a55b17554661cee17936590a9220fd0f4da`.
+
 ### Vita-style touchscreen controls (November 30, 2026)
 
 At `323f871c` on `android/vita-touch-controls`, holding both lower corners in full-screen touchpad mode presses Gravity Slide (L2). Releasing either thumb ends the slide input while the physical trigger keeps its own state. The gesture starts after the four-finger companion shortcut's 350 ms tap window. Normal touchpad swipes, a tap for the boss finisher prompt, and a held click still use the existing input path.
