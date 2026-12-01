@@ -107,10 +107,11 @@ def main():
     if args.ffmpeg_dir:
         libraries.update({name: args.ffmpeg_dir / "lib" / name for name in FFMPEG_LIBRARIES})
         libraries["libopenal.so"] = args.openal
-    if bool(args.turnip_driver) != bool(args.hooks_dir):
-        parser.error("--turnip-driver and --hooks-dir must be provided together")
+    if args.turnip_driver and not args.hooks_dir:
+        parser.error("--turnip-driver requires --hooks-dir")
     if args.turnip_driver:
         libraries["libvulkan_freedreno.so"] = args.turnip_driver
+    if args.hooks_dir:
         for name in ("libmain_hook.so", "libfile_redirect_hook.so", "libgsl_alloc_hook.so",
                      "libhook_impl.so"):
             libraries[name] = args.hooks_dir / name
