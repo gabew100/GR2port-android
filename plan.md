@@ -12,6 +12,16 @@ Target the AYN Thor first. The first playable build should install on the device
 
 The ARM64 app has reached gameplay and reloaded a manual save after a cold restart on the AYN Thor. All 29 campaign checkpoint routes are defined. A complete run at 30 FPS with the Steam Deck preset, a continuous playthrough, and runtime verification on a 16 KiB Android device are still pending. The System menu opened during the Episode 4 restart test. The Episode 0 elevator exit still needs an in-game retest.
 
+### Android alpha.2 candidate (December 1, 2026)
+
+Build commit `96138d3808509cc30c0145823f4014801ef1d32e` carries over the Episode 4 cutscene, GPU driver picker, touchscreen controller detection, and companion map glow fixes. The build keeps the published alpha's separate FFmpeg and OpenAL libraries, bundled Mesa Turnip 26.2.5, and release signing certificate.
+
+NDK r30 `cmake --build out/android-alpha-2/build --config Release --target gr2port gr2-fex-import-smoke main_hook file_redirect_hook gsl_alloc_hook hook_impl -j 8` passed. The offline Robolectric harness in `out/android-alpha-2/test-launcher.sh` passed four touch-mode and five GPU driver tests. `actionlint`, Python compilation, and all 31 benchmark manifests passed. The changed shared source files match the desktop-checked `main` versions. A clean desktop build of the candidate commit remains unchecked.
+
+The release APK packages version `0.1.0-alpha.2`, version code `4`, and passed v3 signature verification, matching signer verification against alpha.1, and 16 KiB ELF and ZIP alignment checks for all 14 native libraries. APK SHA-256 `bb51a5e95e0646fc42a7fecb42a1c5a903c84f9b7df5006645d1bd49c06f0187`. The source archive was checked against the build commit and the published dependency archive. Its SHA-256 is `db46deffd430146e46990829187e76475eb955f7b2059c756196bd3d2c46476d`.
+
+On the AYN Thor (Android 13/API 33, Adreno 740, 4 KiB pages), `python out/android-alpha-2/thor-upgrade.py` used `adb install --no-incremental -r` to install the hash-verified public alpha.1, then alpha.2. A verified backup captured 105 save and settings files and the previous APK. The upgrade retained the original install timestamp, the launcher still showed **Play**, and its Graphics Settings showed Bundled Turnip. The standalone FEX smoke ran against the installed APK libraries and passed all seven checks. The device repeatedly suspended after wake with Android reporting `sleep_button` before the gameplay check. Evidence is under `out/android-alpha-2/thor-test/`.
+
 ### Initial public alpha
 
 Ship one Turnip APK for compatible Snapdragon/Adreno devices, with the AYN Thor (Android 13, Adreno 740) as the primary tested device. Keep the stock Vulkan build path for developer testing and future driver selection. Android CI packages the Turnip APK and verifies its bundled driver and hooks. Before publishing, verify the candidate's fresh installation, in-app import, gameplay and save reload on hardware, provision persistent release signing, and review third-party redistribution requirements. Publish the APK with its SHA-256 checksum and known issues. Full campaign completion and consistent 30 FPS remain later milestones.
