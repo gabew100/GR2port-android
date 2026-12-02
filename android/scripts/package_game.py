@@ -157,7 +157,7 @@ def main():
         with ZipFile(jar, "w") as archive:
             for entry in sorted(classes.rglob("*.class")):
                 archive.write(entry, entry.relative_to(classes).as_posix())
-        run(d8, "--min-api", "33", "--lib", platform, "--output", work, jar)
+        run(d8, "--min-api", "30", "--lib", platform, "--output", work, jar)
 
         unaligned = work / "unaligned.apk"
         aligned = work / "aligned.apk"

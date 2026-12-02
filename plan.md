@@ -10,6 +10,10 @@ Target the AYN Thor first. The first playable build should install on the device
 
 ## Current status
 
+### Android 11 compatibility experiment
+
+[Issue #2](https://github.com/gabew100/GR2port-android/issues/2) tracks an API 30 prerelease based on alpha.2. The experiment retains the Vulkan 1.3 renderer and the bundled Turnip driver. It lowers the Android installation minimum and replaces the launcher APIs that require API 33. Renderer startup, game import and gameplay still need verification on an Android 11 device such as the Mi 9T Pro.
+
 The ARM64 app has reached gameplay and reloaded a manual save after a cold restart on the AYN Thor. All 29 campaign checkpoint routes are defined. A complete run at 30 FPS with the Steam Deck preset, a continuous playthrough, and runtime verification on a 16 KiB Android device are still pending. The System menu opened during the Episode 4 restart test. The Episode 0 elevator exit still needs an in-game retest.
 
 ### Android alpha.2 candidate (December 1, 2026)

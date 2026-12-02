@@ -54,8 +54,8 @@ public final class SetupActivity extends Activity {
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         if (saved != null) {
-            base = saved.getParcelable("base", Uri.class);
-            update = saved.getParcelable("update", Uri.class);
+            base = saved.getParcelable("base");
+            update = saved.getParcelable("update");
             baseName = saved.getString("baseName");
             updateName = saved.getString("updateName");
         }

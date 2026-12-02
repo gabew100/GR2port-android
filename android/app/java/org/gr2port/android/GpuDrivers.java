@@ -154,10 +154,15 @@ final class GpuDrivers {
                 if (entry == null) throw new IOException("The ZIP needs a meta.json at its root.");
                 JSONObject meta;
                 try (CheckedInputStream input = new CheckedInputStream(archive.getInputStream(entry), new CRC32())) {
-                    byte[] json = input.readNBytes(MAX_METADATA_BYTES + 1);
-                    if (json.length > MAX_METADATA_BYTES) throw new IOException("meta.json is too large.");
+                    byte[] json = new byte[MAX_METADATA_BYTES + 1];
+                    int length = 0;
+                    for (int count; length < json.length &&
+                            (count = input.read(json, length, json.length - length)) != -1;) {
+                        length += count;
+                    }
+                    if (length == json.length) throw new IOException("meta.json is too large.");
                     verifyChecksum(entry, input);
-                    meta = new JSONObject(new String(json, StandardCharsets.UTF_8));
+                    meta = new JSONObject(new String(json, 0, length, StandardCharsets.UTF_8));
                 }
                 int minApi = meta.has("minApi") ? meta.getInt("minApi") : 0;
                 if (minApi > Build.VERSION.SDK_INT) {

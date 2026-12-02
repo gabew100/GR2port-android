@@ -17,6 +17,8 @@ import android.view.WindowInsets;
 import java.util.ArrayList;
 
 final class TouchControls extends View {
+    // MotionEvent.FLAG_CANCELED became public in API 33.
+    static final int POINTER_CANCELED_FLAG = 0x20;
     private static final int L3 = 0, R3 = 1, OPTIONS = 2, UP = 3, RIGHT = 4,
             DOWN = 5, LEFT = 6, L2 = 7, R2 = 8, L1 = 9, R1 = 10,
             TRIANGLE = 11, CIRCLE = 12, CROSS = 13, SQUARE = 14, TOUCH_CLICK = 15,
@@ -274,7 +276,7 @@ final class TouchControls extends View {
 
     private void updateTap(MotionEvent event) {
         if (!tapEligible) return;
-        if (event.getPointerCount() != 1 || (event.getFlags() & MotionEvent.FLAG_CANCELED) != 0) {
+        if (event.getPointerCount() != 1 || (event.getFlags() & POINTER_CANCELED_FLAG) != 0) {
             cancelTap();
             return;
         }
@@ -317,7 +319,7 @@ final class TouchControls extends View {
             int pointer = event.getPointerId(index);
             Control c = fingers.get(pointer);
             if (c != null) {
-                if (touchpadOnly && (event.getFlags() & MotionEvent.FLAG_CANCELED) == 0) {
+                if (touchpadOnly && (event.getFlags() & POINTER_CANCELED_FLAG) == 0) {
                     move(c, event.getX(index), event.getY(index), false);
                     if (action == MotionEvent.ACTION_UP && tapEligible && !touchpadClickHeld) {
                         cancelTap();

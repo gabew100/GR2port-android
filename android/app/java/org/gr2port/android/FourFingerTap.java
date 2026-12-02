@@ -33,7 +33,7 @@ final class FourFingerTap {
                 origins.put(event.getPointerId(index), new PointF(event.getX(index), event.getY(index)));
             }
             eligible = event.getEventTime() - event.getDownTime() <= MAX_TAP_MS
-                    && (event.getFlags() & MotionEvent.FLAG_CANCELED) == 0
+                    && (event.getFlags() & TouchControls.POINTER_CANCELED_FLAG) == 0
                     && action != MotionEvent.ACTION_CANCEL && event.getPointerCount() <= FINGERS
                     && !(releasing && action == MotionEvent.ACTION_POINTER_DOWN)
                     && withinSlop(event, slop);

@@ -59,7 +59,7 @@ All four tabs show health, gravity, special attack and gem counts during gamepla
 
 ## Requirements
 
-- An `arm64-v8a` device running Android 13 (API 33) or newer, with a Qualcomm Adreno GPU supported by the bundled Mesa Turnip Vulkan driver.
+- An `arm64-v8a` device with a Vulkan 1.3 driver. This experimental APK has a minimum of Android 11 (API 30). Android 11 gameplay and bundled Turnip compatibility still need device testing.
 - Your own PS4 base game and matching **v1.11 update**, either as repacked PS4 packages (FPKGs) or as extracted folders for developer staging. Official encrypted PlayStation packages are unsupported.
 - About 28 GB (26 GiB) of free storage for the extracted base game and update, plus space for your original packages if you keep them on the device. Some Android file providers also require temporary space for a copy of the package being imported.
 
