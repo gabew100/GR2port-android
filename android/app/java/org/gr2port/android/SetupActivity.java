@@ -118,6 +118,7 @@ public final class SetupActivity extends Activity {
         LinearLayout content = showPage();
         Button playButton = button(content, "Play", 24, this::play);
         button(content, "Graphics Settings", 8, this::showGraphics);
+        button(content, "System Language", 8, this::showLanguage);
         playButton.requestFocus();
     }
 
@@ -138,7 +139,14 @@ public final class SetupActivity extends Activity {
         status = text(content, "", 16, 12);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         button(content, "Graphics Settings", 16, this::showGraphics);
+        button(content, "System Language", 8, this::showLanguage);
         baseButton.requestFocus();
+    }
+
+    private void showLanguage() {
+        if (getFragmentManager().findFragmentByTag("language") == null) {
+            new LauncherLanguage().show(getFragmentManager(), "language");
+        }
     }
 
     private void showGraphics() {

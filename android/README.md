@@ -154,6 +154,8 @@ To test the renderer without a dump, run `adb shell run-as org.gr2port.android t
 
 ## Drive the AYN Thor from ADB
 
+Open **System Language** in the Android launcher to set the PS4 system language used by the game. **Use Android language** is the default and reads your device's language preferences at launch. Select a language to save an override for the next time you play. The languages shown in-game depend on your dump.
+
 Open **Graphics Settings** in the Android launcher, select your settings, and press **Save** before pressing **Play**. The game reads those settings on startup. The in-game title and System menus also offer Graphics Settings. In those menus, press Back to save and restart when prompted.
 
 In the launcher, open **Graphics Settings → GPU Driver** to choose **System Vulkan**, **Bundled Turnip** if included in the APK, or **Import and use driver ZIP**. Use an Android ARM64 AdrenoTools package with `meta.json` and its `libraryName` `.so` at the root of the ZIP. GR2port keeps one imported driver in private storage and replaces it only after the new package passes validation. Driver choices save when selected and apply at the next game launch. If a driver fails or renders incorrectly, reopen the launcher and choose **System Vulkan** or **Bundled Turnip**. The `GR2port: renderer device` line in the app log identifies the driver the renderer actually used.

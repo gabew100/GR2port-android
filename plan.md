@@ -18,6 +18,14 @@ Ship one Turnip APK for compatible Snapdragon/Adreno devices, with the AYN Thor 
 
 On November 30, 2026, at `25909a9a` plus Turnip-only workflow changes, `out/actionlint/actionlint.exe .github/workflows/android.yml`, `python -m compileall -q android/scripts` and `git -c core.whitespace=cr-at-eol diff --check` passed. The workflow's new archive checks passed against the previously packaged `out/android-game-configure/gr2port-upstream-sync-debug.apk`, including the Turnip driver and all four hooks. The new hosted build and physical release-candidate checks remain pending.
 
+### Android system language (December 2, 2026)
+
+At `dd51fc83` plus local changes, the launcher offers the same PS4 system language choices as the desktop launcher. It follows Android's preferred languages by default and saves manual choices for the next game launch. Regional choices include Spanish for Spain and Latin America. In-game text availability depends on the installed dump.
+
+The offline Robolectric harness (`sh /work/out/launcher-language/run-tests.sh`) passed six tests across Android API 33 and 35, covering regional locale detection, fallback, picker persistence, returning to automatic mode, and the language argument passed to SDL. The Windows Release build (`cmd.exe /d /c out\verify-desktop-regression.cmd`) and NDK r30 ARM64 build (`cmake --build out/android-game-configure --config Release --target gr2port gr2-fex-import-smoke main_hook file_redirect_hook gsl_alloc_hook hook_impl -j 4`) passed.
+
+Packaging (`sh /work/out/launcher-language/package.sh` in `gr2port-package-tools:local`) verified APK v3 signing and 16 KiB alignment. The debug APK at `out/launcher-language/gr2port-debug.apk` has SHA-256 `4951b8a7d1317f5dfacebe4685eccd5bd3a8a08f72b564047c35e902c4bdceec`. ADB listed no connected devices, so in-game language selection and FEX smoke execution remain unverified. The Linux desktop build was not run.
+
 ### Snapdragon 8 Elite Gen 5 graphics report (December 1, 2026)
 
 The public Android alpha (`50ea2667`) already ships libadrenotools hooks and loads its bundled Turnip driver at startup. Driver selection is fixed at packaging time. Windows inspection of the published APK with `Get-FileHash`, `tar`, NDK r30 `llvm-strings` and `llvm-readelf`, and the packager's `verify_native_library` confirmed the published APK checksum and an ARM64, 16 KiB-aligned Mesa Turnip `26.2.5 (git-ddaf85e353)` driver. The driver contains the three-slice Adreno 840 ID `0xffff44050A31`. Mesa 26.3.0 also lists the two-slice ID `0xffff44050A21`, which is absent from the bundled driver. [Public alpha](https://github.com/gabew100/GR2port-android/releases/tag/android-v0.1.0-alpha.1) · [Mesa 26.2.5 GPU table](https://gitlab.freedesktop.org/mesa/mesa/-/blob/mesa-26.2.5/src/freedreno/common/freedreno_devices.py) · [Mesa 26.3.0 GPU table](https://gitlab.freedesktop.org/mesa/mesa/-/blob/mesa-26.3.0/src/freedreno/common/freedreno_devices.py)

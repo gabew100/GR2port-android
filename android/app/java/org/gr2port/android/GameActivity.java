@@ -275,6 +275,9 @@ public final class GameActivity extends SDLActivity {
         if (new File(getFilesDir(), "audio-smoke").delete()) {
             return new String[] { "--android-audio-smoke" };
         }
-        return game == null ? new String[0] : new String[] { "--game", game.getAbsolutePath() };
+        final String language = Integer.toString(LauncherLanguage.gameLanguage(this));
+        return game == null ? new String[] { "--android-console-language", language }
+                : new String[] { "--android-console-language", language,
+                        "--game", game.getAbsolutePath() };
     }
 }
