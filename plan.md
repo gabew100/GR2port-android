@@ -12,6 +12,8 @@ Target the AYN Thor first. The first playable build should install on the device
 
 The ARM64 app has reached gameplay and reloaded a manual save after a cold restart on the AYN Thor. All 29 campaign checkpoint routes are defined. A complete run at 30 FPS with the Steam Deck preset, a continuous playthrough, and runtime verification on a 16 KiB Android device are still pending. The System menu opened during the Episode 4 restart test. The Episode 0 elevator exit still needs an in-game retest.
 
+Alpha 3 carries the companion mission objective and launcher language selection on the signed Alpha 2 release branch. The Android ARM64 workflow builds the release, verifies the Alpha 2 signing certificate and 16 KiB alignment, then publishes the APK, corresponding source and checksums. In-game language selection on the release APK remains unverified on hardware.
+
 ### Initial public alpha
 
 Ship one Turnip APK for compatible Snapdragon/Adreno devices, with the AYN Thor (Android 13, Adreno 740) as the primary tested device. Keep the stock Vulkan build path for developer testing and future driver selection. Android CI packages the Turnip APK and verifies its bundled driver and hooks. Before publishing, verify the candidate's fresh installation, in-app import, gameplay and save reload on hardware, provision persistent release signing, and review third-party redistribution requirements. Publish the APK with its SHA-256 checksum and known issues. Full campaign completion and consistent 30 FPS remain later milestones.

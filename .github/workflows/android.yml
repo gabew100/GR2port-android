@@ -5,29 +5,29 @@ name: Android ARM64
 
 on:
   push:
-    branches: ['**']
+    branches: ['**', '!android/alpha-3-release']
   pull_request:
   workflow_dispatch:
     inputs:
       release:
-        description: Build a permanently signed release candidate
+        description: Build, sign, and publish an Android release
         type: boolean
         default: false
       version_name:
         description: Release version name
         type: string
-        default: '0.1.0-alpha.1'
+        default: '0.1.0-alpha.3'
       version_code:
         description: Increasing Android version code
         type: string
-        default: '3'
+        default: '5'
 
 permissions:
   contents: read
 
 concurrency:
   group: android-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ !inputs.release }}
 
 jobs:
   build:
@@ -44,7 +44,7 @@ jobs:
           VERSION_NAME: ${{ inputs.version_name }}
           VERSION_CODE: ${{ inputs.version_code }}
         run: |
-          [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == refs/heads/android/turnip-alpha ]]
+          [[ "$GITHUB_REF" == refs/heads/android/alpha-3-release ]]
           [[ "$VERSION_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$ ]]
           [[ "$VERSION_CODE" =~ ^[1-9][0-9]*$ ]]
       - name: Free space for native builds
@@ -55,6 +55,11 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
+      - name: Check release notes
+        if: inputs.release
+        env:
+          VERSION_NAME: ${{ inputs.version_name }}
+        run: test -s "docs/releases/android-v$VERSION_NAME.md"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -211,6 +216,8 @@ jobs:
       - name: Sign release candidate
         if: inputs.release
         env:
+          VERSION_NAME: ${{ inputs.version_name }}
+          VERSION_CODE: ${{ inputs.version_code }}
           GR2_KEYSTORE_B64: ${{ secrets.GR2_ANDROID_KEYSTORE_B64 }}
           GR2_SIGN_PASSWORD: ${{ secrets.GR2_ANDROID_KEYSTORE_PASSWORD }}
         run: |
@@ -222,12 +229,19 @@ jobs:
           printf '%s' "$GR2_KEYSTORE_B64" | base64 --decode > "$keystore"
           unset GR2_KEYSTORE_B64
           tools="$ANDROID_SDK_ROOT/build-tools/36.0.0"
-          apk=out/artifacts/gr2port-turnip.apk
+          apk="out/artifacts/gr2port-android-$VERSION_NAME.apk"
           "$tools/apksigner" sign --ks "$keystore" --ks-key-alias gr2port-release \
             --ks-pass env:GR2_SIGN_PASSWORD --key-pass env:GR2_SIGN_PASSWORD \
+            --v4-signing-enabled false \
             --out "$apk" out/android-app/gr2port-turnip-unsigned.apk
-          "$tools/apksigner" verify --verbose --print-certs "$apk"
+          "$tools/apksigner" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/gr2-signature.txt"
+          grep -Fx 'Verified using v3 scheme (APK Signature Scheme v3): true' "$RUNNER_TEMP/gr2-signature.txt"
+          grep -Fx 'Signer #1 certificate SHA-256 digest: b8d82d9ca9320da104cbe02e598a380cdc402453bd6c3ce1c1597264b1b1eeba' "$RUNNER_TEMP/gr2-signature.txt"
           "$tools/zipalign" -c -P 16 4 "$apk"
+          "$tools/aapt" dump badging "$apk" > "$RUNNER_TEMP/gr2-badging.txt"
+          grep -F "package: name='org.gr2port.android' versionCode='$VERSION_CODE' versionName='$VERSION_NAME'" "$RUNNER_TEMP/gr2-badging.txt"
+          grep -Fx "sdkVersion:'33'" "$RUNNER_TEMP/gr2-badging.txt"
+          if grep -q '^application-debuggable' "$RUNNER_TEMP/gr2-badging.txt"; then exit 1; fi
       - name: Archive corresponding source
         if: inputs.release
         run: |
@@ -242,3 +256,29 @@ jobs:
           path: out/artifacts/
           if-no-files-found: error
           retention-days: 14
+
+  publish:
+    if: inputs.release
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: gr2port-android-arm64-${{ github.sha }}
+          path: out/artifacts
+      - name: Publish Android release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_NAME: ${{ inputs.version_name }}
+        run: |
+          (cd out/artifacts && sha256sum --strict -c SHA256SUMS)
+          tag="android-v$VERSION_NAME"
+          gh release create "$tag" --target "$GITHUB_SHA" --latest \
+            --title "GR2port-android v$VERSION_NAME" --notes-file "docs/releases/$tag.md" \
+            "out/artifacts/gr2port-android-$VERSION_NAME.apk" \
+            out/artifacts/gr2port-android-source.tar.gz out/artifacts/SHA256SUMS
