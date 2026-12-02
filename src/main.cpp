@@ -30,6 +30,9 @@
 #include "core/game_check/game_check.h"
 #include "core/game_check/start_report.h"
 #include "core/ipc/ipc.h"
+#ifdef __ANDROID__
+#include "core/language/language.h"
+#endif
 #include "core/prompt_packs/prompt_packs.h"
 #include "core/recompiled/recompiled.h"
 #include "core/user_settings.h"
@@ -131,8 +134,12 @@ int main(int argc, char* argv[]) {
 #ifdef __ANDROID__
     bool rendererSmoke = false;
     bool audioSmoke = false;
+    std::optional<int> androidConsoleLanguage;
     app.add_flag("--android-renderer-smoke", rendererSmoke, "Test the Android renderer without a game dump");
     app.add_flag("--android-audio-smoke", audioSmoke, "Test Android audio without a game dump");
+    const auto consoleLanguages = Gr2Port::Language::Listed();
+    app.add_option("--android-console-language", androidConsoleLanguage, "PS4 system language")
+        ->check(CLI::IsMember(std::vector<int>(consoleLanguages.begin(), consoleLanguages.end())));
 #endif
 
     app.add_option("--add-game-folder", addGameFolder)->check(CLI::ExistingDirectory);
@@ -203,6 +210,10 @@ int main(int argc, char* argv[]) {
     }
     if (audioSmoke) {
         return Gr2Port::Android::RunAudioSmoke();
+    }
+    if (androidConsoleLanguage) {
+        EmulatorSettings.SetConsoleLanguage(*androidConsoleLanguage);
+        Gr2Port::Language::Use(*androidConsoleLanguage);
     }
 #endif
     Core::Recompiled::Configure();
