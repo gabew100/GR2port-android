@@ -7,6 +7,8 @@ SPDX-License-Identifier: GPL-2.0-or-later
 
 *Gravity Rush 2* on ARM64 Android, with a Vulkan renderer, handheld graphics presets, and built-in support for the AYN Thor's lower screen.
 
+[![Add to Obtainium](https://img.shields.io/badge/Add%20to-Obtainium-2563eb)](https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fadd%2Fhttps%3A%2F%2Fgithub.com%2Fgabew100%2FGR2port-android)
+
 [Install and launch](#install-and-launch) · [Build the APK](#build-the-debug-apk)
 
 ![Kat stands on cracked orange ground beneath a luminous sphere in Episode 19](docs/screenshots/thor-episode-19.png)
@@ -59,11 +61,11 @@ All four tabs show health, gravity, special attack and gem counts during gamepla
 
 ## Requirements
 
-- An `arm64-v8a` device running Android 13 (API 33) or newer, with a Qualcomm Adreno GPU supported by the bundled Mesa Turnip Vulkan driver.
+- An `arm64-v8a` device running Android 13 (API 33) or newer, with a Vulkan 1.3 driver.
 - Your own PS4 base game and matching **v1.11 update**, either as repacked PS4 packages (FPKGs) or as extracted folders for developer staging. Official encrypted PlayStation packages are unsupported.
 - About 28 GB (26 GiB) of free storage for the extracted base game and update, plus space for your original packages if you keep them on the device. Some Android file providers also require temporary space for a copy of the package being imported.
 
-The initial public alpha targets Snapdragon/Adreno devices and will ship a single APK with the bundled Mesa Turnip driver. Gameplay has been tested on the AYN Thor (Android 13, Adreno 740, Mesa Turnip), the primary supported device. Other Adreno devices may have compatibility or performance issues. Mali and other non-Adreno GPUs are outside the initial alpha's support scope. A full campaign playthrough and consistent 30 FPS are still unverified. [Port plan and device results](plan.md)
+We tested gameplay on the AYN Thor (Android 13, Snapdragon 8 Gen 2, Adreno 740) with bundled Mesa Turnip. The bundled driver also recognizes GPUs such as the Adreno 750 and 830, where GR2port gameplay remains unverified. [Port plan and device results](plan.md) · [GPU driver guide](android/README.md#drive-the-ayn-thor-from-adb)
 
 ## Install and launch
 

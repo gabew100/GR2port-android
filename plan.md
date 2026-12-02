@@ -54,6 +54,8 @@ Ship one Turnip APK for compatible Snapdragon/Adreno devices, with the AYN Thor 
 
 On November 30, 2026, at `25909a9a` plus Turnip-only workflow changes, `out/actionlint/actionlint.exe .github/workflows/android.yml`, `python -m compileall -q android/scripts` and `git -c core.whitespace=cr-at-eol diff --check` passed. The workflow's new archive checks passed against the previously packaged `out/android-game-configure/gr2port-upstream-sync-debug.apk`, including the Turnip driver and all four hooks. The new hosted build and physical release-candidate checks remain pending.
 
+Main integration of `0771b4f7` with `621ee1b6` preserved the tested Android runtime and Alpha 3 packaging code. The offline Robolectric launcher, companion map and crowd harness passed all 14 tests on API 33 and 35, all 31 benchmark manifests validated, Python byte-compilation and actionlint passed, and the staged diff passed `git diff --check`. No additional physical-device testing was performed during integration.
+
 ### Android system language (December 2, 2026)
 
 At `dd51fc83` plus local changes, the launcher offers the same PS4 system language choices as the desktop launcher. It follows Android's preferred languages by default and saves manual choices for the next game launch. Regional choices include Spanish for Spain and Latin America. In-game text availability depends on the installed dump.
