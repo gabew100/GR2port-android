@@ -16,6 +16,11 @@
 #include "core/file_format/psf.h"
 #include "core/game_check/game_check.h"
 #include "core/game_check/game_patches.h"
+#ifdef __ANDROID__
+#include "common/gravity_rush.h"
+#include "core/game_check/crowd_density.h"
+#include "core/recompiled/recompiled.h"
+#endif
 #include "memory_patcher.h"
 
 namespace MemoryPatcher {
@@ -132,6 +137,38 @@ std::string convertValueToHex(const std::string type, const std::string valueStr
 
 void ApplyPendingPatches();
 
+#ifdef __ANDROID__
+static void ApplyCrowdDensity(pugi::xml_node patches, std::string_view version) {
+    namespace Crowd = Gr2Port::CrowdDensity;
+    const auto patch = patches.find_child_by_attribute("Metadata", "Name", Crowd::HalfPatch.data());
+    const bool reduced = Gr2Port::GamePatches::IsEnabled(Crowd::HalfPatch, "Performance", false);
+    const auto image = std::span{reinterpret_cast<u8*>(g_eboot_address), g_eboot_image_size};
+    const auto result = Common::IsGravityRush2()
+                            ? Crowd::Apply(image, patch, version, g_eboot_name, reduced)
+                            : Crowd::Result::Incompatible;
+    if (result == Crowd::Result::Applied || result == Crowd::Result::Restored) {
+        for (const auto& site : Crowd::Sites) {
+            Core::Recompiled::Invalidate(g_eboot_address + site.offset, site.stock.size() / 2);
+        }
+    }
+    switch (result) {
+    case Crowd::Result::Default:
+        LOG_INFO(Loader, "Crowd Density: Default (stock v1.11 code)");
+        break;
+    case Crowd::Result::Applied:
+    case Crowd::Result::AlreadyApplied:
+        LOG_INFO(Loader, "Crowd Density: {} (Reduced, Experimental)", Crowd::HalfPatch);
+        break;
+    case Crowd::Result::Restored:
+        LOG_INFO(Loader, "Crowd Density: Default (restored stock v1.11 code)");
+        break;
+    case Crowd::Result::Incompatible:
+        LOG_WARNING(Loader, "Crowd Density: skipped, v1.11 executable or patch data did not match");
+        break;
+    }
+}
+#endif
+
 // path names a patch file; with text, text is the XML itself.
 void ApplyPatchesFromXML(std::filesystem::path path, std::string_view text = {}) {
     pugi::xml_document doc;
@@ -147,6 +184,11 @@ void ApplyPatchesFromXML(std::filesystem::path path, std::string_view text = {})
              it != patchXML.children().end(); ++it) {
 
             if (std::string(it->name()) == "Metadata") {
+#ifdef __ANDROID__
+                if (Gr2Port::CrowdDensity::IsCrowdPatch(it->attribute("Name").value())) {
+                    continue;
+                }
+#endif
                 if (Gr2Port::GamePatches::IsEnabled(
                         it->attribute("Name").value(), it->attribute("Category").value(),
                         std::string(it->attribute("isEnabled").value()) == "true")) {
@@ -222,6 +264,11 @@ void ApplyPatchesFromXML(std::filesystem::path path, std::string_view text = {})
                 }
             }
         }
+#ifdef __ANDROID__
+        if (!text.empty()) {
+            ApplyCrowdDensity(patchXML, app_version);
+        }
+#endif
     } else {
         LOG_ERROR(Loader, "Could not parse patch XML: {}", result.description());
     }

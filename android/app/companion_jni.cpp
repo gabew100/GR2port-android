@@ -185,34 +185,16 @@ Java_org_gr2port_android_CompanionPresentation_nativeState(JNIEnv*, jclass) {
            (Gr2Port::PhotoUi::Hidden() ? 8 : 0) | (companion_busy.load() ? 16 : 0) |
            ((companion_map || Gr2Port::PlayerControl::NativeMapOpen()) ? 32 : 0) |
            (companion_map ? 64 : 0) |
-           ((companion_map && Gr2Port::PlayerControl::CompanionWaypointRecentlySet()) ? 128 : 0) |
            (companion_map ? Gr2Port::PlayerControl::CompanionMapDisplay() << 8 : 0);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_org_gr2port_android_CompanionPresentation_nativeMetrics(JNIEnv* env, jclass) {
     const auto metrics = Gr2Port::PlayerControl::ReadMetrics();
-    const auto map = Gr2Port::PlayerControl::ReadMap();
-    auto areas = nlohmann::json::array();
-    for (const auto& area : map.areas) {
-        areas.push_back({area.name, area.x, area.z, area.xx, area.xz, area.zx, area.zz});
-    }
-    auto markers = nlohmann::json::array();
-    for (const auto& marker : map.markers) {
-        markers.push_back({marker.icon, marker.title, marker.x, marker.z});
-    }
     const auto payload = nlohmann::json{
-        {"area", metrics.area}, {"background", metrics.background},
-        {"worldPosition", metrics.position_valid
-            ? nlohmann::json::array({metrics.world_x, metrics.world_z})
-            : nlohmann::json(nullptr)},
-        {"mapAreas", std::move(areas)}, {"mapMarkers", std::move(markers)},
+        {"area", metrics.area},
         {"values", {metrics.health, metrics.health_max, metrics.gravity, metrics.special,
-                    metrics.special_max, metrics.gems, metrics.position_valid ? 1 : 0,
-                    metrics.x, metrics.y, metrics.z}},
-        {"backgroundPosition", metrics.background_position_valid
-            ? nlohmann::json::array({metrics.background_x, metrics.background_z})
-            : nlohmann::json(nullptr)}
+                    metrics.special_max, metrics.gems}},
     }.dump();
     return env->NewStringUTF(payload.c_str());
 }
@@ -545,10 +527,21 @@ Java_org_gr2port_android_CompanionPresentation_nativeMapDrag(JNIEnv*, jclass, jf
     return Gr2Port::PlayerControl::DragCompanionMap(x, y, active);
 }
 
-extern "C" JNIEXPORT jboolean JNICALL
+extern "C" JNIEXPORT jlong JNICALL
 Java_org_gr2port_android_CompanionPresentation_nativeMapTap(JNIEnv*, jclass, jfloat x, jfloat y,
                                                            jfloat radius) {
-    return Gr2Port::PlayerControl::TapCompanionMap(x, y, radius);
+    return static_cast<jlong>(Gr2Port::PlayerControl::TapCompanionMap(x, y, radius));
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_org_gr2port_android_CompanionPresentation_nativeClearMapWaypoint(JNIEnv*, jclass) {
+    return static_cast<jlong>(Gr2Port::PlayerControl::ClearCompanionMapWaypoint());
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_org_gr2port_android_CompanionPresentation_nativeMapWaypointResult(JNIEnv*, jclass,
+                                                                      jlong request) {
+    return Gr2Port::PlayerControl::MapWaypointResult(static_cast<u64>(request));
 }
 
 extern "C" JNIEXPORT jlong JNICALL
@@ -583,8 +576,9 @@ Java_org_gr2port_android_CompanionPresentation_nativeRequestMapFrame(JNIEnv*, jc
     return Gr2Port::PlayerControl::NativeMapOpen() ? Gr2Port::Screenshot::RequestPreview() : 0;
 }
 
-extern "C" JNIEXPORT jbyteArray JNICALL
-Java_org_gr2port_android_CompanionPresentation_nativeMapFrame(JNIEnv* env, jclass, jlong request) {
+extern "C" JNIEXPORT jobject JNICALL
+Java_org_gr2port_android_CompanionPresentation_nativeMapFrame(JNIEnv* env, jclass presentation,
+                                                               jlong request) {
     auto frame = Gr2Port::Screenshot::TakePreview(static_cast<u64>(request));
     if (!frame || (!Gr2Port::PlayerControl::CompanionMapOpen() &&
                    !Gr2Port::PlayerControl::NativeMapOpen())) return nullptr;
@@ -592,15 +586,15 @@ Java_org_gr2port_android_CompanionPresentation_nativeMapFrame(JNIEnv* env, jclas
     if (!frame->width || !frame->height || count != u64{frame->width} * frame->height * 4 ||
         count > 64 * 1024 * 1024) return nullptr;
     for (size_t i = 3; i < count; i += 4) frame->rgba[i] = 255;
-    const std::array<u32, 2> extent{frame->width, frame->height};
-    auto data = env->NewByteArray(static_cast<jsize>(sizeof(extent) + count));
-    if (data) {
-        env->SetByteArrayRegion(data, 0, sizeof(extent),
-                                reinterpret_cast<const jbyte*>(extent.data()));
-        env->SetByteArrayRegion(data, sizeof(extent), static_cast<jsize>(count),
-                                reinterpret_cast<const jbyte*>(frame->rgba.data()));
-    }
-    return data;
+    const auto make_bitmap = env->GetStaticMethodID(presentation, "makeMapBitmap",
+        "(IILjava/nio/ByteBuffer;)Landroid/graphics/Bitmap;");
+    if (!make_bitmap) return nullptr;
+    // Java copies the pixels before this frame releases the backing storage.
+    const auto pixels = env->NewDirectByteBuffer(frame->rgba.data(), static_cast<jlong>(count));
+    return pixels ? env->CallStaticObjectMethod(presentation, make_bitmap,
+                                                static_cast<jint>(frame->width),
+                                                static_cast<jint>(frame->height), pixels)
+                  : nullptr;
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL

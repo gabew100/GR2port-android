@@ -279,7 +279,9 @@ public final class LauncherGraphics extends DialogFragment {
     private void updateLabels() {
         for (int i = 0; i < buttons.size(); ++i) {
             JSONObject row = rows.optJSONObject(i);
-            buttons.get(i).setText(row.optString("label") + "\n" + row.optString("value"));
+            String notice = row.optString("notice");
+            String label = row.optString("label") + "\n" + row.optString("value");
+            buttons.get(i).setText(notice.isEmpty() ? label : label + "\n" + notice);
         }
     }
 

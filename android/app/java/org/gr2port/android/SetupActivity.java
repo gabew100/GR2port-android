@@ -6,7 +6,10 @@ package org.gr2port.android;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.pm.ShortcutInfo;
+import android.content.pm.ShortcutManager;
 import android.database.Cursor;
+import android.graphics.drawable.Icon;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -22,9 +25,14 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 import java.io.File;
+import java.util.List;
 
 public final class SetupActivity extends Activity {
+    private static final String GAME_TITLE = "Gravity Rush 2";
+    private static final String PLAY_ACTION = "org.gr2port.android.PLAY";
+    private static final String PLAY_SHORTCUT = "play-gravity-rush-2";
     private static final int PICK_BASE = 1;
     private static final int PICK_UPDATE = 2;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -53,6 +61,7 @@ public final class SetupActivity extends Activity {
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        refreshPinnedShortcut();
         if (saved != null) {
             base = saved.getParcelable("base", Uri.class);
             update = saved.getParcelable("update", Uri.class);
@@ -63,7 +72,11 @@ public final class SetupActivity extends Activity {
         if (new File(files, "renderer-smoke").isFile() || new File(files, "audio-smoke").isFile()) {
             play();
         } else if (activeImport == null && GameImport.canLaunch(this)) {
-            showReady();
+            if (saved == null && PLAY_ACTION.equals(getIntent().getAction())) {
+                play();
+            } else {
+                showReady();
+            }
         } else {
             showSetup();
         }
@@ -107,7 +120,7 @@ public final class SetupActivity extends Activity {
         int available = Math.max(1, getResources().getConfiguration().screenWidthDp - 48);
         frame.addView(content, new LinearLayout.LayoutParams(dp(Math.min(available, 520)), -2));
 
-        TextView title = text(content, "Gravity Rush 2", 32, 0);
+        TextView title = text(content, GAME_TITLE, 32, 0);
         title.setAccessibilityHeading(true);
         setContentView(scroll);
         return content;
@@ -119,6 +132,11 @@ public final class SetupActivity extends Activity {
         Button playButton = button(content, "Play", 24, this::play);
         button(content, "Graphics Settings", 8, this::showGraphics);
         button(content, "System Language", 8, this::showLanguage);
+        button(content, "Button Prompts", 8, this::showPrompts);
+        ShortcutManager shortcuts = getSystemService(ShortcutManager.class);
+        if (shortcuts != null && shortcuts.isRequestPinShortcutSupported()) {
+            button(content, "Add Play shortcut to home screen", 8, () -> pinPlayShortcut(shortcuts));
+        }
         playButton.requestFocus();
     }
 
@@ -152,6 +170,35 @@ public final class SetupActivity extends Activity {
     private void showGraphics() {
         if (getFragmentManager().findFragmentByTag("graphics") == null) {
             new LauncherGraphics().show(getFragmentManager(), "graphics");
+        }
+    }
+
+    private void showPrompts() {
+        if (getFragmentManager().findFragmentByTag("prompts") == null) {
+            new LauncherPrompts().show(getFragmentManager(), "prompts");
+        }
+    }
+
+    private void refreshPinnedShortcut() {
+        ShortcutManager shortcuts = getSystemService(ShortcutManager.class);
+        if (shortcuts == null) return;
+        for (ShortcutInfo pinned : shortcuts.getPinnedShortcuts()) {
+            if (PLAY_SHORTCUT.equals(pinned.getId()) && !TextUtils.equals(GAME_TITLE, pinned.getShortLabel())) {
+                shortcuts.updateShortcuts(List.of(new ShortcutInfo.Builder(this, PLAY_SHORTCUT)
+                        .setShortLabel(GAME_TITLE).build()));
+                return;
+            }
+        }
+    }
+
+    private void pinPlayShortcut(ShortcutManager shortcuts) {
+        int icon = getApplicationInfo().icon;
+        ShortcutInfo.Builder shortcut = new ShortcutInfo.Builder(this, PLAY_SHORTCUT)
+                .setShortLabel(GAME_TITLE)
+                .setIntent(new Intent(PLAY_ACTION, null, this, SetupActivity.class));
+        if (icon != 0) shortcut.setIcon(Icon.createWithResource(this, icon));
+        if (!shortcuts.requestPinShortcut(shortcut.build(), null)) {
+            Toast.makeText(this, "The launcher could not add the Play shortcut.", Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -264,7 +311,8 @@ public final class SetupActivity extends Activity {
     }
 
     private void play() {
-        startActivity(new Intent(this, GameActivity.class));
+        startActivity(new Intent(this, GameActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
         finish();
     }
 }

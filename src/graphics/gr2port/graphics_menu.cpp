@@ -18,6 +18,9 @@
 
 #include "common/logging/log.h"
 #include "core/game_check/game_patches.h"
+#ifdef __ANDROID__
+#include "core/game_check/crowd_density.h"
+#endif
 #include "core/recompiled/recompiled.h"
 #include "graphics/gr2port/camera_menu.h"
 #include "graphics/gr2port/field_of_view.h"
@@ -419,6 +422,20 @@ constexpr std::array<Quality, 3> OcclusionQualities{Quality::Original, Quality::
 constexpr std::array<Quality, 3> BlurQualities{Quality::Original, Quality::Low, Quality::Off};
 constexpr std::array<u32, 5> AnisotropyLevels{0, 2, 4, 8, 16};
 
+#ifdef __ANDROID__
+constexpr Setting CrowdDensitySetting{
+    "Crowd Density",
+    [](const Values&) { return Choices({"Default", "Reduced (Experimental)"}); },
+    [](const Values& values) {
+        const auto extra = values.game.extras.find(std::string(CrowdDensity::HalfPatch));
+        return extra != values.game.extras.end() && extra->second ? 1 : 0;
+    },
+    [](Values& values, int choice) {
+        values.game.extras[std::string(CrowdDensity::HalfPatch)] = choice == 1;
+    },
+};
+#endif
+
 const auto Table = std::to_array<Setting>({
     {"Preset",
      [](const Values&) {
@@ -731,6 +748,9 @@ const auto Table = std::to_array<Setting>({
      [](Values& values, int choice) {
          values.game.frame_rate = GamePatches::FrameRates[choice].fps;
      }},
+#ifdef __ANDROID__
+    CrowdDensitySetting,
+#endif
 });
 
 // The name of the setting's choice in values, and the count of choices to cycle through.
@@ -1229,8 +1249,7 @@ void Change(int step, bool wrap) {
 }
 
 // The fields the page changes, from values into stored, and the preset they match.
-void CopyPage(const Values& values, [[maybe_unused]] const Settings::Display& opened,
-              Values& stored) {
+void CopyPage(const Values& values, [[maybe_unused]] const Values& opened, Values& stored) {
     const bool pass_times = stored.graphics.pass_times;
     stored.graphics = values.graphics;
     stored.graphics.pass_times = pass_times;
@@ -1239,7 +1258,11 @@ void CopyPage(const Values& values, [[maybe_unused]] const Settings::Display& op
     stored.game.frame_rate = values.game.frame_rate;
     stored.display.vsync = values.display.vsync;
 #ifdef __ANDROID__
-    if (values.display.second_screen_companion != opened.second_screen_companion) {
+    const int crowd_density = CrowdDensitySetting.get(values);
+    if (crowd_density != CrowdDensitySetting.get(opened)) {
+        CrowdDensitySetting.set(stored, crowd_density);
+    }
+    if (values.display.second_screen_companion != opened.display.second_screen_companion) {
         stored.display.second_screen_companion = values.display.second_screen_companion;
     }
     stored.display.fps_counter = values.display.fps_counter;
@@ -1256,7 +1279,7 @@ bool Differ(const Values& a, const Values& b) {
         Table, [&](const Setting& setting) { return setting.get(a) != setting.get(b); });
 }
 
-bool SavePage(const Values& values, const Settings::Display& opened, u64 number) {
+bool SavePage(const Values& values, const Values& opened, u64 number) {
     std::scoped_lock lock{g_save_mutex};
     if (g_saves.load() != number ||
         !Settings::Update([&](Values& stored) { CopyPage(values, opened, stored); })) {
@@ -1272,7 +1295,7 @@ bool SavePage(const Values& values, const Settings::Display& opened, u64 number)
 
 void Save(const Values& values) {
     const u64 number = g_saves.fetch_add(1) + 1;
-    std::thread([values, opened = g_opened.display, number] {
+    std::thread([values, opened = g_opened, number] {
         SavePage(values, opened, number);
     }).detach();
 }
@@ -1316,7 +1339,7 @@ bool SaveAndNotify([[maybe_unused]] bool in_game) {
     }
 #ifdef __ANDROID__
     g_can_restart = false;
-    if (!SavePage(g_values, g_opened.display, g_saves.fetch_add(1) + 1)) {
+    if (!SavePage(g_values, g_opened, g_saves.fetch_add(1) + 1)) {
         OpenDialog(SaveErrorKey, 0, -1);
         return true;
     }
@@ -1698,16 +1721,20 @@ std::string LauncherSettings(const std::filesystem::path& config, std::string_vi
             }
             const u64 row = change[0].get<u64>();
             const u64 choice = change[1].get<u64>();
-            if (row >= Table.size() || !visible(Table[row]) ||
-                choice >= static_cast<u64>(CycleCount(Table[row], values))) {
+            if (row >= Table.size()) {
                 return false;
             }
-            Table[row].set(values, static_cast<int>(choice));
+            const Setting& setting = Table[row];
+            if (!visible(setting) || choice >= static_cast<u64>(CycleCount(setting, values))) {
+                return false;
+            }
+            setting.set(values, static_cast<int>(choice));
         }
         values.graphics.preset = Settings::MatchPreset(values.game, values.graphics);
-        constexpr std::array<std::string_view, 6> first{
-            "Preset", "Render Resolution", "FPS Cap", "FPS Counter", "Upscaler", "Frame Generation"};
-        const auto add = [&](const Setting& setting) {
+        constexpr std::array<std::string_view, 9> first{
+            "Preset", "Render Resolution", "FPS Cap", "FPS Counter", "Upscaler", "Frame Generation",
+            "Near Environment LOD Quality", "Character Detail", CrowdDensitySetting.label};
+        const auto add = [&](const Setting& setting, std::size_t id) {
             Names choices = setting.names(values);
             const int selected = setting.get(values);
             const std::string name = selected >= 0 && selected < static_cast<int>(choices.size())
@@ -1716,18 +1743,21 @@ std::string LauncherSettings(const std::filesystem::path& config, std::string_vi
             if (setting.custom_last) {
                 choices.pop_back();
             }
-            rows.push_back({{"id", &setting - Table.data()}, {"label", setting.label},
+            rows.push_back({{"id", id}, {"label", setting.label},
                             {"value", name}, {"selected", selected}, {"choices", choices}});
+            if (std::string_view{setting.label} == CrowdDensitySetting.label) {
+                rows.back()["notice"] = "Requires restart.";
+            }
         };
         for (const std::string_view label : first) {
             const auto setting = std::ranges::find(Table, label, &Setting::label);
             if (setting != Table.end()) {
-                add(*setting);
+                add(*setting, setting - Table.begin());
             }
         }
         for (const Setting& setting : Table) {
             if (visible(setting) && std::ranges::find(first, setting.label) == first.end()) {
-                add(setting);
+                add(setting, &setting - Table.data());
             }
         }
         valid = true;

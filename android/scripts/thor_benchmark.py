@@ -122,7 +122,8 @@ def open_story_title(adb, probe_route=False):
     if probe_route:
         shell_output(adb, "run-as", PACKAGE, "touch", QUICK_MARKER)
     try:
-        shell_output(adb, "am", "start", "-W", "-n", f"{PACKAGE}/.GameActivity")
+        shell_output(adb, "am", "start", "-W", "-a", f"{PACKAGE}.PLAY", "-n",
+                     f"{PACKAGE}/.SetupActivity")
         deadline = time.monotonic() + 90
         while time.monotonic() < deadline:
             try:

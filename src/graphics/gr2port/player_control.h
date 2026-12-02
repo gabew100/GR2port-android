@@ -6,7 +6,6 @@
 #include <cstddef>
 #ifdef __ANDROID__
 #include <string>
-#include <vector>
 #endif
 
 #include "common/types.h"
@@ -33,31 +32,12 @@ struct Metrics {
     int gems = -1;
     u32 styles = 0;
     bool position_valid = false;
-    bool background_position_valid = false;
-    std::string area, background;
+    std::string area;
     float x = 0, y = 0, z = 0;
-    float background_x = 0, background_z = 0;
     float world_x = 0, world_z = 0;
 };
 
 Metrics ReadMetrics();
-struct MapArea {
-    std::string name;
-    float x, z, xx, xz, zx, zz;
-};
-
-struct MapMarker {
-    std::string icon, title;
-    float x, z;
-    u32 key;
-};
-
-struct Map {
-    std::vector<MapArea> areas;
-    std::vector<MapMarker> markers;
-};
-
-Map ReadMap();
 struct Journal {
     std::string data;
     bool live = false;
@@ -85,16 +65,18 @@ enum class MapDisplay : u32 {
     Following = 2,
     Menu = 4,
     DistrictReady = 8,
+    Waypoint = 16,
 };
 
 void SetCompanionActive(bool active);
 void SetCompanionMapRequested(bool requested);
 bool CompanionMapOpen();
 u32 CompanionMapDisplay();
-bool CompanionWaypointRecentlySet();
 bool SendCompanionMapAction(MapAction action);
 bool DragCompanionMap(float x, float y, bool active);
-bool TapCompanionMap(float x, float y, float radius);
+u64 TapCompanionMap(float x, float y, float radius);
+u64 ClearCompanionMapWaypoint();
+int MapWaypointResult(u64 request);
 u64 RequestMissionWaypoint(std::string mission, bool clear);
 int MissionWaypointResult(u64 request);
 bool DrawCompanionMapClip(VAddr handle, VAddr context, void PS4_SYSV_ABI (*draw)(u64, u64));

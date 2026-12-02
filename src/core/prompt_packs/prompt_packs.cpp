@@ -118,6 +118,9 @@ struct Pack {
 // The packs of the running game in the order they apply: the button prompt layout, then the mods.
 struct PackSet {
     std::vector<Pack> packs;
+#ifdef __ANDROID__
+    std::filesystem::path input_override;
+#endif
     std::optional<std::size_t> layout;
     // The keyboard pack's blank textures, when the pad's prompts follow changed button bindings,
     // and the pad whose names they show.
@@ -143,6 +146,10 @@ constexpr std::array Gr2ModPacks{
 // Button prompt layouts; each one's pack is the folder of the same name.
 constexpr std::array<std::string_view, 5> Layouts{"xbox", "switch", "steamdeck", "steamcontroller",
                                                   "keyboard"};
+
+#ifdef __ANDROID__
+std::string android_layout = "off";
+#endif
 
 // The font the keyboard prompts draw key names in: the game's own DIN Round Bold.
 constexpr std::string_view KeyFontArchive = "gravite2_chunk0.psarc";
@@ -670,7 +677,17 @@ PackSet LoadPacks() {
     const std::string game = is_gr2 ? "GR2" : "GRR";
     // GR2 shows the buttons of the pad that plays it.
     bool gyro = false;
-    const std::string layout = is_gr2 ? StartLayout(gyro) : ReadLayout("grrPromptLayout");
+    std::string layout = is_gr2 ? StartLayout(gyro) : ReadLayout("grrPromptLayout");
+#ifdef __ANDROID__
+    if (is_gr2) {
+        // Keep the controller's existing swipe preset when the player changes the artwork.
+        if (layout != "off" && layout != "keyboard") {
+            set.input_override = Common::FS::GetUserPath(Common::FS::PathType::UserDir) /
+                                 "prompt_mods" / game / layout / "input.ini";
+        }
+        layout = android_layout;
+    }
+#endif
     // GR2's own PlayStation prompts take the playstation pack: the icons of GR2port's own
     // functions, in the game's art.
     if (std::find(Layouts.begin(), Layouts.end(), layout) != Layouts.end() ||
@@ -1511,6 +1528,9 @@ void FixArchiveStat(std::string_view guest_path, FileStat& stat) {
 }
 
 std::filesystem::path InputOverrideFile() {
+#ifdef __ANDROID__
+    if (Common::IsGravityRush2()) return ActivePacks().input_override;
+#endif
     const Pack* pack = LayoutPack();
     return pack != nullptr && pack->has_input_override ? pack->dir / "input.ini"
                                                        : std::filesystem::path{};
@@ -1550,5 +1570,11 @@ void InstallBundled() {
 std::string AutomaticLayout() {
     return ConnectedPadLayout();
 }
+
+#ifdef __ANDROID__
+void SetAndroidLayout(std::string_view layout) {
+    android_layout = layout == "switch" || layout == "xbox" ? layout : "off";
+}
+#endif
 
 } // namespace PromptPacks

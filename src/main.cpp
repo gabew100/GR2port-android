@@ -135,11 +135,14 @@ int main(int argc, char* argv[]) {
     bool rendererSmoke = false;
     bool audioSmoke = false;
     std::optional<int> androidConsoleLanguage;
+    std::string androidButtonPrompts = "xbox";
     app.add_flag("--android-renderer-smoke", rendererSmoke, "Test the Android renderer without a game dump");
     app.add_flag("--android-audio-smoke", audioSmoke, "Test Android audio without a game dump");
     const auto consoleLanguages = Gr2Port::Language::Listed();
     app.add_option("--android-console-language", androidConsoleLanguage, "PS4 system language")
         ->check(CLI::IsMember(std::vector<int>(consoleLanguages.begin(), consoleLanguages.end())));
+    app.add_option("--android-button-prompts", androidButtonPrompts, "Button prompt layout")
+        ->check(CLI::IsMember({"playstation", "switch", "xbox"}));
 #endif
 
     app.add_option("--add-game-folder", addGameFolder)->check(CLI::ExistingDirectory);
@@ -215,6 +218,7 @@ int main(int argc, char* argv[]) {
         EmulatorSettings.SetConsoleLanguage(*androidConsoleLanguage);
         Gr2Port::Language::Use(*androidConsoleLanguage);
     }
+    PromptPacks::SetAndroidLayout(androidButtonPrompts);
 #endif
     Core::Recompiled::Configure();
 

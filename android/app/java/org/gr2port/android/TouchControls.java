@@ -45,6 +45,7 @@ final class TouchControls extends View {
     private final ArrayList<Control> controls = new ArrayList<>();
     private final SparseArray<Control> fingers = new SparseArray<>();
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final String promptLayout;
     private final int touchSlop;
     private float scale = 1;
     private int touchCount;
@@ -60,6 +61,7 @@ final class TouchControls extends View {
 
     TouchControls(Context context) {
         super(context);
+        promptLayout = LauncherPrompts.gameLayout(context);
         touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         setFocusable(false);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -119,10 +121,12 @@ final class TouchControls extends View {
         float padX = left + 76*scale, faceX = right - 76*scale;
         float padY = bottom - 227*scale;
         add(DPAD, "", padX, padY, 116*scale, 116*scale, false);
-        add(TRIANGLE, "△", faceX, padY - 40*scale, 42*scale, 42*scale, true);
-        add(CROSS, "×", faceX, padY + 40*scale, 42*scale, 42*scale, true);
-        add(SQUARE, "□", faceX - 40*scale, padY, 42*scale, 42*scale, true);
-        add(CIRCLE, "○", faceX + 40*scale, padY, 42*scale, 42*scale, true);
+        boolean thor = promptLayout.equals("switch");
+        boolean xbox = promptLayout.equals("xbox");
+        add(TRIANGLE, thor ? "X" : xbox ? "Y" : "△", faceX, padY - 40*scale, 42*scale, 42*scale, true);
+        add(CROSS, thor ? "B" : xbox ? "A" : "×", faceX, padY + 40*scale, 42*scale, 42*scale, true);
+        add(SQUARE, thor ? "Y" : xbox ? "X" : "□", faceX - 40*scale, padY, 42*scale, 42*scale, true);
+        add(CIRCLE, thor ? "A" : xbox ? "B" : "○", faceX + 40*scale, padY, 42*scale, 42*scale, true);
         add(LEFT_STICK, "L", left + 76*scale, bottom - 76*scale, 112*scale, 112*scale, true);
         add(RIGHT_STICK, "R", right - 76*scale, bottom - 76*scale, 112*scale, 112*scale, true);
         add(L3, "L3", left + 157*scale, bottom - 36*scale, 44*scale, 44*scale, true);

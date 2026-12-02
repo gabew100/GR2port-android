@@ -48,16 +48,21 @@ std::atomic<u32> g_kept_type{0};
 using Clock = std::chrono::steady_clock;
 std::mutex metrics_mutex;
 Metrics metrics;
-Map scene_map;
+struct MapMarker {
+    std::string mission;
+    float x, z;
+    u32 key;
+};
+std::vector<MapMarker> scene_markers;
 Clock::time_point sampled_at;
 Clock::time_point journal_sampled_at;
+bool journal_refresh_requested = false;
 Clock::time_point map_sampled_at;
 std::string journal;
 std::atomic<bool> companion_active{false};
 std::atomic<bool> companion_map_requested{false};
 std::atomic<Clock::duration::rep> companion_map_seen{0};
 std::atomic<u32> companion_map_display{0};
-std::atomic<Clock::duration::rep> companion_waypoint_set_at{0};
 std::atomic<MapAction> companion_map_action{MapAction::None};
 std::atomic<bool> companion_map_can_drag{false};
 VAddr companion_map_page = 0;
@@ -87,10 +92,15 @@ std::mutex companion_drag_mutex;
 MapDrag companion_drag;
 using MapPoint = std::array<float, 2>;
 struct MapTap {
-    MapPoint position;
-    float radius;
+    MapPoint position{};
+    float radius = 0;
+    bool clear = false;
+    u64 id = 0;
+    Clock::time_point expires{};
 };
 std::optional<MapTap> companion_tap;
+u64 last_map_tap = 0;
+int map_tap_result = -1;
 struct MissionWaypointRequest {
     u64 id;
     std::string mission;
@@ -207,6 +217,15 @@ constexpr VAddr AreaManager = 0x1ec3868;
 constexpr VAddr HudMap = 0x1eedf78;
 constexpr VAddr PlayerActor = 0x1f30190;
 
+VAddr ReadHudState();
+
+std::optional<VAddr> NavigationTarget() {
+    const VAddr state = ReadHudState();
+    VAddr target = 0;
+    if (state && ReadGuest(state + HudNavigationTarget, target)) return target;
+    return std::nullopt;
+}
+
 void DestroyCompanionMap() {
     companion_map_seen.store(0, std::memory_order_relaxed);
     companion_map_display.store(0, std::memory_order_relaxed);
@@ -228,6 +247,7 @@ void DestroyCompanionMap() {
     std::lock_guard lock(companion_drag_mutex);
     companion_drag = {};
     companion_tap.reset();
+    if (map_tap_result == 0) map_tap_result = -1;
 }
 
 void PS4_SYSV_ABI OnOpenPauseMenu(u32, const Hooks::Registers*, u64) {
@@ -282,21 +302,16 @@ bool SetMapWaypoint(VAddr hud, u32 key) {
     return true;
 }
 
-MapAction HandleMapTap(VAddr page, VAddr hud) {
+MapAction HandleMapTap(VAddr page, VAddr hud, const MapTap& tap, int& result) {
     using namespace MenuKit;
-    std::optional<MapTap> tap;
-    {
-        std::lock_guard lock(companion_drag_mutex);
-        tap = std::exchange(companion_tap, {});
-    }
-    if (!tap) return MapAction::None;
+    if (Clock::now() >= tap.expires) return MapAction::None;
 
     const VAddr quick = Read<VAddr>(page + MapPageQuickMenu);
-    if (quick && Read<u32>(quick + MapQuickMenuState) == 2) {
+    if (!tap.clear && quick && Read<u32>(quick + MapQuickMenuState) == 2) {
         // Undo the scale applied to the v1.11 Quick Menu before testing its rows.
         const float x = QuickMenuAnchor / 2 +
-                        (tap->position[0] - QuickMenuAnchor / 2) / QuickMenuScale;
-        const float y = tap->position[1] / QuickMenuScale;
+                        (tap.position[0] - QuickMenuAnchor / 2) / QuickMenuScale;
+        const float y = tap.position[1] / QuickMenuScale;
         if (x < -.30f || x > -.045f || y < -.073f || y >= .073f) return MapAction::None;
         const size_t selected = static_cast<size_t>((y + .073f) / .0292f);
         return SelectQuickMenuRow(quick, selected) ? MapAction::Select : MapAction::None;
@@ -305,40 +320,67 @@ MapAction HandleMapTap(VAddr page, VAddr hud) {
     if (Read<u32>(page + MapPageState) != DistrictMapActive || MapMenuOpen(page)) {
         return MapAction::None;
     }
+    if (tap.clear) {
+        if (SetMapWaypoint(hud, EmptyMarkerKey) && NavigationTarget() == VAddr{0}) result = 1;
+        return MapAction::None;
+    }
     const float scale = Read<float>(page + DistrictScale) * Read<float>(page + MapPageZoom) /
                         MapViewportUnits;
     const VAddr begin = Read<VAddr>(page + MapPageMarkersBegin);
     const VAddr end = Read<VAddr>(page + MapPageMarkersEnd);
     if (!begin || end < begin || end - begin > 512 * sizeof(VAddr)) return MapAction::None;
     VAddr nearest = 0;
-    float best = tap->radius * tap->radius;
+    float best = tap.radius * tap.radius;
     for (VAddr entry = begin; entry < end; entry += sizeof(VAddr)) {
         const VAddr marker = Read<VAddr>(entry);
         if (!marker || !Read<u8>(marker + 0x77) || Read<u8>(marker + 0x7a) ||
             Read<u8>(marker + 0x7b) ||
             Read<u8>(marker + 0x74) || Read<u8>(marker + 0x75)) continue;
         const auto position = Read<MapPoint>(marker + MapMarkerProjectedPosition);
-        const float dx = position[0] * scale - tap->position[0];
+        const float dx = position[0] * scale - tap.position[0];
         const float dot_y = -position[1] * scale;
-        const float dy = std::min(std::abs(dot_y - tap->position[1]),
-                                  std::abs(dot_y - .018f - tap->position[1]));
+        const float dy = std::min(std::abs(dot_y - tap.position[1]),
+                                  std::abs(dot_y - .018f - tap.position[1]));
         const float distance = dx * dx + dy * dy;
         if (distance < best) {
             best = distance;
             nearest = marker;
         }
     }
-    if (!nearest) return MapAction::None;
+    if (!nearest) {
+        result = -2;
+        return MapAction::None;
+    }
 
     using MarkerKeyRoutine = u32 PS4_SYSV_ABI (*)(VAddr, u32, u32);
     const auto key_for_marker = Read<MarkerKeyRoutine>(Read<VAddr>(hud) + HudMarkerKeyMethod);
     const u32 key = Core::Recompiled::Call(key_for_marker, hud, Read<u32>(nearest + 4),
                                            Read<u32>(nearest + 8));
-    if (key != EmptyMarkerKey && SetMapWaypoint(hud, key)) {
-        companion_waypoint_set_at.store(Clock::now().time_since_epoch().count(),
-                                         std::memory_order_relaxed);
-    }
+    if (key != EmptyMarkerKey && SetMapWaypoint(hud, key)) result = 1;
     return MapAction::None;
+}
+
+void RefreshJournal() {
+    std::lock_guard lock(metrics_mutex);
+    journal_refresh_requested = true;
+}
+
+MapAction ConsumeMapTap(VAddr page, VAddr hud) {
+    std::optional<MapTap> tap;
+    {
+        std::lock_guard lock(companion_drag_mutex);
+        tap = std::exchange(companion_tap, {});
+    }
+    if (!tap) return MapAction::None;
+
+    int result = -1;
+    const MapAction action = HandleMapTap(page, hud, *tap, result);
+    if (result > 0) RefreshJournal();
+    {
+        std::lock_guard lock(companion_drag_mutex);
+        if (last_map_tap == tap->id) map_tap_result = result;
+    }
+    return action;
 }
 
 MapInput CompanionMapInput(MapAction action) {
@@ -554,7 +596,7 @@ void UpdateCompanionMap(VAddr controls) {
     // The page uses the pause menu's input object. Restore it before returning to gameplay.
     const auto input_data = Read<std::array<u8, 0x18d>>(input);
     const MapAction tap = companion_held_action == MapAction::None ?
-                              HandleMapTap(companion_map_page, hud) : MapAction::None;
+                              ConsumeMapTap(companion_map_page, hud) : MapAction::None;
     UpdateCompanionMapInput(input, tap, now);
     UpdateCompanionMapView(companion_map_page, controls, now);
     suppress_map_open_sound = companion_restore_view.has_value();
@@ -583,7 +625,8 @@ void UpdateCompanionMap(VAddr controls) {
         (world ? std::to_underlying(MapDisplay::World) : 0) |
         (following ? std::to_underlying(MapDisplay::Following) : 0) |
         (menu_open ? std::to_underlying(MapDisplay::Menu) : 0) |
-        (district_ready ? std::to_underlying(MapDisplay::DistrictReady) : 0),
+        (district_ready ? std::to_underlying(MapDisplay::DistrictReady) : 0) |
+        (district_ready && NavigationTarget().value_or(0) ? std::to_underlying(MapDisplay::Waypoint) : 0),
         std::memory_order_relaxed);
     companion_map_seen.store(now.time_since_epoch().count(), std::memory_order_relaxed);
 }
@@ -746,51 +789,12 @@ VAddr ReadHudState() {
     return ReadGlobal(HudManager, manager) && ReadGuest(manager + 8, state) ? state : 0;
 }
 
-std::optional<MapArea> SampleMapArea(VAddr node, std::string name) {
-    std::array<float, 4> rotation{}, translation{};
-    if (!ReadGuest(node + 0x2b0, rotation) || !ReadGuest(node + 0x2c0, translation) ||
-        !ValidPosition(translation[0], translation[2])) return {};
-    const auto [x, y, z, w] = rotation;
-    const float norm = x * x + y * y + z * z + w * w;
-    if (!std::isfinite(norm) || std::abs(norm - 1.0f) > .02f) return {};
-    const float xx = 1 - 2 * (y * y + z * z) / norm;
-    const float xz = 2 * (x * z + y * w) / norm;
-    const float zx = 2 * (x * z - y * w) / norm;
-    const float zz = 1 - 2 * (x * x + y * y) / norm;
-    if (std::abs(xx * zz - xz * zx) < .2f) return {};
-    return MapArea{std::move(name), translation[0], translation[2], xx, xz, zx, zz};
-}
-
-Map SampleMap(const Metrics& player) {
-    Map result;
-    VAddr manager = 0, current = 0, background = 0;
+std::vector<MapMarker> SampleMapMarkers(const Metrics& player) {
+    std::vector<MapMarker> result;
+    VAddr manager = 0;
     u8 unavailable = 1;
-    u16 area_type = 0;
     if (!player.position_valid || !ReadGlobal(AreaManager, manager) || !manager ||
-        !ReadGuest(manager + 0x348, unavailable) || unavailable ||
-        !ReadGuest(manager + 0x330, current) || !ReadGuest(current + 0x80, area_type)) return result;
-    ReadGuest(manager + 0x338, background);
-    const auto add_area = [&](VAddr object, std::string name) {
-        if (!name.empty() && std::ranges::find(result.areas, name, &MapArea::name) == result.areas.end()) {
-            if (auto area = SampleMapArea(object, std::move(name))) {
-                result.areas.push_back(std::move(*area));
-            }
-        }
-    };
-    add_area(current, player.area);
-    if (background != current) add_area(background, player.background);
-    const size_t primary_areas = result.areas.size();
-    const auto map_region = [](std::string_view name) {
-        return name.substr(0, name.find('_'));
-    };
-    const auto is_map_area = [&](std::string_view name) {
-        const auto region = map_region(name);
-        constexpr std::array<std::string_view, 10> regions{
-            "bu", "go", "up", "po", "lo", "mi", "cc", "ed", "dt", "id"};
-        return name.find('_') != std::string_view::npos &&
-               (region == map_region(player.area) || region == map_region(player.background) ||
-                std::ranges::find(regions, region) != regions.end());
-    };
+        !ReadGuest(manager + 0x348, unavailable) || unavailable) return result;
 
     VAddr map = 0, head = 0;
     std::unordered_map<u32, VAddr> marker_nodes;
@@ -820,13 +824,6 @@ Map SampleMap(const Metrics& player) {
         }
         if (!ReadGuest(object + 0x198, siblings.next)) siblings.next = siblings.end;
 
-        u16 type = 0;
-        u8 active = 0;
-        if (ReadGuest(object + 0x80, type) && type == area_type &&
-            ReadGuest(object + 0x59c, active) && active) {
-            auto name = ReadAreaName(object);
-            if (is_map_area(name)) add_area(object, std::move(name));
-        }
         u32 name_hash = 0;
         if (!marker_nodes.empty() && ReadGuest(object + 0x98, name_hash)) {
             auto marker = marker_nodes.find(name_hash);
@@ -837,14 +834,11 @@ Map SampleMap(const Metrics& player) {
                 if (ReadGuest(object + 0x74, flags) && (flags & 2) &&
                     ReadGuest(object + 0x2c0, position) && ValidPosition(position[0], position[2])) {
                     active_marker_keys.push_back(name_hash);
-                    auto icon = MarkerKey(marker->second + 0x9c);
-                    auto title = MarkerKey(marker->second + 0xdc);
-                    if (title.empty()) title = MarkerKey(marker->second + 0x11c);
-                    if (!icon.empty() || !title.empty()) {
-                        result.markers.push_back(
-                            {std::move(icon), std::move(title), position[0], position[2], name_hash});
-                        marker_nodes.erase(marker);
+                    auto mission = RegisteredMission(marker->second);
+                    if (!mission.empty()) {
+                        result.push_back({std::move(mission), position[0], position[2], name_hash});
                     }
+                    marker_nodes.erase(marker);
                 }
             }
         }
@@ -863,10 +857,7 @@ Map SampleMap(const Metrics& player) {
     const auto distance = [&](const auto& item) {
         return std::hypot(item.x - player.world_x, item.z - player.world_z);
     };
-    std::ranges::stable_sort(result.areas.begin() + primary_areas, result.areas.end(), {}, distance);
-    if (result.areas.size() > 32) result.areas.resize(32);
-    std::ranges::stable_sort(result.markers, {}, distance);
-    if (result.markers.size() > 64) result.markers.resize(64);
+    std::ranges::stable_sort(result, {}, distance);
     return result;
 }
 
@@ -1155,8 +1146,8 @@ Metrics SampleMetrics(VAddr controls) {
         std::all_of(position.begin(), position.begin() + 3, [](float coordinate) {
             return std::isfinite(coordinate) && std::abs(coordinate) < 10000000;
         })) {
-        // Match getRecentAreaName/getRecentBgName and the game's inverse area transform.
-        VAddr manager = 0, area = 0, background = 0;
+        // Match getRecentAreaName and the game's inverse area transform.
+        VAddr manager = 0, area = 0;
         u8 unavailable = 1;
         if (ReadGlobal(AreaManager, manager) && manager &&
             ReadGuest(manager + 0x348, unavailable) && !unavailable &&
@@ -1166,13 +1157,6 @@ Metrics SampleMetrics(VAddr controls) {
                 AreaPosition(area, position, result.x, result.y, result.z);
             result.world_x = position[0];
             result.world_z = position[2];
-            if (ReadGuest(manager + 0x338, background)) {
-                result.background = ReadAreaName(background);
-                float background_y = 0;
-                result.background_position_valid = !result.background.empty() &&
-                    AreaPosition(background, position, result.background_x, background_y,
-                                 result.background_z);
-            }
         }
     }
 
@@ -1234,16 +1218,17 @@ void UpdateMetrics(VAddr controls) {
         metrics = SampleMetrics(controls);
         sampled_at = now;
         if (!metrics.position_valid || now - map_sampled_at >= std::chrono::milliseconds(750)) {
-            scene_map = SampleMap(metrics);
+            scene_markers = SampleMapMarkers(metrics);
             map_sampled_at = now;
         }
     }
-    if (now - journal_sampled_at >= std::chrono::seconds(1)) {
+    if (journal_refresh_requested || now - journal_sampled_at >= std::chrono::seconds(1)) {
         auto objective = companion_active.load(std::memory_order_relaxed) ?
                              SampleMissionObjective(memory) : std::string{};
         Core::MemoryManager::GuestCopyScope guest_copy(memory);
         journal = SampleJournal(std::move(objective));
         journal_sampled_at = now;
+        journal_refresh_requested = false;
     }
 }
 
@@ -1254,18 +1239,13 @@ int ApplyMissionWaypoint(const MissionWaypointRequest& request) {
     if (!hud_state || !ReadGlobal(HudMap, hud) || !hud) return 0;
     if (request.clear) {
         if (SelectedMission(hud, hud_state) != request.mission) return -1;
-        VAddr target = 0;
-        return SetMapWaypoint(hud, EmptyMarkerKey) &&
-                       ReadGuest(hud_state + HudNavigationTarget, target) && !target
-                   ? 1 : -1;
+        return SetMapWaypoint(hud, EmptyMarkerKey) && NavigationTarget() == VAddr{0} ? 1 : -1;
     }
     u32 key = EmptyMarkerKey;
     {
         std::lock_guard lock(metrics_mutex);
-        const auto marker = std::ranges::find_if(scene_map.markers, [&](const MapMarker& item) {
-            return MarkerMission(item.title) == request.mission;
-        });
-        if (marker != scene_map.markers.end()) key = marker->key;
+        const auto marker = std::ranges::find(scene_markers, request.mission, &MapMarker::mission);
+        if (marker != scene_markers.end()) key = marker->key;
     }
     // Resolve the scene object before calling the setter, which clears navigation on an invalid key.
     using NavigationNameRoutine = VAddr PS4_SYSV_ABI (*)(VAddr, u32);
@@ -1301,10 +1281,7 @@ void UpdateMissionWaypoint() {
             mission_waypoint_result = result;
         }
     }
-    if (result > 0) {
-        std::lock_guard lock(metrics_mutex);
-        journal_sampled_at = {};
-    }
+    if (result > 0) RefreshJournal();
 }
 #endif
 
@@ -1338,11 +1315,6 @@ Metrics ReadMetrics() {
     return metrics;
 }
 
-Map ReadMap() {
-    std::lock_guard lock(metrics_mutex);
-    return Clock::now() - map_sampled_at <= std::chrono::seconds(2) ? scene_map : Map{};
-}
-
 Journal ReadJournal() {
     std::lock_guard lock(metrics_mutex);
     return {journal.empty() ? "{}" : journal,
@@ -1360,7 +1332,11 @@ void SetCompanionActive(bool active) {
 
 void SetCompanionMapRequested(bool requested) {
     companion_map_requested.store(requested, std::memory_order_relaxed);
-    if (!requested) companion_waypoint_set_at.store(0, std::memory_order_relaxed);
+    if (!requested) {
+        std::lock_guard lock(companion_drag_mutex);
+        companion_tap.reset();
+        if (map_tap_result == 0) map_tap_result = -1;
+    }
 }
 
 bool CompanionMapOpen() {
@@ -1372,12 +1348,6 @@ bool CompanionMapOpen() {
 
 u32 CompanionMapDisplay() {
     return companion_map_display.load(std::memory_order_relaxed);
-}
-
-bool CompanionWaypointRecentlySet() {
-    const auto set_at = companion_waypoint_set_at.load(std::memory_order_relaxed);
-    return set_at != 0 && Clock::now() - Clock::time_point(Clock::duration(set_at)) <
-                              std::chrono::seconds(2);
 }
 
 bool SendCompanionMapAction(MapAction action) {
@@ -1396,12 +1366,29 @@ bool DragCompanionMap(float x, float y, bool active) {
     return true;
 }
 
-bool TapCompanionMap(float x, float y, float radius) {
-    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(radius) ||
-        std::abs(x) > .5f || std::abs(y) > .5f || radius <= 0 || !CompanionMapOpen()) return false;
+static u64 QueueMapTap(MapTap tap) {
     std::lock_guard lock(companion_drag_mutex);
-    companion_tap = MapTap{{x, y}, std::min(radius, .06f)};
-    return true;
+    if (!CompanionMapOpen()) return 0;
+    tap.id = ++last_map_tap;
+    tap.expires = Clock::now() + std::chrono::seconds(3);
+    companion_tap = tap;
+    map_tap_result = 0;
+    return tap.id;
+}
+
+u64 TapCompanionMap(float x, float y, float radius) {
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(radius) ||
+        std::abs(x) > .5f || std::abs(y) > .5f || radius <= 0) return 0;
+    return QueueMapTap({.position = {x, y}, .radius = std::min(radius, .06f)});
+}
+
+u64 ClearCompanionMapWaypoint() {
+    return QueueMapTap({.clear = true});
+}
+
+int MapWaypointResult(u64 request) {
+    std::lock_guard lock(companion_drag_mutex);
+    return request && request == last_map_tap ? map_tap_result : -1;
 }
 
 u64 RequestMissionWaypoint(std::string mission, bool clear) {

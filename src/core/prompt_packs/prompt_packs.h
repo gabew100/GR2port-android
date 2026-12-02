@@ -48,6 +48,11 @@ bool MotionAllowed();
 /// PlayStation prompts.
 std::string AutomaticLayout();
 
+#ifdef __ANDROID__
+/// Sets the launcher's explicit layout before the game opens its prompt packs.
+void SetAndroidLayout(std::string_view layout);
+#endif
+
 /// Before the game starts: writes the GR2 packs built into the executable to the prompt_mods
 /// folder of the user folder, each one whose manifest is missing there or different. Gravity
 /// Rush 2 shows the button prompts of the pad that plays it, and that pack's input presets.

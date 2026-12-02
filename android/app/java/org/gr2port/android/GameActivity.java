@@ -276,8 +276,11 @@ public final class GameActivity extends SDLActivity {
             return new String[] { "--android-audio-smoke" };
         }
         final String language = Integer.toString(LauncherLanguage.gameLanguage(this));
-        return game == null ? new String[] { "--android-console-language", language }
+        final String prompts = LauncherPrompts.gameLayout(this);
+        return game == null ? new String[] { "--android-console-language", language,
+                        "--android-button-prompts", prompts }
                 : new String[] { "--android-console-language", language,
+                        "--android-button-prompts", prompts,
                         "--game", game.getAbsolutePath() };
     }
 }
