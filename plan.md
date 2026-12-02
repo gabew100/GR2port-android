@@ -12,7 +12,7 @@ Target the AYN Thor first. The first playable build should install on the device
 
 The ARM64 app has reached gameplay and reloaded a manual save after a cold restart on the AYN Thor. All 29 campaign checkpoint routes are defined. A complete run at 30 FPS with the Steam Deck preset, a continuous playthrough, and runtime verification on a 16 KiB Android device are still pending. The System menu opened during the Episode 4 restart test. The Episode 0 elevator exit still needs an in-game retest.
 
-Alpha 3 carries the companion mission objective and launcher language selection on the signed Alpha 2 release branch. The Android ARM64 workflow builds the release, verifies the Alpha 2 signing certificate and 16 KiB alignment, then publishes the APK, corresponding source and checksums. In-game language selection on the release APK remains unverified on hardware.
+Alpha 3 carries the companion mission objective and launcher language selection on the signed Alpha 2 release branch. The Android ARM64 workflow builds the release, verifies the Alpha 2 signing certificate and 16 KiB alignment, then attaches the APK, corresponding source and checksums to a GitHub release draft. In-game language selection on the release APK remains unverified on hardware.
 
 ### Initial public alpha
 

@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       release:
-        description: Build, sign, and publish an Android release
+        description: Build and sign an Android release draft
         type: boolean
         default: false
       version_name:
@@ -257,7 +257,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  publish:
+  draft:
     if: inputs.release
     needs: build
     runs-on: ubuntu-24.04
@@ -271,14 +271,16 @@ jobs:
         with:
           name: gr2port-android-arm64-${{ github.sha }}
           path: out/artifacts
-      - name: Publish Android release
+      - name: Attach assets to Android release draft
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION_NAME: ${{ inputs.version_name }}
         run: |
           (cd out/artifacts && sha256sum --strict -c SHA256SUMS)
           tag="android-v$VERSION_NAME"
-          gh release create "$tag" --target "$GITHUB_SHA" --latest \
-            --title "GR2port-android v$VERSION_NAME" --notes-file "docs/releases/$tag.md" \
+          draft_target=$(gh release view "$tag" --json isDraft,targetCommitish \
+            --jq 'select(.isDraft) | .targetCommitish')
+          test "$draft_target" = "$GITHUB_SHA"
+          gh release upload "$tag" \
             "out/artifacts/gr2port-android-$VERSION_NAME.apk" \
             out/artifacts/gr2port-android-source.tar.gz out/artifacts/SHA256SUMS
