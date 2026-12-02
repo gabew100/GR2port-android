@@ -169,10 +169,12 @@ jobs:
           tools="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           mkdir -p out/android-app out/artifacts
           "$tools/llvm-strip" --strip-debug -o out/android-app/libgr2port.so out/android-game-configure/libgr2port.so
+          "$tools/llvm-strip" --strip-debug -o out/android-app/libopenal.so out/android-game-configure/externals/openal-soft/libopenal.so
+          "$tools/llvm-strip" --strip-debug -o out/android-app/ps4-pkg-tool out/android-pkg-tool/ps4-pkg-tool
           common=(--sdk "$ANDROID_SDK_ROOT" --jdk "$JAVA_HOME" --library out/android-app/libgr2port.so
-                  --pkg-tool out/android-pkg-tool/ps4-pkg-tool --ffmpeg-dir out/android-ffmpeg/install
-                  --openal out/android-game-configure/externals/openal-soft/libopenal.so)
-          for library in out/android-ffmpeg/install/lib/*.so out/android-game-configure/externals/openal-soft/libopenal.so; do
+                  --pkg-tool out/android-app/ps4-pkg-tool --ffmpeg-dir out/android-ffmpeg/install
+                  --openal out/android-app/libopenal.so)
+          for library in out/android-ffmpeg/install/lib/*.so out/android-app/libopenal.so; do
             "$tools/llvm-readelf" -d "$library" | grep -F "Library soname: [${library##*/}]"
           done
           "$tools/llvm-nm" out/android-game-configure/libgr2port.so > out/android-app/native-symbols.txt
@@ -281,6 +283,6 @@ jobs:
           draft_target=$(gh release view "$tag" --json isDraft,targetCommitish \
             --jq 'select(.isDraft) | .targetCommitish')
           test "$draft_target" = "$GITHUB_SHA"
-          gh release upload "$tag" \
+          gh release upload "$tag" --clobber \
             "out/artifacts/gr2port-android-$VERSION_NAME.apk" \
             out/artifacts/gr2port-android-source.tar.gz out/artifacts/SHA256SUMS
