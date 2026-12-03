@@ -201,11 +201,12 @@ jobs:
           from zipfile import ZipFile
           licenses = {'assets/licenses/ps4-pkg-tool.txt', 'assets/licenses/GPL-2.0.txt',
                       'assets/licenses/gsr2.txt', 'assets/licenses/third-party.txt'}
+          artwork = {'assets/launcher/logo.png', 'assets/launcher/splash.jpg'}
           apk = Path(os.environ['APK_PATH'])
           with ZipFile(apk) as archive:
               names = set(archive.namelist())
               assets = {name for name in names if name.startswith('assets/')}
-              assert assets == licenses, (apk, assets)
+              assert assets == licenses | artwork, (apk, assets)
               assert all(name.startswith('lib/arm64-v8a/') for name in names if name.startswith('lib/'))
               required = {'libgr2port.so', 'libgr2_pkg_tool.so', 'libvulkan_freedreno.so',
                           'libopenal.so', 'libavformat.so', 'libavfilter.so', 'libavcodec.so',
