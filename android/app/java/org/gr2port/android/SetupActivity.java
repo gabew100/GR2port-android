@@ -178,12 +178,14 @@ public final class SetupActivity extends Activity {
             ImageView wordmark = new ImageView(this);
             wordmark.setImageBitmap(logo);
             wordmark.setContentDescription(GAME_TITLE);
-            wordmark.setScaleType(ImageView.ScaleType.FIT_START);
+            wordmark.setScaleType(ImageView.ScaleType.FIT_CENTER);
             int logoWidth = landscape
                     ? Math.min(contentWidth, setup ? 232 : screen.screenHeightDp * 2 / 3)
                     : contentWidth;
-            content.addView(wordmark,
-                    new LinearLayout.LayoutParams(dp(logoWidth), dp(logoWidth * 301 / 960)));
+            LinearLayout.LayoutParams logoPosition =
+                    new LinearLayout.LayoutParams(dp(logoWidth), dp(logoWidth * 301 / 960));
+            logoPosition.gravity = Gravity.CENTER_HORIZONTAL;
+            content.addView(wordmark, logoPosition);
             title = wordmark;
         }
         title.setAccessibilityHeading(true);
