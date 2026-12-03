@@ -22,6 +22,10 @@ import org.libsdl.app.SDLActivity;
 public final class GameActivity extends SDLActivity {
     private static final int TOUCH_HIDDEN = 0;
     private static final int TOUCHPAD_ONLY = 2;
+    private static int activeGames;
+
+    static boolean isActive() { return activeGames != 0; }
+
     private boolean restarting;
     private boolean started;
     private boolean frameGenerationRequested;
@@ -60,6 +64,7 @@ public final class GameActivity extends SDLActivity {
     };
 
     @Override protected void onCreate(Bundle saved) {
+        ++activeGames;
         super.onCreate(saved);
         if (!mBrokenLibraries && mLayout != null) {
             touchControls = new TouchControls(this);
@@ -146,6 +151,7 @@ public final class GameActivity extends SDLActivity {
         if (displays != null) displays.unregisterDisplayListener(displayListener);
         closeCompanion();
         super.onDestroy();
+        --activeGames;
     }
 
     private void closeCompanion() {

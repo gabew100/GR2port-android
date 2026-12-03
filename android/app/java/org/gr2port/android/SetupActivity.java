@@ -4,6 +4,7 @@
 package org.gr2port.android;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.ShortcutInfo;
@@ -27,7 +28,16 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 
 public final class SetupActivity extends Activity {
     private static final String GAME_TITLE = "Gravity Rush 2";
@@ -35,6 +45,11 @@ public final class SetupActivity extends Activity {
     private static final String PLAY_SHORTCUT = "play-gravity-rush-2";
     private static final int PICK_BASE = 1;
     private static final int PICK_UPDATE = 2;
+    private static final int EXPORT_SAVES = 3;
+    private static final int IMPORT_SAVES = 4;
+    private static final int EXPORT_PREVIOUS = 5;
+    private static final ExecutorService SAVE_WORKER = Executors.newSingleThreadExecutor();
+    private static boolean saveBusy;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static GameImport activeImport;
 
@@ -50,6 +65,7 @@ public final class SetupActivity extends Activity {
     private TextView baseFile;
     private TextView updateFile;
     private TextView status;
+    private SaveTransfer.Pending pendingSave;
 
     static String checkImport(File folder) {
         System.loadLibrary("gr2port");
@@ -73,6 +89,7 @@ public final class SetupActivity extends Activity {
             play();
         } else if (activeImport == null && GameImport.canLaunch(this)) {
             if (saved == null && PLAY_ACTION.equals(getIntent().getAction())) {
+                showReady();
                 play();
             } else {
                 showReady();
@@ -101,6 +118,12 @@ public final class SetupActivity extends Activity {
     protected void onStop() {
         MAIN.removeCallbacksAndMessages(this);
         super.onStop();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (pendingSave != null) discardPending(pendingSave);
+        super.onDestroy();
     }
 
     private int dp(int value) {
@@ -133,6 +156,7 @@ public final class SetupActivity extends Activity {
         button(content, "Graphics Settings", 8, this::showGraphics);
         button(content, "System Language", 8, this::showLanguage);
         button(content, "Button Prompts", 8, this::showPrompts);
+        button(content, "Save Data", 8, this::showSaves);
         ShortcutManager shortcuts = getSystemService(ShortcutManager.class);
         if (shortcuts != null && shortcuts.isRequestPinShortcutSupported()) {
             button(content, "Add Play shortcut to home screen", 8, () -> pinPlayShortcut(shortcuts));
@@ -158,6 +182,7 @@ public final class SetupActivity extends Activity {
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         button(content, "Graphics Settings", 16, this::showGraphics);
         button(content, "System Language", 8, this::showLanguage);
+        button(content, "Save Data", 8, this::showSaves);
         baseButton.requestFocus();
     }
 
@@ -241,6 +266,11 @@ public final class SetupActivity extends Activity {
         super.onActivityResult(request, result, data);
         if (result != RESULT_OK || data == null || data.getData() == null) return;
         Uri chosen = data.getData();
+        if (request == EXPORT_SAVES || request == IMPORT_SAVES || request == EXPORT_PREVIOUS) {
+            handleSaveResult(request, chosen);
+            return;
+        }
+        if (status == null || (request != PICK_BASE && request != PICK_UPDATE)) return;
         if (request == PICK_BASE) {
             base = chosen;
             baseName = fileName(chosen);
@@ -264,7 +294,7 @@ public final class SetupActivity extends Activity {
     }
 
     private void install() {
-        if (activeImport != null || base == null || update == null) return;
+        if (saveBusy || activeImport != null || base == null || update == null) return;
         if (base.equals(update)) {
             status.setText("Choose two different files for the base game and its update.");
             return;
@@ -310,7 +340,162 @@ public final class SetupActivity extends Activity {
         }
     }
 
+    private void showSaves() {
+        if (!savesAvailable()) return;
+        new AlertDialog.Builder(this)
+                .setTitle("Save Data")
+                .setItems(new String[] {"Export Saves", "Import Save ZIP", "Export Previous Saves"},
+                        (dialog, which) -> pickSave(which == 0 ? EXPORT_SAVES
+                                : which == 1 ? IMPORT_SAVES : EXPORT_PREVIOUS))
+                .setNegativeButton("Close", null).show();
+    }
+
+    private boolean savesAvailable() {
+        if (GameActivity.isActive() || saveBusy || activeImport != null) {
+            saveMessage("Close the game and wait for any active transfer to finish.");
+            return false;
+        }
+        return true;
+    }
+
+    private void pickSave(int request) {
+        if (!savesAvailable()) return;
+        boolean importing = request == IMPORT_SAVES;
+        Intent picker = new Intent(importing ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType(importing ? "*/*" : "application/zip");
+        if (!importing) picker.putExtra(Intent.EXTRA_TITLE,
+                request == EXPORT_PREVIOUS ? "GR2port-previous-saves.zip" : "GR2port-saves.zip");
+        try {
+            startActivityForResult(picker, request);
+        } catch (ActivityNotFoundException error) {
+            saveMessage("Android's file picker is unavailable.");
+        }
+    }
+
+    private void handleSaveResult(int request, Uri chosen) {
+        if (!"content".equals(chosen.getScheme()) || !savesAvailable()) return;
+        Path root = SaveTransfer.root(getFilesDir().toPath());
+        if (request == IMPORT_SAVES) {
+            startSaveJob(() -> {
+                SaveTransfer.recover(root);
+                try (InputStream input = getContentResolver().openInputStream(chosen)) {
+                    if (input == null) throw new IOException("Android could not open the selected ZIP.");
+                    return SaveTransfer.inspect(getCacheDir().toPath(), input);
+                }
+            }, pending -> confirmImport(root, pending));
+        } else {
+            startSaveJob(() -> {
+                SaveTransfer.recover(root);
+                Path source = request == EXPORT_PREVIOUS ? SaveTransfer.previous(root) : root;
+                // Validate and build the ZIP before opening the user-selected destination.
+                Path zip = Files.createTempFile(getCacheDir().toPath(), "gr2-export-", ".zip");
+                try {
+                    try (OutputStream output = Files.newOutputStream(zip)) {
+                        SaveTransfer.exportZip(source, output);
+                    }
+                    try (OutputStream output = getContentResolver().openOutputStream(chosen, "wt")) {
+                        if (output == null) throw new IOException("Android could not open the export destination.");
+                        Files.copy(zip, output);
+                    }
+                } finally {
+                    Files.deleteIfExists(zip);
+                }
+                return "Saves exported.";
+            }, this::saveMessage);
+        }
+    }
+
+    private void confirmImport(Path root, SaveTransfer.Pending pending) {
+        if (isFinishing() || isDestroyed() || !savesAvailable()) {
+            discardPending(pending);
+            return;
+        }
+        if (pendingSave != null) discardPending(pendingSave);
+        pendingSave = pending;
+        int count = pending.slots.size();
+        int conflicts = SaveTransfer.conflicts(root, pending);
+        String titles = pending.slots.stream().map(slot -> slot.title).distinct()
+                .collect(java.util.stream.Collectors.joining(", "));
+        String message = count + (count == 1 ? " slot" : " slots") + " for " + titles + ". "
+                + (conflicts == 0 ? "Existing slots will be kept."
+                        : conflicts + (conflicts == 1 ? " existing slot will" : " existing slots will")
+                                + " be replaced. Export Previous Saves can retrieve the backup.");
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(conflicts == 0 ? "Import saves?" : "Replace existing saves?")
+                .setMessage(message)
+                .setNegativeButton("Cancel", (d, which) -> discardPending(pending))
+                .setPositiveButton(conflicts == 0 ? "Import" : "Back up and replace", (d, which) -> {
+                    pendingSave = null;
+                    if (!savesAvailable()) {
+                        discardPending(pending);
+                        return;
+                    }
+                    startSaveJob(() -> {
+                        try (SaveTransfer.Pending source = pending) {
+                            SaveTransfer.commit(root, source, conflicts != 0);
+                        }
+                        return "Saves imported. Open the game and choose Load.";
+                    }, this::saveMessage);
+                }).create();
+        dialog.setOnCancelListener(d -> discardPending(pending));
+        dialog.show();
+    }
+
+    private void discardPending(SaveTransfer.Pending pending) {
+        if (pendingSave == pending) pendingSave = null;
+        SAVE_WORKER.execute(() -> {
+            try {
+                pending.close();
+            } catch (IOException error) {
+                android.util.Log.w("GR2portSaves", "Could not clean up staged saves", error);
+            }
+        });
+    }
+
+    private <T> void startSaveJob(Callable<T> job, Consumer<T> done) {
+        saveBusy = true;
+        saveMessage("Working with saves...");
+        SAVE_WORKER.execute(() -> {
+            try {
+                T result = job.call();
+                MAIN.post(() -> {
+                    saveBusy = false;
+                    if (!isFinishing() && !isDestroyed()) {
+                        done.accept(result);
+                    } else if (result instanceof SaveTransfer.Pending) {
+                        discardPending((SaveTransfer.Pending) result);
+                    }
+                });
+            } catch (Exception error) {
+                android.util.Log.w("GR2portSaves", "Save transfer failed", error);
+                MAIN.post(() -> {
+                    saveBusy = false;
+                    if (!isFinishing() && !isDestroyed()) {
+                        String reason = error.getClass() == IOException.class ? error.getMessage() : null;
+                        saveMessage(reason == null ? "Could not transfer saves. Check the ZIP and free space." : reason);
+                    }
+                });
+            }
+        });
+    }
+
+    private void saveMessage(String message) {
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+    }
+
     private void play() {
+        if (saveBusy) {
+            saveMessage("Wait for the save transfer to finish.");
+            return;
+        }
+        if (!GameActivity.isActive()) {
+            try {
+                SaveTransfer.recover(SaveTransfer.root(getFilesDir().toPath()));
+            } catch (IOException error) {
+                saveMessage("Could not recover your saves. The game was not started.");
+                return;
+            }
+        }
         startActivity(new Intent(this, GameActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
         finish();

@@ -160,6 +160,26 @@ With `--adb-shell`, the script uses ADB's file sync service and verifies the fil
 
 To test the renderer without a dump, run `adb shell run-as org.gr2port.android touch files/renderer-smoke` before opening **GR2port**. The app consumes the marker, attempts Vulkan device creation through the real renderer, records the result under the `GR2portSmoke` logcat tag, and exits. Check the app log if it reports `GR2_RENDERER_DEVICE_FAILED`.
 
+## Back up and import saves on Android
+
+Close the game, open the GR2port launcher, then choose **Save Data**:
+
+- **Export Saves** writes the current save slots to a ZIP through Android's system file picker.
+- **Import Save ZIP** restores slots from a GR2port export or imports one decrypted PS4 save slot.
+  A PS4 ZIP must contain the matching `dataNNNN.bin` and `sce_sys/param.sfo` for the same slot.
+  Include the rest of the original `sce_sys` folder if available. Apollo's decrypted single-slot ZIP
+  layout is supported. Encrypted PS4 saves and ZIPs containing only a loose BIN are not supported.
+- **Export Previous Saves** exports the local backup made just before the most recent import.
+  Keep an exported copy outside the app before another import or uninstalling.
+
+Review the title IDs and any existing slots to replace before confirming an import. Slots not
+in the ZIP are left alone. The launcher never changes the save's title ID: use a save that
+matches your game region. Once imported, use **Load** in the game to open the slot.
+No root, ADB, or blanket storage permission is required.
+
+Run the filesystem regression checks with `bash android/tests/run-save-transfer-tests.sh` (JDK 11+).
+The runner also accepts a local decrypted Apollo CUSA04943 ZIP as an optional compatibility fixture.
+
 ## Drive the AYN Thor from ADB
 
 Open **System Language** in the Android launcher to set the PS4 system language used by the game. **Use Android language** is the default and reads your device's language preferences at launch. Select a language to save an override for the next time you play. The languages shown in-game depend on your dump.
