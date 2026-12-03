@@ -7,6 +7,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.pm.ShortcutInfo;
 import android.content.pm.ShortcutManager;
 import android.content.res.ColorStateList;
@@ -217,8 +218,22 @@ public final class SetupActivity extends Activity {
         LinearLayout.LayoutParams divider = new LinearLayout.LayoutParams(-1, dp(1));
         divider.topMargin = dp(16);
         content.addView(rule, divider);
-        text(content, "Game installed · v1.11", 13, 10);
+        text(content, installedGameStatus(), 12, 10);
         playButton.requestFocus();
+    }
+
+    private String installedGameStatus() {
+        String game = "Game installed \u00b7 v1.11";
+        try {
+            String version = getPackageManager()
+                    .getPackageInfo(getPackageName(), PackageManager.PackageInfoFlags.of(0)).versionName;
+            if (!TextUtils.isEmpty(version)) {
+                return game + " \u00b7 GR2port-android " + version;
+            }
+        } catch (PackageManager.NameNotFoundException ignored) {
+            // Keep the game status even if the app's package info is unavailable.
+        }
+        return game;
     }
 
     private void showSetup() {
