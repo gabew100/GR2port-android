@@ -179,7 +179,9 @@ public final class SetupActivity extends Activity {
             wordmark.setImageBitmap(logo);
             wordmark.setContentDescription(GAME_TITLE);
             wordmark.setScaleType(ImageView.ScaleType.FIT_START);
-            int logoWidth = setup && landscape ? Math.min(contentWidth, 232) : contentWidth;
+            int logoWidth = landscape
+                    ? Math.min(contentWidth, setup ? 232 : screen.screenHeightDp * 2 / 3)
+                    : contentWidth;
             content.addView(wordmark,
                     new LinearLayout.LayoutParams(dp(logoWidth), dp(logoWidth * 301 / 960)));
             title = wordmark;
@@ -199,10 +201,14 @@ public final class SetupActivity extends Activity {
                 menuButton("System Language", false, this::showLanguage));
         addPair(content, menuButton("Button Prompts", false, this::showPrompts),
                 menuButton("Save Data", false, this::showSaves));
-        button(content, "Cheats", 8, this::showCheats);
+        Button cheats = menuButton("Cheats", false, this::showCheats);
         ShortcutManager shortcuts = getSystemService(ShortcutManager.class);
         if (shortcuts != null && shortcuts.isRequestPinShortcutSupported()) {
-            button(content, "Add Play shortcut to home screen", 8, () -> pinPlayShortcut(shortcuts));
+            Button shortcut = menuButton("Add Play shortcut", false, () -> pinPlayShortcut(shortcuts));
+            shortcut.setContentDescription("Add Play shortcut to home screen");
+            addPair(content, cheats, shortcut);
+        } else {
+            add(content, cheats, 8);
         }
         View rule = new View(this);
         rule.setBackgroundColor(LINE);
