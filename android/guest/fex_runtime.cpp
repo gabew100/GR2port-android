@@ -59,6 +59,7 @@ struct RunState {
     std::thread::id owner_thread = std::this_thread::get_id();
     CallRetStack* callret = nullptr;
     void* context = nullptr;
+    const FEXCore::SignalDelegatorConfig* signal_config = nullptr;
     void (*discard)(RunState&) = nullptr;
 };
 
@@ -176,8 +177,20 @@ bool HandleCallRetStackFault(int signal, const siginfo_t* info, void* context) n
     auto& cursor = machine.regs[25];
     const bool push = fault == base - 16 && cursor == base;
     const bool pop = fault == base + CallRetStack::WritableSize && cursor == fault;
-    if ((!push && !pop) || !thread->CTX->IsAddressInCodeBuffer(thread, machine.pc)) {
+    if (!push && !pop) {
         return false;
+    }
+    if (!thread->CTX->IsAddressInCodeBuffer(thread, machine.pc)) {
+        // Re-entering the dispatcher from a guest callback pushes an empty return
+        // prediction outside the JIT blocks. Recover only that exact guard push.
+        constexpr u32 EmptyPredictionPush = 0xa9bf7f3f; // stp xzr, xzr, [x25, #-16]!
+        const auto* config = active_run->signal_config;
+        const auto pc = machine.pc;
+        if (!push || !config || pc < config->DispatcherBegin || pc >= config->DispatcherEnd ||
+            pc % sizeof(u32) != 0 || config->DispatcherEnd - pc < sizeof(u32) ||
+            *reinterpret_cast<const u32*>(pc) != EmptyPredictionPush) {
+            return false;
+        }
     }
 
     cursor = base + CallRetStack::InitialOffset;
@@ -514,6 +527,7 @@ bool FexRuntime::Execute(VAddr entry, std::span<u8> stack, VAddr tls, VAddr rsp,
     run.fiber_return = reinterpret_cast<VAddr>(state->stubs + 2);
     run.callret = &callret;
     run.context = state.get();
+    run.signal_config = &state->signals.GetConfig();
     run.discard = [](RunState& retiring) {
         auto* owner = static_cast<State*>(retiring.context);
         {
