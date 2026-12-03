@@ -32,6 +32,33 @@ public class SaveTransferLauncherTest {
     private static final String SLOT = "data0001";
     private static final String TITLE = "CUSA03694";
 
+    @Test public void setupRequiresBothPackages() {
+        try (var controller = Robolectric.buildActivity(SetupActivity.class).setup()) {
+            SetupActivity launch = controller.get();
+            View content = launch.findViewById(android.R.id.content);
+            Button install = find(content, "Install game");
+            assertFalse(install.isEnabled());
+
+            Button base = find(content, "Choose base game PKG");
+            Button update = find(content, "Choose v1.11 update PKG");
+            var activity = Shadows.shadowOf(launch);
+            base.performClick();
+            var basePick = activity.getNextStartedActivityForResult();
+            assertEquals(Intent.ACTION_OPEN_DOCUMENT, basePick.intent.getAction());
+            launch.onActivityResult(basePick.requestCode, Activity.RESULT_OK,
+                    new Intent().setData(Uri.parse("content://gr2.fixture/base.pkg")));
+            assertFalse(install.isEnabled());
+
+            update.performClick();
+            var updatePick = activity.getNextStartedActivityForResult();
+            assertEquals(Intent.ACTION_OPEN_DOCUMENT, updatePick.intent.getAction());
+            assertNotEquals(basePick.requestCode, updatePick.requestCode);
+            launch.onActivityResult(updatePick.requestCode, Activity.RESULT_OK,
+                    new Intent().setData(Uri.parse("content://gr2.fixture/update.pkg")));
+            assertTrue(install.isEnabled());
+        }
+    }
+
     @Test public void pickerImportsOnlyAfterConfirmationAndExportsBackup() throws Exception {
         try (var controller = Robolectric.buildActivity(SetupActivity.class).setup()) {
             SetupActivity launch = controller.get();

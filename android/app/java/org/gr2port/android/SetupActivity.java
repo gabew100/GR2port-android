@@ -9,8 +9,15 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.ShortcutInfo;
 import android.content.pm.ShortcutManager;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.Icon;
+import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -22,6 +29,8 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -40,6 +49,10 @@ import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 
 public final class SetupActivity extends Activity {
+    private static final int PAPER = 0xfffff5dc;
+    private static final int MUTED = 0xffbfc6d9;
+    private static final int PANEL = 0xff232a3d;
+    private static final int LINE = 0xff535d75;
     private static final String GAME_TITLE = "Gravity Rush 2";
     private static final String PLAY_ACTION = "org.gr2port.android.PLAY";
     private static final String PLAY_SHORTCUT = "play-gravity-rush-2";
@@ -66,6 +79,8 @@ public final class SetupActivity extends Activity {
     private TextView updateFile;
     private TextView status;
     private SaveTransfer.Pending pendingSave;
+    private Bitmap splash;
+    private Bitmap logo;
 
     static String checkImport(File folder) {
         System.loadLibrary("gr2port");
@@ -130,20 +145,45 @@ public final class SetupActivity extends Activity {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
-    private LinearLayout showPage() {
+    private LinearLayout showPage(boolean setup) {
+        Configuration screen = getResources().getConfiguration();
+        int width = screen.screenWidthDp;
+        boolean landscape = width >= 600 && width > screen.screenHeightDp;
+        int artHeight = Math.max(200, Math.min(400, screen.screenHeightDp * (setup ? 36 : 46) / 100));
+        if (splash == null) splash = LauncherArtwork.load(this, "splash.jpg");
+        if (logo == null) logo = LauncherArtwork.load(this, "logo.png");
+
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
-        LinearLayout frame = new LinearLayout(this);
-        frame.setOrientation(LinearLayout.VERTICAL);
-        frame.setGravity(Gravity.CENTER_HORIZONTAL);
-        frame.setPadding(dp(24), dp(24), dp(24), dp(24));
+        FrameLayout frame = new FrameLayout(this);
+        frame.setBackground(new LauncherArtwork(splash, landscape, dp(artHeight)));
         scroll.addView(frame);
+
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        int available = Math.max(1, getResources().getConfiguration().screenWidthDp - 48);
-        frame.addView(content, new LinearLayout.LayoutParams(dp(Math.min(available, 520)), -2));
+        int contentWidth = landscape ? Math.min(width * 35 / 100, 390)
+                : Math.min(Math.max(1, width - 40), 420);
+        FrameLayout.LayoutParams position = new FrameLayout.LayoutParams(dp(contentWidth), -2,
+                landscape ? Gravity.START | Gravity.CENTER_VERTICAL
+                          : Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        position.setMarginStart(landscape ? dp(width * 6 / 100) : 0);
+        position.topMargin = dp(landscape || splash == null ? 16 : artHeight - 54);
+        position.bottomMargin = dp(20);
+        frame.addView(content, position);
 
-        TextView title = text(content, GAME_TITLE, 32, 0);
+        View title;
+        if (logo == null) {
+            title = heading(content, GAME_TITLE, 28, 0);
+        } else {
+            ImageView wordmark = new ImageView(this);
+            wordmark.setImageBitmap(logo);
+            wordmark.setContentDescription(GAME_TITLE);
+            wordmark.setScaleType(ImageView.ScaleType.FIT_START);
+            int logoWidth = setup && landscape ? Math.min(contentWidth, 232) : contentWidth;
+            content.addView(wordmark,
+                    new LinearLayout.LayoutParams(dp(logoWidth), dp(logoWidth * 301 / 960)));
+            title = wordmark;
+        }
         title.setAccessibilityHeading(true);
         setContentView(scroll);
         return content;
@@ -151,28 +191,37 @@ public final class SetupActivity extends Activity {
 
     private void showReady() {
         status = null;
-        LinearLayout content = showPage();
-        Button playButton = button(content, "Play", 24, this::play);
-        button(content, "Graphics Settings", 8, this::showGraphics);
-        button(content, "System Language", 8, this::showLanguage);
-        button(content, "Button Prompts", 8, this::showPrompts);
-        button(content, "Save Data", 8, this::showSaves);
+        LinearLayout content = showPage(false);
+        Button playButton = primaryButton(content, "Play", 18, this::play);
+        playButton.setTextSize(22);
+        playButton.setMinimumHeight(dp(60));
+        addPair(content, menuButton("Graphics Settings", false, this::showGraphics),
+                menuButton("System Language", false, this::showLanguage));
+        addPair(content, menuButton("Button Prompts", false, this::showPrompts),
+                menuButton("Save Data", false, this::showSaves));
         ShortcutManager shortcuts = getSystemService(ShortcutManager.class);
         if (shortcuts != null && shortcuts.isRequestPinShortcutSupported()) {
             button(content, "Add Play shortcut to home screen", 8, () -> pinPlayShortcut(shortcuts));
         }
+        View rule = new View(this);
+        rule.setBackgroundColor(LINE);
+        LinearLayout.LayoutParams divider = new LinearLayout.LayoutParams(-1, dp(1));
+        divider.topMargin = dp(16);
+        content.addView(rule, divider);
+        text(content, "Game installed · v1.11", 13, 10);
         playButton.requestFocus();
     }
 
     private void showSetup() {
-        LinearLayout content = showPage();
-        text(content, "Choose your base game and matching 1.11 update FPKGs. GR2port will extract both into app storage.", 16, 8);
+        LinearLayout content = showPage(true);
+        heading(content, "Install Gravity Rush 2", 20, 12).setAccessibilityHeading(true);
+        text(content, "Choose your base game and matching v1.11 update PKGs.", 14, 5);
 
-        baseButton = button(content, "Choose base game PKG", 20, () -> pick(PICK_BASE));
-        baseFile = text(content, "", 14, 2);
-        updateButton = button(content, "Choose 1.11 update PKG", 12, () -> pick(PICK_UPDATE));
-        updateFile = text(content, "", 14, 2);
-        installButton = button(content, "Install game", 20, this::install);
+        baseButton = button(content, "Choose base game PKG", 12, () -> pick(PICK_BASE));
+        baseFile = text(content, "", 13, 3);
+        updateButton = button(content, "Choose v1.11 update PKG", 8, () -> pick(PICK_UPDATE));
+        updateFile = text(content, "", 13, 3);
+        installButton = primaryButton(content, "Install game", 12, this::install);
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setContentDescription("Import progress");
         progress.setMax(1000);
@@ -180,8 +229,8 @@ public final class SetupActivity extends Activity {
         cancelButton = button(content, "Cancel import", 8, this::cancel);
         status = text(content, "", 16, 12);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        button(content, "Graphics Settings", 16, this::showGraphics);
-        button(content, "System Language", 8, this::showLanguage);
+        addPair(content, menuButton("Graphics Settings", false, this::showGraphics),
+                menuButton("System Language", false, this::showLanguage));
         button(content, "Save Data", 8, this::showSaves);
         baseButton.requestFocus();
     }
@@ -230,19 +279,76 @@ public final class SetupActivity extends Activity {
     private TextView text(LinearLayout parent, String label, int size, int top) {
         TextView view = new TextView(this);
         view.setTextSize(size);
+        view.setTextColor(MUTED);
         view.setText(label);
         add(parent, view, top);
         return view;
     }
 
+    private TextView heading(LinearLayout parent, String label, int size, int top) {
+        TextView view = text(parent, label, size, top);
+        view.setTextColor(PAPER);
+        view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        return view;
+    }
+
     private Button button(LinearLayout parent, String label, int top, Runnable action) {
-        Button view = new Button(this);
-        view.setAllCaps(false);
-        view.setText(label);
-        view.setMinHeight(dp(48));
-        view.setOnClickListener(v -> action.run());
+        Button view = menuButton(label, false, action);
         add(parent, view, top);
         return view;
+    }
+
+    private Button primaryButton(LinearLayout parent, String label, int top, Runnable action) {
+        Button view = menuButton(label, true, action);
+        add(parent, view, top);
+        return view;
+    }
+
+    private GradientDrawable buttonBackground(int fill, int stroke, int strokeWidth) {
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(fill);
+        background.setCornerRadius(dp(6));
+        background.setStroke(dp(strokeWidth), stroke);
+        return background;
+    }
+
+    private Button menuButton(String label, boolean primary, Runnable action) {
+        Button view = new Button(this);
+        int fill = primary ? LauncherArtwork.GOLD : PANEL;
+        int border = primary ? LauncherArtwork.GOLD : LINE;
+        int text = primary ? 0xff26202a : PAPER;
+        int[] disabled = {-android.R.attr.state_enabled};
+        int[] focused = {android.R.attr.state_focused};
+        StateListDrawable backgrounds = new StateListDrawable();
+        backgrounds.addState(disabled, buttonBackground(0xff3b4254, LINE, 1));
+        backgrounds.addState(focused, buttonBackground(fill, PAPER, 2));
+        backgrounds.addState(new int[0], buttonBackground(fill, border, 1));
+        view.setBackgroundTintList(null);
+        view.setBackground(new RippleDrawable(ColorStateList.valueOf(primary ? 0x2626202a : 0x26fff5dc),
+                backgrounds, null));
+        view.setTextColor(new ColorStateList(new int[][]{disabled, new int[0]},
+                new int[]{MUTED, text}));
+        view.setAllCaps(false);
+        view.setText(label);
+        view.setTextSize(14);
+        view.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        view.setMinWidth(0);
+        view.setMinimumWidth(0);
+        view.setMinimumHeight(dp(48));
+        view.setPaddingRelative(dp(12), dp(7), dp(12), dp(7));
+        if (!primary) view.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        view.setOnClickListener(v -> action.run());
+        return view;
+    }
+
+    private void addPair(LinearLayout content, Button first, Button second) {
+        LinearLayout row = new LinearLayout(this);
+        row.setBaselineAligned(false);
+        LinearLayout.LayoutParams left = new LinearLayout.LayoutParams(0, -1, 1);
+        left.setMarginEnd(dp(8));
+        row.addView(first, left);
+        row.addView(second, new LinearLayout.LayoutParams(0, -1, 1));
+        add(content, row, 8);
     }
 
     private void add(LinearLayout parent, View view, int top) {

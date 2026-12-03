@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<resources>
+    <style name="LauncherTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#FFD586</item>
+        <item name="android:colorBackgroundFloating">#232A3D</item>
+        <item name="android:statusBarColor">#171C2B</item>
+        <item name="android:navigationBarColor">#171C2B</item>
+        <item name="android:windowBackground">#171C2B</item>
+    </style>
+</resources>

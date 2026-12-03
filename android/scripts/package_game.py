@@ -176,6 +176,9 @@ def main():
         run(aapt, "link", "-I", platform, "--manifest", manifest, "-o", unaligned, resources)
         with ZipFile(unaligned, "a", compression=ZIP_STORED) as apk:
             apk.write(work / "classes.dex", "classes.dex")
+            for artwork in ("splash.jpg", "logo.png"):
+                apk.write(source / "src" / "resources" / "launcher" / artwork,
+                          "assets/launcher/" + artwork)
             apk.write(app / "ps4-pkg-tool-license.txt", "assets/licenses/ps4-pkg-tool.txt")
             apk.write(source / "LICENSE", "assets/licenses/GPL-2.0.txt")
             apk.write(app / "gsr2-license.txt", "assets/licenses/gsr2.txt")
