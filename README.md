@@ -9,7 +9,7 @@ SPDX-License-Identifier: GPL-2.0-or-later
 
 [![Add to Obtainium](https://img.shields.io/badge/Add%20to-Obtainium-2563eb)](https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fadd%2Fhttps%3A%2F%2Fgithub.com%2Fgabew100%2FGR2port-android)
 
-[Install and launch](#install-and-launch) · [Build the APK](#build-the-debug-apk)
+[Launcher preview](#android-launcher) · [Install and launch](#install-and-launch) · [Build the APK](#build-the-debug-apk)
 
 ![Kat stands on cracked orange ground beneath a luminous sphere in Episode 19](docs/screenshots/thor-episode-19.png)
 
@@ -26,6 +26,19 @@ SPDX-License-Identifier: GPL-2.0-or-later
 FEXCore runs the game's x86-64 code on ARM64. Android shares the native Vulkan renderer with the Windows and Linux port. [Desktop GR2port](https://github.com/junminlee2004/GR2port)
 
 ## Screenshots
+
+### Android launcher
+
+<p>
+  <a href="docs/screenshots/android-launcher-thor.png"><img width="75%" src="docs/screenshots/android-launcher-thor.png" alt="Redesigned Android launcher on the AYN Thor, with Play, Graphics Settings, Save Data, and Cheats alongside artwork of Kat"></a>
+  <a href="docs/screenshots/android-launcher-portrait.png"><img width="19%" src="docs/screenshots/android-launcher-portrait.png" alt="Portrait layout of the Android launcher, with Kat artwork above Play and settings"></a>
+</p>
+
+*AYN Thor screenshot (left) and portrait Android layout render (right). Select either image to open it at full size.*
+
+After importing your game, the launcher puts **Play**, **Graphics Settings**, **System Language**, **Button Prompts**, **Save Data**, and **Cheats** on one screen. Use **Save Data** to import or export saves, or **Add Play shortcut** to launch directly from your Android home screen.
+
+### Gameplay
 
 <p>
   <img width="49%" src="docs/screenshots/thor-episode-16.png" alt="Kat on a rooftop platform overlooking the city in Episode 16">
