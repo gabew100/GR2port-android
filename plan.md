@@ -70,6 +70,16 @@ The offline Robolectric harness (`sh /work/out/launcher-language/run-tests.sh`) 
 
 Packaging (`sh /work/out/launcher-language/package.sh` in `gr2port-package-tools:local`) verified APK v3 signing and 16 KiB alignment. The debug APK at `out/launcher-language/gr2port-debug.apk` has SHA-256 `4951b8a7d1317f5dfacebe4685eccd5bd3a8a08f72b564047c35e902c4bdceec`. ADB listed no connected devices, so in-game language selection and FEX smoke execution remain unverified. The Linux desktop build was not run.
 
+### Android launcher cheats (December 3, 2026)
+
+The installed-game launcher lists all 11 bundled v1.11 cheats and unlocks. Selections apply on the next game launch. The gem and Dusty Token patches can persist changes through a game save. The DLC switch uses the existing entitlement setting, including its existing on-by-default behavior.
+
+On `dd51fc83` plus the launcher change, Windows Release (`cmd.exe /d /c out\verify-desktop-regression.cmd`), Android NDK r30 ARM64 (`cmake --build out/android-game-configure --config Release --target gr2port gr2-fex-import-smoke -j 4`) and Android API 36 Java compilation passed. The host settings check (`sh /work/out/gameplay-cheats/check-settings.sh` in `swift:6.0.3-jammy`) passed the config round-trip for all 11 cheats, independent changes, DLC defaults and persistence, preservation of unrelated settings, rejection of invalid changes, and handling of malformed config. No physical device was attached for FEX smoke execution or gameplay verification.
+
+`sh /output/package.sh` in `gr2port-package-tools:local` produced `out/gameplay-cheats/gr2port-cheats-turnip-debug.apk`. ARM64 ELF and ZIP 16 KiB alignment checks and v3 signature verification passed. The APK contains the launcher class and rebuilt ARM64 library. SHA-256 `7813c38a1bba44280b32ae058375ef3833955036862d40b3de140c90240df92e`.
+
+The AYN Thor (Android 13/API 33, USB ADB port 5039) later connected. `adb install -r` rejected the debug APK's version code 1 because the installed save-transfer test build uses version code 12. `apksigner verify --print-certs` also confirmed that the APKs use different signing certificates. The installed build is still version 12. A compatible update needs the save-transfer baseline and its release signer.
+
 ### Snapdragon 8 Elite Gen 5 graphics report (December 1, 2026)
 
 The public Android alpha (`50ea2667`) already ships libadrenotools hooks and loads its bundled Turnip driver at startup. Driver selection is fixed at packaging time. Windows inspection of the published APK with `Get-FileHash`, `tar`, NDK r30 `llvm-strings` and `llvm-readelf`, and the packager's `verify_native_library` confirmed the published APK checksum and an ARM64, 16 KiB-aligned Mesa Turnip `26.2.5 (git-ddaf85e353)` driver. The driver contains the three-slice Adreno 840 ID `0xffff44050A31`. Mesa 26.3.0 also lists the two-slice ID `0xffff44050A21`, which is absent from the bundled driver. [Public alpha](https://github.com/gabew100/GR2port-android/releases/tag/android-v0.1.0-alpha.1) · [Mesa 26.2.5 GPU table](https://gitlab.freedesktop.org/mesa/mesa/-/blob/mesa-26.2.5/src/freedreno/common/freedreno_devices.py) · [Mesa 26.3.0 GPU table](https://gitlab.freedesktop.org/mesa/mesa/-/blob/mesa-26.3.0/src/freedreno/common/freedreno_devices.py)

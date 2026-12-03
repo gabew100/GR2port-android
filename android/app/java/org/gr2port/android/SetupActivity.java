@@ -199,6 +199,7 @@ public final class SetupActivity extends Activity {
                 menuButton("System Language", false, this::showLanguage));
         addPair(content, menuButton("Button Prompts", false, this::showPrompts),
                 menuButton("Save Data", false, this::showSaves));
+        button(content, "Cheats", 8, this::showCheats);
         ShortcutManager shortcuts = getSystemService(ShortcutManager.class);
         if (shortcuts != null && shortcuts.isRequestPinShortcutSupported()) {
             button(content, "Add Play shortcut to home screen", 8, () -> pinPlayShortcut(shortcuts));
@@ -244,6 +245,12 @@ public final class SetupActivity extends Activity {
     private void showGraphics() {
         if (getFragmentManager().findFragmentByTag("graphics") == null) {
             new LauncherGraphics().show(getFragmentManager(), "graphics");
+        }
+    }
+
+    private void showCheats() {
+        if (getFragmentManager().findFragmentByTag("cheats") == null) {
+            new LauncherCheats().show(getFragmentManager(), "cheats");
         }
     }
 

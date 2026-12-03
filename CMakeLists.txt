@@ -1126,6 +1126,7 @@ if(NOT ENABLE_TESTS)
 if (ANDROID)
     add_library(gr2port SHARED)
     target_sources(gr2port PRIVATE android/app/game_import.cpp android/app/launcher_graphics.cpp
+                                   android/app/launcher_cheats.cpp
                                    android/app/renderer_smoke.cpp
                                    android/app/companion_jni.cpp
                                    android/app/touch_controls.cpp)
