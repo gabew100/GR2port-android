@@ -244,11 +244,13 @@ bool Start(const Device& device, Memory& memory) {
     for (u32 list = 0; list < Scene::CasterLists; list++) {
         const bool alpha_tested = AlphaTested(list);
         GraphicsPipelineInfo info{
-            .vertex =
-                alpha_tested ? std::span<const u32>{SHADOW_ALPHA_VERT} : std::span<const u32>{SHADOW_VERT},
-            .fragment = alpha_tested ? std::span<const u32>{SHADOW_ALPHA_FRAG} : std::span<const u32>{},
+            .vertex = alpha_tested ? std::span<const u32>{SHADOW_ALPHA_VERT}
+                                   : std::span<const u32>{SHADOW_VERT},
+            .fragment =
+                alpha_tested ? std::span<const u32>{SHADOW_ALPHA_FRAG} : std::span<const u32>{},
             .depth = DepthFormat,
-            .cull = CullsBackFaces(list) ? vk::CullModeFlagBits::eBack : vk::CullModeFlagBits::eNone,
+            .cull =
+                CullsBackFaces(list) ? vk::CullModeFlagBits::eBack : vk::CullModeFlagBits::eNone,
             .depth_test = true,
             .depth_compare = vk::CompareOp::eLessOrEqual,
             .depth_bias = true,
@@ -341,16 +343,17 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, u8* packet, u64 
                 }
                 cmd.pushConstants(state.layout, vk::ShaderStageFlagBits::eAllGraphics, 0,
                                   sizeof(push), &push, dl);
-                const u64 command_offset =
-                    offset + Scene::CasterCommandsOffset() + (first + start) * sizeof(Scene::Command);
+                const u64 command_offset = offset + Scene::CasterCommandsOffset() +
+                                           (first + start) * sizeof(Scene::Command);
                 cmd.drawIndexedIndirect(buffer, command_offset, length, sizeof(Scene::Command), dl);
             };
             cmd.bindIndexBuffer(Meshes::IndexBuffer(), 0, vk::IndexType::eUint16, dl);
 #ifdef __ANDROID__
             if (!AlphaTested(list) && g_packed_pipelines[list][0].pipeline &&
                 g_packed_pipelines[list][1].pipeline) {
-                auto* commands = reinterpret_cast<Scene::Command*>(
-                    packet + Scene::CasterCommandsOffset()) + first;
+                auto* commands =
+                    reinterpret_cast<Scene::Command*>(packet + Scene::CasterCommandsOffset()) +
+                    first;
                 const auto* casters =
                     reinterpret_cast<const Scene::Caster*>(packet + Scene::CastersOffset());
                 const auto packed = [&](const Scene::Command& command, u32 stride) {

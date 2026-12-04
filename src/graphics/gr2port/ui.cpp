@@ -551,15 +551,16 @@ bool Start(const Device& device, Memory& memory) {
     g_sampler_set = sets.front();
     const vk::DescriptorSetLayoutBinding gain_binding{0, vk::DescriptorType::eSampledImage, 1,
                                                       vk::ShaderStageFlagBits::eFragment};
-    g_gain_layout = device.device
-                        .createDescriptorSetLayout(
-                            {.flags = device.push_descriptors
-                                          ? vk::DescriptorSetLayoutCreateFlagBits::ePushDescriptorKHR
-                                          : vk::DescriptorSetLayoutCreateFlags{},
-                             .bindingCount = 1,
-                             .pBindings = &gain_binding},
-                            nullptr, dl)
-                        .value;
+    g_gain_layout =
+        device.device
+            .createDescriptorSetLayout(
+                {.flags = device.push_descriptors
+                              ? vk::DescriptorSetLayoutCreateFlagBits::ePushDescriptorKHR
+                              : vk::DescriptorSetLayoutCreateFlags{},
+                 .bindingCount = 1,
+                 .pBindings = &gain_binding},
+                nullptr, dl)
+            .value;
     if (!g_gain_layout) {
         return false;
     }
@@ -573,7 +574,8 @@ bool Start(const Device& device, Memory& memory) {
         }
         const std::vector<vk::DescriptorSetLayout> layouts(count, g_gain_layout);
         auto [set_result, sets] = device.device.allocateDescriptorSets(
-            {.descriptorPool = pool, .descriptorSetCount = count, .pSetLayouts = layouts.data()}, dl);
+            {.descriptorPool = pool, .descriptorSetCount = count, .pSetLayouts = layouts.data()},
+            dl);
         if (set_result != vk::Result::eSuccess) {
             device.device.destroyDescriptorPool(pool, nullptr, dl);
             return false;
@@ -651,16 +653,16 @@ bool Resize(vk::Format window_format, float hdr_white) {
     }
 #endif
     g_present = CreateGraphicsPipeline(
-        *g_device, {
-                       .vertex = FULLSCREEN_VERT,
-                       .fragment = hdr ? std::span<const u32>{UI_PRESENT_HDR_FRAG}
-                                       : std::span<const u32>{UI_PRESENT_FRAG},
-                       .fragment_specialization = specialization,
-                       .color = window_format,
-                       .push_constant_bytes =
-                           hdr ? u32{sizeof(HdrPresentPush)} : u32{sizeof(SdrPresentPush)},
-                       .set_layouts = std::span{sets}.first(hdr ? 3 : 2),
-                   });
+        *g_device,
+        {
+            .vertex = FULLSCREEN_VERT,
+            .fragment = hdr ? std::span<const u32>{UI_PRESENT_HDR_FRAG}
+                            : std::span<const u32>{UI_PRESENT_FRAG},
+            .fragment_specialization = specialization,
+            .color = window_format,
+            .push_constant_bytes = hdr ? u32{sizeof(HdrPresentPush)} : u32{sizeof(SdrPresentPush)},
+            .set_layouts = std::span{sets}.first(hdr ? 3 : 2),
+        });
     return static_cast<bool>(g_present.pipeline);
 }
 
@@ -746,14 +748,13 @@ vk::Extent2D TargetExtent(u32 target) {
 void CopyTarget(vk::CommandBuffer cmd, u32 target, vk::Buffer buffer, const Image* scaled) {
     const auto& dl = g_device->dispatch;
     const auto& source = g_images[target];
-    const auto copy_stage = scaled ? vk::PipelineStageFlagBits2::eBlit
-                                   : vk::PipelineStageFlagBits2::eCopy;
-    TargetBarrier(cmd, target, vk::ImageLayout::eShaderReadOnlyOptimal,
-                  vk::ImageLayout::eTransferSrcOptimal,
-                  vk::PipelineStageFlagBits2::eColorAttachmentOutput |
-                      vk::PipelineStageFlagBits2::eFragmentShader,
-                  vk::AccessFlagBits2::eColorAttachmentWrite, copy_stage,
-                  vk::AccessFlagBits2::eTransferRead);
+    const auto copy_stage =
+        scaled ? vk::PipelineStageFlagBits2::eBlit : vk::PipelineStageFlagBits2::eCopy;
+    TargetBarrier(
+        cmd, target, vk::ImageLayout::eShaderReadOnlyOptimal, vk::ImageLayout::eTransferSrcOptimal,
+        vk::PipelineStageFlagBits2::eColorAttachmentOutput |
+            vk::PipelineStageFlagBits2::eFragmentShader,
+        vk::AccessFlagBits2::eColorAttachmentWrite, copy_stage, vk::AccessFlagBits2::eTransferRead);
     constexpr vk::ImageSubresourceLayers layers{vk::ImageAspectFlagBits::eColor, 0, 0, 1};
     if (scaled) {
         ImageBarrier(*g_device, cmd, scaled->image, vk::ImageLayout::eUndefined,
@@ -762,11 +763,13 @@ void CopyTarget(vk::CommandBuffer cmd, u32 target, vk::Buffer buffer, const Imag
                      vk::AccessFlagBits2::eTransferWrite);
         const vk::ImageBlit blit{
             .srcSubresource = layers,
-            .srcOffsets = std::array{vk::Offset3D{}, vk::Offset3D{
-                static_cast<s32>(source.extent.width), static_cast<s32>(source.extent.height), 1}},
+            .srcOffsets =
+                std::array{vk::Offset3D{}, vk::Offset3D{static_cast<s32>(source.extent.width),
+                                                        static_cast<s32>(source.extent.height), 1}},
             .dstSubresource = layers,
-            .dstOffsets = std::array{vk::Offset3D{}, vk::Offset3D{
-                static_cast<s32>(scaled->extent.width), static_cast<s32>(scaled->extent.height), 1}},
+            .dstOffsets = std::array{vk::Offset3D{},
+                                     vk::Offset3D{static_cast<s32>(scaled->extent.width),
+                                                  static_cast<s32>(scaled->extent.height), 1}},
         };
         cmd.blitImage(source.image, vk::ImageLayout::eTransferSrcOptimal, scaled->image,
                       vk::ImageLayout::eTransferDstOptimal, blit, vk::Filter::eLinear, dl);
@@ -925,7 +928,8 @@ vk::Rect2D PresentArea(vk::Extent2D source, vk::Extent2D extent) {
                    extent.height),
     };
     return {{static_cast<s32>((extent.width - fitted.width) / 2),
-             static_cast<s32>((extent.height - fitted.height) / 2)}, fitted};
+             static_cast<s32>((extent.height - fitted.height) / 2)},
+            fitted};
 }
 
 void RecordPresent(vk::CommandBuffer cmd, const Scene::Header& header, vk::Extent2D extent,
@@ -965,7 +969,8 @@ void RecordPresent(vk::CommandBuffer cmd, const Scene::Header& header, vk::Exten
             .pImageInfo = &world,
         };
         if (g_device->push_descriptors) {
-            cmd.pushDescriptorSetKHR(vk::PipelineBindPoint::eGraphics, g_present.layout, 2, write, dl);
+            cmd.pushDescriptorSetKHR(vk::PipelineBindPoint::eGraphics, g_present.layout, 2, write,
+                                     dl);
         } else {
             // Target views are kept for the renderer's lifetime; each set is written once.
             if (!g_gain_written[gain_index]) {
@@ -989,10 +994,11 @@ void RecordPresent(vk::CommandBuffer cmd, const Scene::Header& header, vk::Exten
             std::min(static_cast<float>(extent.width) / static_cast<float>(source.width),
                      static_cast<float>(extent.height) / static_cast<float>(source.height));
         if (upscale_sharpening != 0 && header.ui.only == 0 && scale > 1.0f) {
-            push.source_size = {static_cast<float>(source.width), static_cast<float>(source.height)};
+            push.source_size = {static_cast<float>(source.width),
+                                static_cast<float>(source.height)};
             push.inverse_source_size = {1.0f / push.source_size[0], 1.0f / push.source_size[1]};
-            push.sharpness = static_cast<float>(upscale_sharpening) / 100.0f *
-                             std::min(scale - 1.0f, 1.0f);
+            push.sharpness =
+                static_cast<float>(upscale_sharpening) / 100.0f * std::min(scale - 1.0f, 1.0f);
         }
 #endif
         cmd.pushConstants(g_present.layout, vk::ShaderStageFlagBits::eAllGraphics, 0, sizeof(push),

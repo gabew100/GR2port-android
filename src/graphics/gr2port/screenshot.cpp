@@ -234,11 +234,11 @@ void Record(Memory& memory, vk::CommandBuffer cmd, const Scene::Header& header, 
         const vk::Extent2D reduced{MapPreviewWidth, extent.height * MapPreviewWidth / extent.width};
         if (!g_map_preview.image || g_map_preview.extent != reduced) {
             memory.Destroy(g_map_preview);
-            g_map_preview = memory.CreateImage(
-                Ui::TargetFormat, reduced,
-                vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eTransferSrc |
-                    vk::ImageUsageFlagBits::eSampled,
-                vk::ImageAspectFlagBits::eColor);
+            g_map_preview = memory.CreateImage(Ui::TargetFormat, reduced,
+                                               vk::ImageUsageFlagBits::eTransferDst |
+                                                   vk::ImageUsageFlagBits::eTransferSrc |
+                                                   vk::ImageUsageFlagBits::eSampled,
+                                               vk::ImageAspectFlagBits::eColor);
         }
         if (g_map_preview.image) {
             scaled = &g_map_preview;

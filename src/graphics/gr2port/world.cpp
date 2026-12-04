@@ -415,7 +415,8 @@ bool Start(const Device& device, Memory& memory, vk::Format depth_format, vk::Fo
             CreateSurfacePipeline(device, depth_format, opaque, None, true),
         };
 #ifdef __ANDROID__
-        if (device.gpu.getProperties(device.dispatch).limits.maxPushConstantsSize >= DrawPushBytes) {
+        if (device.gpu.getProperties(device.dispatch).limits.maxPushConstantsSize >=
+            DrawPushBytes) {
             g_pushed_surface_pipelines = {
                 CreateSurfacePipeline(device, depth_format, opaque, Back, false, true),
                 CreateSurfacePipeline(device, depth_format, opaque, None, false, true),
@@ -673,9 +674,11 @@ void RecordSurfaces(vk::CommandBuffer cmd, const Scene::Header& header, const u8
         .materials = address + Scene::MaterialsOffset(),
         .layer_materials = address + Scene::LayerMaterialsOffset(),
     };
-    const auto* commands = reinterpret_cast<const Scene::Command*>(packet + Scene::CommandsOffset());
+    const auto* commands =
+        reinterpret_cast<const Scene::Command*>(packet + Scene::CommandsOffset());
     const auto* draws = reinterpret_cast<const Scene::Draw*>(packet + Scene::DrawsOffset);
-    const auto* materials = reinterpret_cast<const Scene::Material*>(packet + Scene::MaterialsOffset());
+    const auto* materials =
+        reinterpret_cast<const Scene::Material*>(packet + Scene::MaterialsOffset());
     const auto simple_material = [&](const Scene::Command& command) {
         if (command.first_instance >= header.draws) {
             return false;
@@ -691,7 +694,8 @@ void RecordSurfaces(vk::CommandBuffer cmd, const Scene::Header& header, const u8
         constexpr u32 Complex = Scene::MaterialLayered | Scene::MaterialLayers |
                                 Scene::MaterialGem | Scene::MaterialRooms;
         return (entry.flags & Complex) == 0 &&
-               (entry.normal_map == 0 || (entry.parallax == 0.0f && entry.layered_parallax == 0.0f));
+               (entry.normal_map == 0 ||
+                (entry.parallax == 0.0f && entry.layered_parallax == 0.0f));
     };
     u64 first = 0;
     for (u32 list = 0; drawn && list < g_surface_pipelines.size(); list++) {
@@ -702,9 +706,9 @@ void RecordSurfaces(vk::CommandBuffer cmd, const Scene::Header& header, const u8
         const bool push_draws =
             list < g_pushed_surface_pipelines.size() && g_pushed_surface_pipelines[list].pipeline &&
             g_pushed_simple_surface_pipelines[list].pipeline &&
-            std::all_of(commands + first, commands + first + count, [&](const auto& draw) {
-                return draw.first_instance < header.draws;
-            });
+            std::all_of(
+                commands + first, commands + first + count,
+                [&](const auto& draw) { return draw.first_instance < header.draws; });
         if (push_draws) {
             general = &g_pushed_surface_pipelines[list];
             simple_pipelines = &g_pushed_simple_surface_pipelines;
@@ -730,8 +734,8 @@ void RecordSurfaces(vk::CommandBuffer cmd, const Scene::Header& header, const u8
             }
 #endif
             cmd.drawIndexedIndirect(
-                buffer, offset + Scene::CommandsOffset() + (first + start) * sizeof(Scene::Command), length,
-                sizeof(Scene::Command), dl);
+                buffer, offset + Scene::CommandsOffset() + (first + start) * sizeof(Scene::Command),
+                length, sizeof(Scene::Command), dl);
         };
         if (count != 0) {
             u32 pending = 0;

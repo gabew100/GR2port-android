@@ -9,7 +9,7 @@
 namespace Gr2Port {
 class Memory;
 struct Image;
-}
+} // namespace Gr2Port
 
 // The game's screen drawing, on the render thread: an image for each of the game's targets, which
 // include its back buffers, the screen draws into them, and the frame's back buffer on the window.
@@ -57,7 +57,8 @@ vk::Rect2D PresentArea(vk::Extent2D source, vk::Extent2D extent);
 #endif
 
 /// After Record: copies a target's pixels to buffer, rows of 4 bytes per pixel in RGBA order.
-void CopyTarget(vk::CommandBuffer cmd, u32 target, vk::Buffer buffer, const Image* scaled = nullptr);
+void CopyTarget(vk::CommandBuffer cmd, u32 target, vk::Buffer buffer,
+                const Image* scaled = nullptr);
 
 /// Outside rendering: draws the screen drawing of the packet at offset in buffer, mapped at
 /// address.
