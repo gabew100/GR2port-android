@@ -27,6 +27,7 @@
 #include "common/stb.h"
 #include "common/thread.h"
 #include "core/game_check/game_patches.h"
+#include "graphics/gr2port/adaptive_resolution_budget.h"
 #include "graphics/gr2port/capture.h"
 #include "graphics/gr2port/capture_math.h"
 #include "graphics/gr2port/catcher.h"
@@ -330,7 +331,7 @@ private:
 #ifdef __ANDROID__
     bool adaptive_resolution = false;
     bool scene_lower_resolution = false;
-    u32 resolution_samples = 0;
+    AdaptiveResolutionBudget::Samples resolution_samples;
     Android::FrameGeneration frame_generation;
     bool generation_refresh_supported = false;
     bool generation_ready = false;
@@ -947,10 +948,8 @@ void Thread::ReadTimes(u32 slot_index) {
             slot.lower_resolution == g_lower_resolution.load(std::memory_order_relaxed)) {
             const double budget = 1000.0 / std::max(started.game.frame_rate, 1u);
             const bool lower = slot.lower_resolution;
-            const bool change = lower ? gpu_ms < 0.69 * budget : gpu_ms > 0.96 * budget;
-            resolution_samples = change ? resolution_samples + 1 : 0;
-            if (resolution_samples >= (lower ? 90u : 4u)) {
-                resolution_samples = 0;
+            const bool prefer_high = started.game.render_size == GamePatches::AdaptiveRenderSize;
+            if (resolution_samples.ShouldSwitch(lower, prefer_high, gpu_ms, budget)) {
                 g_lower_resolution.store(!lower, std::memory_order_relaxed);
             }
         }
