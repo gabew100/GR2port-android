@@ -33,6 +33,8 @@ struct Preview {
 // Requests a single readback without saving a screenshot or playing a sound.
 u64 RequestPreview();
 u64 RequestMapPreview();
+/// Render thread before recording UI. A request arriving later is picked up on the next frame.
+bool WantsMapPreview();
 std::optional<Preview> TakePreview(u64 request);
 std::optional<u32> PendingMapPreviewSlot();
 #endif
@@ -42,7 +44,8 @@ void PlayShutter();
 
 /// On the render thread, after the screen drawing: copies the frame's back buffer when a
 /// screenshot is asked for.
-void Record(Memory& memory, vk::CommandBuffer cmd, const Scene::Header& header, u32 slot);
+void Record(Memory& memory, vk::CommandBuffer cmd, const Scene::Header& header, u32 slot,
+            [[maybe_unused]] bool map_drawn);
 
 /// On the render thread, once the slot's commands have run: saves the screenshot they copied.
 void Collect(u32 slot);

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -26,6 +27,7 @@
 #include "common/stb.h"
 #include "common/thread.h"
 #include "core/game_check/game_patches.h"
+#include "graphics/gr2port/adaptive_resolution_budget.h"
 #include "graphics/gr2port/capture.h"
 #include "graphics/gr2port/capture_math.h"
 #include "graphics/gr2port/catcher.h"
@@ -91,6 +93,8 @@
 
 namespace Gr2Port::Renderer {
 
+using AdaptiveResolutionBudget::Tier;
+
 namespace {
 
 constexpr u32 FramesInFlight = 2;
@@ -126,7 +130,7 @@ constexpr u32 PictureInterval = SurfacesInterval + 8;
 constexpr u32 ReportFrames = 600;
 #ifdef __ANDROID__
 constexpr u32 QuickReportFrames = 120;
-std::atomic<bool> g_lower_resolution{false};
+std::atomic<AdaptiveResolutionBudget::Tier> g_resolution_tier{AdaptiveResolutionBudget::Tier::Full};
 #endif
 constexpr vk::Format DepthFormat = vk::Format::eD32Sfloat;
 // The game's own picture: the scene's size when the chosen one finds no room.
@@ -157,7 +161,7 @@ struct Slot {
     bool timed = false;
 #ifdef __ANDROID__
     bool resolution_sample = false;
-    bool lower_resolution = false;
+    Tier resolution_tier = Tier::Full;
     vk::Semaphore generated_acquired;
     std::optional<u32> generated_image;
 #endif
@@ -306,7 +310,7 @@ private:
     void Report();
     void PublishStats();
     bool Recreate();
-    bool ResizeScene(vk::Extent2D extent, bool lower_resolution = false);
+    bool ResizeScene(vk::Extent2D extent, Tier tier = Tier::Full);
     bool SizeScene(const Scene::Header& header, const u8* packet);
     void TakeSettings();
 
@@ -328,8 +332,8 @@ private:
     vk::Extent2D render_extent;
 #ifdef __ANDROID__
     bool adaptive_resolution = false;
-    bool scene_lower_resolution = false;
-    u32 resolution_samples = 0;
+    Tier scene_resolution_tier = Tier::Full;
+    AdaptiveResolutionBudget::Samples resolution_samples;
     Android::FrameGeneration frame_generation;
     bool generation_refresh_supported = false;
     bool generation_ready = false;
@@ -340,6 +344,9 @@ private:
     // The characters' depth alone, for the ambient occlusion.
     Image character_depth;
     Pipeline character_pipeline;
+#ifdef __ANDROID__
+    Pipeline solid_character_pipeline;
+#endif
     Pipeline character_depth_pipeline;
     Pipeline interior_pipeline;
     Pipeline interior_depth_pipeline;
@@ -504,6 +511,31 @@ bool Thread::Init() {
                                                        .push_constant_bytes = character_push,
                                                        .set_layouts = set_layouts,
                                                    });
+#ifdef __ANDROID__
+    if (d.driver_id == vk::DriverId::eMesaTurnip && !Catcher::On) {
+        constexpr VkBool32 solid = VK_TRUE;
+        constexpr vk::SpecializationMapEntry entry{
+            .constantID = 102, .offset = 0, .size = sizeof(solid)};
+        const vk::SpecializationInfo specialization{
+            .mapEntryCount = 1,
+            .pMapEntries = &entry,
+            .dataSize = sizeof(solid),
+            .pData = &solid,
+        };
+        solid_character_pipeline =
+            CreateGraphicsPipeline(d, {
+                                          .vertex = CHARACTER_VERT,
+                                          .fragment = character_fragment,
+                                          .fragment_specialization = &specialization,
+                                          .color = Look::SceneFormat,
+                                          .depth = DepthFormat,
+                                          .cull = vk::CullModeFlagBits::eBack,
+                                          .depth_test = true,
+                                          .push_constant_bytes = character_push,
+                                          .set_layouts = set_layouts,
+                                      });
+    }
+#endif
     const std::array depth_set_layouts{Textures::SetLayout()};
     character_depth_pipeline = CreateGraphicsPipeline(d, {
                                                              .vertex = CHARACTER_VERT,
@@ -616,8 +648,7 @@ bool Thread::Recreate() {
     const double refresh_rate = Vblank::RefreshRate();
     generation_refresh_supported = Android::FrameGeneration::SupportsRefreshRate(refresh_rate);
     const bool generation_requested = graphics.frame_generation && started.game.frame_rate == 30 &&
-                                      !display.hdr && timestamps &&
-                                      generation_refresh_supported &&
+                                      !display.hdr && timestamps && generation_refresh_supported &&
                                       std::ranges::all_of(slots, [](const Slot& slot) {
                                           return static_cast<bool>(slot.generated_acquired);
                                       });
@@ -645,8 +676,7 @@ bool Thread::Recreate() {
     frame_generation.Resize(generation_ready ? scene_extent : vk::Extent2D{});
     if (graphics.frame_generation && !needs_swapchain) {
         LOG_INFO(Render_Vulkan, "GR2port: 2x frame generation {}, display {:.2f} Hz, cap {} FPS",
-                 generation_ready ? "ready" : "unavailable", refresh_rate,
-                 started.game.frame_rate);
+                 generation_ready ? "ready" : "unavailable", refresh_rate, started.game.frame_rate);
     }
 #endif
     if (!needs_swapchain) {
@@ -703,7 +733,7 @@ void Thread::TakeSettings() {
 }
 
 // Makes the scene's images for a picture of output. When one is not made, the scene has none.
-bool Thread::ResizeScene(vk::Extent2D output, bool lower_resolution) {
+bool Thread::ResizeScene(vk::Extent2D output, Tier tier) {
 #ifdef __ANDROID__
     const auto resize_started = std::chrono::steady_clock::now();
 #endif
@@ -711,8 +741,8 @@ bool Thread::ResizeScene(vk::Extent2D output, bool lower_resolution) {
         return false;
     }
 #ifdef __ANDROID__
-    const bool switching = output == scene_extent && lower_resolution != scene_lower_resolution;
-    Upscaler::SetLowerResolution(lower_resolution);
+    const bool switching = output == scene_extent && tier != scene_resolution_tier;
+    Upscaler::SetResolutionTier(tier);
 #else
     constexpr bool switching = false;
 #endif
@@ -736,7 +766,10 @@ bool Thread::ResizeScene(vk::Extent2D output, bool lower_resolution) {
         return false;
     }
     Upscaler::SetInputs(depth.image, depth.view, Velocity::MotionImage(), Velocity::MotionView());
-    const vk::Extent2D picture = lower_resolution && !Upscaler::Active() ? extent : output;
+#ifdef __ANDROID__
+    Upscaler::SetCharacterDepth(character_depth.view);
+#endif
+    const vk::Extent2D picture = tier != Tier::Full && !Upscaler::Active() ? extent : output;
     if (!Look::Resize(extent, picture, Ui::TargetFormat, depth.view) ||
         !ShadowTrace::Resize(extent, depth.view) ||
         !MotionBlur::Resize(extent, Velocity::View(), depth.view, character_depth.view,
@@ -753,7 +786,7 @@ bool Thread::ResizeScene(vk::Extent2D output, bool lower_resolution) {
     scene_extent = output;
     render_extent = extent;
 #ifdef __ANDROID__
-    scene_lower_resolution = lower_resolution;
+    scene_resolution_tier = tier;
     if (generation_ready) {
         frame_generation.Resize(output);
     }
@@ -787,24 +820,25 @@ bool Thread::SizeScene(const Scene::Header& header, const u8* packet) {
         }
     }
     bool current = extent == scene_extent && !scene_stale;
-    bool lower_resolution = false;
+    auto tier = Tier::Full;
 #ifdef __ANDROID__
-    lower_resolution = header.ui.only != 0 ? scene_lower_resolution : header.lower_resolution != 0;
-    if (lower_resolution && !adaptive_resolution) {
+    tier = header.ui.only != 0 ? scene_resolution_tier : static_cast<Tier>(header.resolution_tier);
+    if (tier != Tier::Full && !adaptive_resolution) {
         return false;
     }
-    current = current && lower_resolution == scene_lower_resolution;
+    current = current && tier == scene_resolution_tier;
 #endif
-    if (current || ResizeScene(extent, lower_resolution)) {
+    if (current || ResizeScene(extent, tier)) {
         return true;
     }
 #ifdef __ANDROID__
     if (adaptive_resolution) {
         adaptive_resolution = false;
-        g_lower_resolution.store(false, std::memory_order_relaxed);
-        LOG_WARNING(Render_Vulkan, "GR2port: adaptive resolution disabled after image allocation failed");
+        g_resolution_tier.store(Tier::Full, std::memory_order_relaxed);
+        LOG_WARNING(Render_Vulkan,
+                    "GR2port: adaptive resolution disabled after image allocation failed");
         if (ResizeScene(extent)) {
-            return !lower_resolution;
+            return tier == Tier::Full;
         }
     }
 #endif
@@ -839,17 +873,55 @@ void Thread::DrawCharacters(vk::CommandBuffer cmd, Scene::DrawList list, const P
         .light_grid = PointLights::GridAddress(),
         .glow_pass = glow_pass ? 1u : 0u,
     };
-    cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline.pipeline, dl);
-    cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipeline.layout, 0, sets, {}, dl);
     cmd.setViewport(0, viewport, dl);
     cmd.setScissor(0, scissor, dl);
-    cmd.pushConstants(pipeline.layout, vk::ShaderStageFlagBits::eAllGraphics, 0, sizeof(push),
-                      &push, dl);
     cmd.bindIndexBuffer(Meshes::IndexBuffer(), 0, vk::IndexType::eUint16, dl);
-    cmd.drawIndexedIndirect(scene_ring.buffer,
-                            offset + Scene::CommandsOffset() +
-                                u64{Scene::FirstCommand(header, list)} * sizeof(Scene::Command),
-                            count, sizeof(Scene::Command), dl);
+    const u32 first = Scene::FirstCommand(header, list);
+    const auto draw_run = [&](const Pipeline& state, u32 start, u32 length) {
+        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, state.pipeline, dl);
+        cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, state.layout, 0, sets, {}, dl);
+        cmd.pushConstants(state.layout, vk::ShaderStageFlagBits::eAllGraphics, 0, sizeof(push),
+                          &push, dl);
+        cmd.drawIndexedIndirect(scene_ring.buffer,
+                                offset + Scene::CommandsOffset() +
+                                    u64{first + start} * sizeof(Scene::Command),
+                                length, sizeof(Scene::Command), dl);
+    };
+#ifdef __ANDROID__
+    if (&pipeline == &character_pipeline && solid_character_pipeline.pipeline) {
+        const auto* commands =
+            reinterpret_cast<const Scene::Command*>(packet.data + Scene::CommandsOffset()) + first;
+        const auto* draws = reinterpret_cast<const Scene::Draw*>(packet.data + Scene::DrawsOffset);
+        const auto* characters =
+            reinterpret_cast<const Scene::Character*>(packet.data + Scene::CharactersOffset);
+        // The offsets of punch_through.y and alpha_step in the G2_CH_Main constants.
+        constexpr u32 PunchThresholdWord = 0x194 / sizeof(u32);
+        constexpr u32 AlphaStepWord = 0x1fc / sizeof(u32);
+        const auto solid = [&](const Scene::Command& command) {
+            if (command.first_instance >= header.draws) {
+                return false;
+            }
+            const u32 material = draws[command.first_instance].material - 1;
+            if (material >= header.characters) {
+                return false;
+            }
+            const auto& pixel = characters[material].pixel_constants;
+            return pixel[AlphaStepWord] == 0 &&
+                   std::bit_cast<float>(pixel[PunchThresholdWord]) >= 1.0f;
+        };
+        for (u32 start = 0; start < count;) {
+            const bool opaque = solid(commands[start]);
+            u32 end = start + 1;
+            while (end < count && solid(commands[end]) == opaque) {
+                ++end;
+            }
+            draw_run(opaque ? solid_character_pipeline : pipeline, start, end - start);
+            start = end;
+        }
+        return;
+    }
+#endif
+    draw_run(pipeline, 0, count);
 }
 
 void Thread::ReadTimes(u32 slot_index) {
@@ -875,14 +947,17 @@ void Thread::ReadTimes(u32 slot_index) {
             }
         }
         if (adaptive_resolution && slot.resolution_sample &&
-            slot.lower_resolution == g_lower_resolution.load(std::memory_order_relaxed)) {
+            slot.resolution_tier == g_resolution_tier.load(std::memory_order_relaxed)) {
             const double budget = 1000.0 / std::max(started.game.frame_rate, 1u);
-            const bool lower = slot.lower_resolution;
-            const bool change = lower ? gpu_ms < 0.69 * budget : gpu_ms > 0.96 * budget;
-            resolution_samples = change ? resolution_samples + 1 : 0;
-            if (resolution_samples >= (lower ? 90u : 4u)) {
-                resolution_samples = 0;
-                g_lower_resolution.store(!lower, std::memory_order_relaxed);
+            const bool adaptive_720p = started.game.render_size == GamePatches::AdaptiveRenderSize;
+            const bool has_middle = adaptive_720p && Upscaler::Active();
+            const Tier next = resolution_samples.Next(slot.resolution_tier, adaptive_720p,
+                                                      has_middle, gpu_ms, budget);
+            if (next != slot.resolution_tier) {
+                LOG_INFO(Render_Vulkan, "GR2port: adaptive tier {} -> {} at {:.2f} ms GPU",
+                         static_cast<unsigned>(slot.resolution_tier), static_cast<unsigned>(next),
+                         gpu_ms);
+                g_resolution_tier.store(next, std::memory_order_relaxed);
             }
         }
 #endif
@@ -1075,8 +1150,8 @@ void Thread::LogShadows(const Scene::Header& header, const SceneRing::Packet& pa
     const auto* casters =
         reinterpret_cast<const Scene::Caster*>(packet.data + Scene::CastersOffset());
     for (u32 i = 0; i < std::min(header.casters, 2u); i++) {
-        LOG_INFO(Render_Vulkan, "GR2port: caster {}: vertices {:#x} stride {} position {:#x}",
-                 i, casters[i].vertices, casters[i].stride, casters[i].position);
+        LOG_INFO(Render_Vulkan, "GR2port: caster {}: vertices {:#x} stride {} position {:#x}", i,
+                 casters[i].vertices, casters[i].stride, casters[i].position);
     }
 }
 
@@ -1620,9 +1695,15 @@ void Thread::Record(Slot& slot, u32 index, const SceneRing::Packet& packet,
     }
 #endif
     DeviceLost::Mark(d, cmd, DeviceLost::Pass::Ui);
-    Ui::Record(cmd, header, packet.data, packet.address, scene_ring.buffer, offset);
+#ifdef __ANDROID__
+    const bool draw_companion_map = Screenshot::WantsMapPreview();
+#else
+    constexpr bool draw_companion_map = true;
+#endif
+    Ui::Record(cmd, header, packet.data, packet.address, scene_ring.buffer, offset,
+               draw_companion_map);
     Photo::Record(*memory, cmd, header, slot_index);
-    Screenshot::Record(*memory, cmd, header, slot_index);
+    Screenshot::Record(*memory, cmd, header, slot_index, draw_companion_map);
     ImGuiRelay::Update(cmd, frame, frame - FramesInFlight);
     PassTimes::Mark(cmd, PassTimes::Pass::Ui);
 
@@ -1653,11 +1734,11 @@ void Thread::Record(Slot& slot, u32 index, const SceneRing::Packet& packet,
 #ifdef __ANDROID__
     if (slot.generated_image) {
         const u32 generated = *slot.generated_image;
-        frame_generation.Record(cmd, slot_index, *picture_for_generation,
-                                swapchain->Image(generated), swapchain->View(generated),
-                                swapchain->Extent(),
-                                Ui::PresentArea(picture_for_generation->extent, swapchain->Extent()),
-                                Upscaler::Active() ? 0 : graphics.upscale_sharpening);
+        frame_generation.Record(
+            cmd, slot_index, *picture_for_generation, swapchain->Image(generated),
+            swapchain->View(generated), swapchain->Extent(),
+            Ui::PresentArea(picture_for_generation->extent, swapchain->Extent()),
+            Upscaler::Active() ? 0 : graphics.upscale_sharpening);
     }
 #endif
     if (snapshot_wanted) {
@@ -1758,7 +1839,7 @@ void Thread::Record(Slot& slot, u32 index, const SceneRing::Packet& packet,
         slot.timed = true;
 #ifdef __ANDROID__
         slot.resolution_sample = header.ui.only == 0 && header.draws != 0;
-        slot.lower_resolution = header.lower_resolution != 0;
+        slot.resolution_tier = static_cast<Tier>(header.resolution_tier);
 #endif
     }
     PassTimes::Mark(cmd, PassTimes::Pass::Present);
@@ -1866,11 +1947,13 @@ void Thread::Frame(const SceneRing::Packet& packet) {
     slot.scene = packet.slot;
 
     std::array<vk::SemaphoreSubmitInfo, 2> waits{{
-        {.semaphore = slot.acquired, .stageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput},
+        {.semaphore = slot.acquired,
+         .stageMask = vk::PipelineStageFlagBits2::eColorAttachmentOutput},
         {},
     }};
     std::array<vk::SemaphoreSubmitInfo, 2> signals{{
-        {.semaphore = swapchain->Rendered(index), .stageMask = vk::PipelineStageFlagBits2::eAllCommands},
+        {.semaphore = swapchain->Rendered(index),
+         .stageMask = vk::PipelineStageFlagBits2::eAllCommands},
         {},
     }};
     u32 image_count = 1;
@@ -1920,8 +2003,8 @@ void Thread::Frame(const SceneRing::Packet& packet) {
         const auto gap = presenting - last_present;
         stats.present_elapsed += gap;
         ++stats.present_intervals;
-        stats.present_gaps[stats.frames] = static_cast<u32>(
-            std::chrono::duration_cast<std::chrono::microseconds>(gap).count());
+        stats.present_gaps[stats.frames] =
+            static_cast<u32>(std::chrono::duration_cast<std::chrono::microseconds>(gap).count());
     }
     last_present = presenting;
     stats.frames++;
@@ -1949,13 +2032,15 @@ void Thread::Report() {
 #ifdef __ANDROID__
     if (generation_ready) {
         LOG_INFO(Render_Vulkan,
-                 "GR2port frame generation: {} generated presents ({:.1f}/s), {} without a spare image, {} failed, GPU headroom {}",
+                 "GR2port frame generation: {} generated presents ({:.1f}/s), {} without a spare "
+                 "image, {} failed, GPU headroom {}",
                  stats.generated_presents, stats.generated_presents / report_seconds,
                  stats.generated_unavailable, stats.generated_failed, generation_headroom);
-        LOG_INFO(Render_Vulkan,
-                 "GR2port frame generation skips: {} GPU budget, {} scene targets, {} temporal history",
-                 stats.generation_budget_skips, stats.generation_scene_skips,
-                 stats.generation_history_skips);
+        LOG_INFO(
+            Render_Vulkan,
+            "GR2port frame generation skips: {} GPU budget, {} scene targets, {} temporal history",
+            stats.generation_budget_skips, stats.generation_scene_skips,
+            stats.generation_history_skips);
     }
 #endif
     const double seconds = stats.present_intervals == stats.frames
@@ -1978,7 +2063,8 @@ void Thread::Report() {
     const Memory::Budget budget = memory->DeviceBudget();
     LOG_INFO(Render_Vulkan,
              "GR2port renderer: {:.1f} game frames/s, {} drawn in {:.6f} s, {} game frames "
-             "skipped, {} failed presents, {} present intervals, per frame {:.3f} ms of render thread work, {:.3f} ms waiting for a "
+             "skipped, {} failed presents, {} present intervals, per frame {:.3f} ms of render "
+             "thread work, {:.3f} ms waiting for a "
              "frame slot and a swapchain image, {:.3f} ms on the GPU (deformers {:.3f}, cascades "
              "{:.3f} {:.3f} {:.3f}, fog {:.3f}, surfaces {:.3f}, lines {:.3f}, occlusion {:.3f}, "
              "light {:.3f}, forward {:.3f}, fog apply {:.3f}, meter {:.3f}, bloom {:.3f}, picture "
@@ -1986,10 +2072,8 @@ void Thread::Report() {
              "{:.3f}, surfaces {:.3f}, lines {:.3f}, occlusion {:.3f}, light {:.3f}, forward "
              "{:.3f}, fog apply {:.3f}, meter {:.3f}, bloom {:.3f}, picture {:.3f})",
              game_fps, stats.frames, seconds, skipped - stats.skipped, stats.failed_presents,
-             stats.present_intervals,
-             stats.work_ms / frames,
-             stats.wait_ms / frames, gpu_ms, stats.gpu_ms[DeformerInterval] / timed,
-             stats.gpu_ms[FirstCascadeInterval] / timed,
+             stats.present_intervals, stats.work_ms / frames, stats.wait_ms / frames, gpu_ms,
+             stats.gpu_ms[DeformerInterval] / timed, stats.gpu_ms[FirstCascadeInterval] / timed,
              stats.gpu_ms[FirstCascadeInterval + 1] / timed,
              stats.gpu_ms[FirstCascadeInterval + 2] / timed, stats.gpu_ms[FogInterval] / timed,
              stats.gpu_ms[SurfacesInterval] / timed, stats.gpu_ms[LinesInterval] / timed,
@@ -2192,7 +2276,8 @@ void Thread::PublishStats() {
             .drawing = true,
             .game_fps = static_cast<double>(game_frames - published.game_frames) / seconds,
 #ifdef __ANDROID__
-            .presented_fps = (frames - (stats.failed_presents - published.failed_presents)) / seconds,
+            .presented_fps =
+                (frames - (stats.failed_presents - published.failed_presents)) / seconds,
             .generated_fps = (stats.generated_presents - published.generated_presents) / seconds,
             .frame_generation_requested = graphics.frame_generation,
 #endif
@@ -2315,8 +2400,8 @@ void SettingsChanged() {
 }
 
 #ifdef __ANDROID__
-bool LowerResolutionRequested() {
-    return g_lower_resolution.load(std::memory_order_relaxed);
+Tier ResolutionTierRequested() {
+    return g_resolution_tier.load(std::memory_order_relaxed);
 }
 #endif
 

@@ -194,7 +194,7 @@ the separate FG FPS value includes both rendered and successfully generated fram
 
 **Upscale Sharpening** adjusts the filter used when the SDR gameplay image is enlarged to fit the screen. Off uses the original bilinear filter. Use **Render Resolution** to choose the scene size.
 
-**Adaptive 720p** and **Adaptive 1080p** start at their full resolution, fall to 480p and 720p respectively when GPU frame time approaches the frame cap, and return to full resolution after sustained headroom. Restart the app to enable them. Switching scene size can cause a brief hitch.
+**Adaptive 720p** with GSR 2 starts at 720p and can step down to 544p or 480p as GPU load rises. Without an upscaler it uses 720p and 480p. **Adaptive 1080p** still uses 1080p and 720p. Both profiles raise resolution again after sustained GPU headroom. Restart the app to enable them. Switching scene size can cause a brief hitch.
 
 **Snapdragon GSR 2** reconstructs the world before the HUD is drawn. At fixed 1080p it reconstructs from
 968×544. The **720p (480p internal)** setting reconstructs from approximately 854×480. With an adaptive resolution it keeps the output at the selected resolution and reconstructs from whichever tier is active. Upscale Sharpening controls the reconstructed world.
@@ -209,11 +209,11 @@ default. Both features require a restart.
 The Android **Preset** menu offers three mobile profiles. **Custom** appears when your settings
 do not match one of them.
 
-- **Mobile Balanced (Default)** applies to new configurations. It uses adaptive 480p–720p with 720p output and 50% Near Environment LOD.
+- **Mobile Balanced (Default)** applies to new configurations. It uses adaptive 720p, 544p, and 480p steps with 720p output and 50% Near Environment LOD.
 - **Mobile Performance** uses fixed 480p with 720p output and 25% Near Environment LOD for more headroom in crowded scenes.
 - **Mobile Quality** targets Snapdragon 8 Elite devices such as the AYN Odin 3. It uses adaptive 720p–1080p with 1080p output, 75% Near Environment LOD and 75% Shadow Draw Distance. Performance on that hardware has not been verified.
 
-All three use 16:9, a 30 FPS cap, GSR 2, Frame Generation off, Low shadows, full-resolution particles, and 100% Upscale Sharpening. Balanced and Performance use 50% Shadow Draw Distance. Restart after choosing a profile so the render resolution and detail settings take effect. Existing configurations retain their saved settings until a preset is selected, although the lower tier of Adaptive 720p is now 480p.
+All three use 16:9, a 30 FPS cap, GSR 2, Frame Generation off, Low shadows, full-resolution particles, and 100% Upscale Sharpening. Balanced and Performance use 50% Shadow Draw Distance. Restart after choosing a profile so the render resolution and detail settings take effect. Existing configurations retain their saved settings until a preset is selected. Existing Adaptive 720p configurations with GSR 2 also gain the 544p step.
 
 Player one can use the Android device's built-in gyro and accelerometer when the connected gamepad has no gyro. A gamepad gyro takes priority. The device sensors follow the existing motion control setting and stop when the app goes into the background.
 

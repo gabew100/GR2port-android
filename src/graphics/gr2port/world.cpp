@@ -28,6 +28,10 @@
 #include "graphics/gr2port/shaders/world_frag.h"
 #include "graphics/gr2port/shaders/world_lines_comp.h"
 #include "graphics/gr2port/shaders/world_vert.h"
+#ifdef __ANDROID__
+#include "graphics/gr2port/shaders/world_push_frag.h"
+#include "graphics/gr2port/shaders/world_push_vert.h"
+#endif
 #include "graphics/gr2port/shadow_trace.h"
 #include "graphics/gr2port/shadows.h"
 #include "graphics/gr2port/textures.h"
@@ -44,6 +48,13 @@ struct SurfacePush {
     u64 materials;
     u64 layer_materials;
 };
+
+#ifdef __ANDROID__
+// Match the Draw in the pushed shader block, aligned for its first matrix.
+constexpr u32 DrawPushOffset = 32;
+constexpr u32 DrawPushBytes = DrawPushOffset + sizeof(Scene::Draw);
+static_assert(sizeof(SurfacePush) <= DrawPushOffset);
+#endif
 
 struct DecalPush {
     u64 decals;
@@ -107,6 +118,10 @@ std::array<vk::DescriptorSet, DepthLevels> g_depth_level_sets;
 // The surface pipelines, in the order of the draw lists.
 std::array<Pipeline, 4> g_surface_pipelines;
 std::array<Pipeline, 2> g_simple_surface_pipelines;
+#ifdef __ANDROID__
+std::array<Pipeline, 2> g_pushed_surface_pipelines;
+std::array<Pipeline, 2> g_pushed_simple_surface_pipelines;
+#endif
 Pipeline g_decals;
 Pipeline g_light;
 Pipeline g_lines_pipeline;
@@ -214,7 +229,7 @@ void WrittenBarrier(vk::CommandBuffer cmd) {
 
 Pipeline CreateSurfacePipeline(const Device& d, vk::Format depth_format,
                                std::span<const u32> fragment, vk::CullModeFlags cull,
-                               bool simple = false) {
+                               bool simple = false, [[maybe_unused]] bool push_draw = false) {
     static_assert(sizeof(SurfacePush) <= Catcher::Counts::Offset);
     const std::array texture_set{Textures::SetLayout()};
     constexpr std::array<vk::SpecializationMapEntry, 2> entries{{
@@ -229,16 +244,37 @@ Pipeline CreateSurfacePipeline(const Device& d, vk::Format depth_format,
         .pData = specialization.data(),
     };
     const bool turnip = d.driver_id == vk::DriverId::eMesaTurnip;
+    std::span<const u32> vertex{WORLD_VERT};
+    u32 push_bytes = Catcher::Counts::PushBytes(sizeof(SurfacePush));
+    const vk::SpecializationInfo* vertex_specialization = nullptr;
+#ifdef __ANDROID__
+    constexpr VkBool32 simple_vertices = VK_TRUE;
+    constexpr vk::SpecializationMapEntry vertex_entry{
+        .constantID = 104, .offset = 0, .size = sizeof(simple_vertices)};
+    const vk::SpecializationInfo vertex_simple{
+        .mapEntryCount = 1,
+        .pMapEntries = &vertex_entry,
+        .dataSize = sizeof(simple_vertices),
+        .pData = &simple_vertices,
+    };
+    if (push_draw) {
+        vertex = WORLD_PUSH_VERT;
+        fragment = WORLD_PUSH_FRAG;
+        push_bytes = DrawPushBytes;
+        vertex_specialization = simple ? &vertex_simple : nullptr;
+    }
+#endif
     const Pipeline pipeline = CreateGraphicsPipeline(
         d, {
-               .vertex = WORLD_VERT,
+               .vertex = vertex,
                .fragment = fragment,
                .fragment_specialization = turnip && !Catcher::On ? &direct : nullptr,
+               .vertex_specialization = vertex_specialization,
                .colors = SurfaceFormats,
                .depth = depth_format,
                .cull = cull,
                .depth_test = true,
-               .push_constant_bytes = Catcher::Counts::PushBytes(sizeof(SurfacePush)),
+               .push_constant_bytes = push_bytes,
                .set_layouts = texture_set,
            });
     Catcher::Counts::Counting(pipeline, vk::ShaderStageFlagBits::eAllGraphics);
@@ -378,6 +414,19 @@ bool Start(const Device& device, Memory& memory, vk::Format depth_format, vk::Fo
             CreateSurfacePipeline(device, depth_format, opaque, Back, true),
             CreateSurfacePipeline(device, depth_format, opaque, None, true),
         };
+#ifdef __ANDROID__
+        if (device.gpu.getProperties(device.dispatch).limits.maxPushConstantsSize >=
+            DrawPushBytes) {
+            g_pushed_surface_pipelines = {
+                CreateSurfacePipeline(device, depth_format, opaque, Back, false, true),
+                CreateSurfacePipeline(device, depth_format, opaque, None, false, true),
+            };
+            g_pushed_simple_surface_pipelines = {
+                CreateSurfacePipeline(device, depth_format, opaque, Back, true, true),
+                CreateSurfacePipeline(device, depth_format, opaque, None, true, true),
+            };
+        }
+#endif
     }
     const std::array decal_sets{Textures::SetLayout(), g_set_layout};
     g_decals = CreateGraphicsPipeline(device, {
@@ -625,9 +674,11 @@ void RecordSurfaces(vk::CommandBuffer cmd, const Scene::Header& header, const u8
         .materials = address + Scene::MaterialsOffset(),
         .layer_materials = address + Scene::LayerMaterialsOffset(),
     };
-    const auto* commands = reinterpret_cast<const Scene::Command*>(packet + Scene::CommandsOffset());
+    const auto* commands =
+        reinterpret_cast<const Scene::Command*>(packet + Scene::CommandsOffset());
     const auto* draws = reinterpret_cast<const Scene::Draw*>(packet + Scene::DrawsOffset);
-    const auto* materials = reinterpret_cast<const Scene::Material*>(packet + Scene::MaterialsOffset());
+    const auto* materials =
+        reinterpret_cast<const Scene::Material*>(packet + Scene::MaterialsOffset());
     const auto simple_material = [&](const Scene::Command& command) {
         if (command.first_instance >= header.draws) {
             return false;
@@ -643,25 +694,52 @@ void RecordSurfaces(vk::CommandBuffer cmd, const Scene::Header& header, const u8
         constexpr u32 Complex = Scene::MaterialLayered | Scene::MaterialLayers |
                                 Scene::MaterialGem | Scene::MaterialRooms;
         return (entry.flags & Complex) == 0 &&
-               (entry.normal_map == 0 || (entry.parallax == 0.0f && entry.layered_parallax == 0.0f));
+               (entry.normal_map == 0 ||
+                (entry.parallax == 0.0f && entry.layered_parallax == 0.0f));
     };
     u64 first = 0;
     for (u32 list = 0; drawn && list < g_surface_pipelines.size(); list++) {
         const u32 count = header.draw_commands[list];
+        const Pipeline* general = &g_surface_pipelines[list];
+        const auto* simple_pipelines = &g_simple_surface_pipelines;
+#ifdef __ANDROID__
+        const bool push_draws =
+            list < g_pushed_surface_pipelines.size() && g_pushed_surface_pipelines[list].pipeline &&
+            g_pushed_simple_surface_pipelines[list].pipeline &&
+            std::all_of(
+                commands + first, commands + first + count,
+                [&](const auto& draw) { return draw.first_instance < header.draws; });
+        if (push_draws) {
+            general = &g_pushed_surface_pipelines[list];
+            simple_pipelines = &g_pushed_simple_surface_pipelines;
+        }
+#endif
         const auto record = [&](const Pipeline& pipeline, u32 start, u32 length) {
             cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline.pipeline, dl);
             cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipeline.layout, 0,
                                    Textures::Set(), {}, dl);
             cmd.pushConstants(pipeline.layout, vk::ShaderStageFlagBits::eAllGraphics, 0,
                               sizeof(push), &push, dl);
+#ifdef __ANDROID__
+            if (push_draws) {
+                // Turnip loads the draw constants directly in both stages.
+                for (const Scene::Command& draw : std::span{commands + first + start, length}) {
+                    cmd.pushConstants(pipeline.layout, vk::ShaderStageFlagBits::eAllGraphics,
+                                      DrawPushOffset, sizeof(Scene::Draw),
+                                      draws + draw.first_instance, dl);
+                    cmd.drawIndexed(draw.index_count, draw.instance_count, draw.first_index,
+                                    draw.vertex_offset, draw.first_instance, dl);
+                }
+                return;
+            }
+#endif
             cmd.drawIndexedIndirect(
-                buffer, offset + Scene::CommandsOffset() + (first + start) * sizeof(Scene::Command), length,
-                sizeof(Scene::Command), dl);
+                buffer, offset + Scene::CommandsOffset() + (first + start) * sizeof(Scene::Command),
+                length, sizeof(Scene::Command), dl);
         };
         if (count != 0) {
-            const Pipeline& general = g_surface_pipelines[list];
             u32 pending = 0;
-            if (list < g_simple_surface_pipelines.size() && g_simple_surface_pipelines[list].pipeline) {
+            if (list < simple_pipelines->size() && (*simple_pipelines)[list].pipeline) {
                 constexpr u32 MinSimpleRun = 16;
                 for (u32 start = 0; start < count;) {
                     if (!simple_material(commands[first + start])) {
@@ -674,16 +752,16 @@ void RecordSurfaces(vk::CommandBuffer cmd, const Scene::Header& header, const u8
                     }
                     if (end - start >= MinSimpleRun) {
                         if (pending < start) {
-                            record(general, pending, start - pending);
+                            record(*general, pending, start - pending);
                         }
-                        record(g_simple_surface_pipelines[list], start, end - start);
+                        record((*simple_pipelines)[list], start, end - start);
                         pending = end;
                     }
                     start = end;
                 }
             }
             if (pending < count) {
-                record(general, pending, count - pending);
+                record(*general, pending, count - pending);
             }
         }
         first += count;

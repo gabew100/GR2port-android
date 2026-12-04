@@ -283,6 +283,10 @@ gr2port_add_shader(fog_scatter.comp fog_scatter_comp)
 gr2port_add_shader(fog_apply.frag fog_apply_frag)
 gr2port_add_shader(world.vert world_vert)
 gr2port_add_shader(world.frag world_frag)
+if(ANDROID)
+    gr2port_add_shader(world.vert world_push_vert -DWORLD_PUSH_DRAW)
+    gr2port_add_shader(world.frag world_push_frag -DWORLD_PUSH_DRAW)
+endif()
 gr2port_add_shader(world_alpha.frag world_alpha_frag)
 # The programs whose loops have limits once more, for the GPU Crash Catcher: they count the limits
 # they reach.

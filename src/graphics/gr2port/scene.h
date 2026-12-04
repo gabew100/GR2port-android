@@ -542,7 +542,7 @@ struct Header {
     /// The items of each category in the frame, at most 65535.
     u16 category_items[ItemCategories];
 #ifdef __ANDROID__
-    u32 lower_resolution;
+    u32 resolution_tier;
 #endif
 };
 static_assert(sizeof(Header) <= 1024);

@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "graphics/gr2port/adaptive_resolution_budget.h"
 #include "graphics/gr2port/settings.h"
 
 // The render thread: draws each scene the capture publishes into the renderer's window.
@@ -24,7 +25,7 @@ Settings::Values Live(const Settings::Values& started, const Settings::Values& w
 void SettingsChanged();
 
 #ifdef __ANDROID__
-bool LowerResolutionRequested();
+AdaptiveResolutionBudget::Tier ResolutionTierRequested();
 #endif
 
 } // namespace Gr2Port::Renderer

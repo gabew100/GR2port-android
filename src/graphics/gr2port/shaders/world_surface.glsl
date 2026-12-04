@@ -16,7 +16,16 @@ layout(push_constant) uniform Constants {
     Materials scene_materials;
     LayerMaterials scene_layers;
     CATCHER_PUSH
+#ifdef WORLD_PUSH_DRAW
+    layout(offset = 32) Draw pushed_draw;
+#endif
 };
+
+#ifdef WORLD_PUSH_DRAW
+#define WORLD_DRAW pushed_draw
+#else
+#define WORLD_DRAW scene_draws.draws[draw]
+#endif
 
 layout(location = 0) in vec3 normal;
 layout(location = 1) in vec4 tangent;
@@ -209,9 +218,9 @@ void WriteRooms(uint index, uint color_handle, vec3 color_scale, vec3 n) {
 // The game's G2_BG_Main pixel programs without their velocity, one program for all their variants.
 void Shade(uint draw) {
     const float facing_sign = gl_FrontFacing ? 1.0 : -1.0;
-    const uint material_index = scene_draws.draws[draw].material;
-    const uint color_handle = scene_draws.draws[draw].texture;
-    const vec4 color_scale = scene_draws.draws[draw].color_scale;
+    const uint material_index = WORLD_DRAW.material;
+    const uint color_handle = WORLD_DRAW.texture;
+    const vec4 color_scale = WORLD_DRAW.color_scale;
     const float length_squared = dot(normal, normal);
     // A mesh without normals faces the eye.
     vec3 n = length_squared > 0.0 ? normal * inversesqrt(length_squared) * facing_sign

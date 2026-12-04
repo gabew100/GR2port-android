@@ -1,7 +1,10 @@
 // SPDX-FileCopyrightText: Copyright 2026 GR2port Android contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <sys/system_properties.h>
 #include <algorithm>
+#include <initializer_list>
+#include <tuple>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -39,15 +42,20 @@ struct Push {
     u32 reset;
     u32 stationary;
     float horizontal_fov;
+    u32 diagnostic_mode;
+    alignas(16) std::array<float, 4> previous_x;
+    std::array<float, 4> previous_y;
+    std::array<float, 4> previous_w;
 };
-static_assert(sizeof(Push) == 52);
+static_assert(offsetof(Push, previous_x) == 64);
+static_assert(sizeof(Push) == 112);
 
 const Device* g_device = nullptr;
 Memory* g_memory = nullptr;
 std::atomic<bool> g_active = false;
 bool g_adaptive = false;
 bool g_fixed_480p = false;
-thread_local bool g_lower_resolution = false;
+thread_local auto g_resolution_tier = AdaptiveResolutionBudget::Tier::Full;
 vk::Extent2D g_render;
 vk::Extent2D g_output;
 Pipeline g_convert;
@@ -56,8 +64,10 @@ vk::Sampler g_nearest;
 vk::Sampler g_linear;
 vk::DescriptorSetLayout g_layout;
 vk::DescriptorPool g_pool;
-std::array<vk::DescriptorSet, 3> g_sets;
+// Two convert sets (with and without a character pass) and two ping-pong resolve sets.
+std::array<vk::DescriptorSet, 4> g_sets;
 vk::DescriptorImageInfo g_depth;
+vk::DescriptorImageInfo g_character_depth;
 vk::DescriptorImageInfo g_velocity;
 Image g_motion;
 Image g_color;
@@ -68,10 +78,12 @@ bool g_reset = true;
 bool g_drawn = false;
 u32 g_next_history = 0;
 u32 g_phase = 0;
+u32 g_diagnostic_mode = 0;
 u64 g_frame = 0;
 u64 g_last_drawn = 0;
 Offset g_jitter;
 Android::TemporalCamera g_camera;
+std::array<std::array<float, 4>, 3> g_previous_clip;
 Clock::time_point g_last_time;
 
 void DestroyImages() {
@@ -81,19 +93,21 @@ void DestroyImages() {
 }
 
 bool CreatePipelines(const Device& d) {
-    std::array<vk::DescriptorSetLayoutBinding, 5> bindings;
+    std::array<vk::DescriptorSetLayoutBinding, 6> bindings;
     for (u32 i = 0; i < bindings.size(); ++i) {
-        bindings[i] = {i, i < 3 ? SampledImage : StorageImage, 1, Stage};
+        bindings[i] = {i, i == 3 || i == 4 ? StorageImage : SampledImage, 1, Stage};
     }
     g_layout = CreateSetLayout(d, bindings);
     if (!g_layout) {
         return false;
     }
-    const std::array layouts{g_layout, g_layout, g_layout};
-    const std::array sizes{vk::DescriptorPoolSize{SampledImage, 9},
-                           vk::DescriptorPoolSize{StorageImage, 6}};
+    const std::array layouts{g_layout, g_layout, g_layout, g_layout};
+    constexpr u32 SetCount = std::tuple_size_v<decltype(g_sets)>;
+    static_assert(layouts.size() == SetCount);
+    const std::array sizes{vk::DescriptorPoolSize{SampledImage, 4 * SetCount},
+                           vk::DescriptorPoolSize{StorageImage, 2 * SetCount}};
     const auto pool = d.device.createDescriptorPool(
-        {.maxSets = 3, .poolSizeCount = sizes.size(), .pPoolSizes = sizes.data()}, nullptr,
+        {.maxSets = SetCount, .poolSizeCount = sizes.size(), .pPoolSizes = sizes.data()}, nullptr,
         d.dispatch);
     g_pool = pool.value;
     if (pool.result != vk::Result::eSuccess) {
@@ -120,14 +134,15 @@ bool CreatePipelines(const Device& d) {
     return g_nearest && g_linear && g_convert.pipeline && g_resolve.pipeline;
 }
 
-void WriteSet(vk::DescriptorSet set, const std::array<vk::DescriptorImageInfo, 5>& images) {
-    std::array<vk::WriteDescriptorSet, 5> writes;
-    for (u32 i = 0; i < writes.size(); ++i) {
+void WriteSet(vk::DescriptorSet set, std::initializer_list<vk::DescriptorImageInfo> images) {
+    std::array<vk::WriteDescriptorSet, 6> writes;
+    for (u32 i = 0; i < images.size(); ++i) {
         writes[i] = {.dstSet = set, .dstBinding = i, .descriptorCount = 1,
-                     .descriptorType = i < 3 ? SampledImage : StorageImage,
-                     .pImageInfo = &images[i]};
+                     .descriptorType = i == 3 || i == 4 ? StorageImage : SampledImage,
+                     .pImageInfo = images.begin() + i};
     }
-    g_device->device.updateDescriptorSets(writes, {}, g_device->dispatch);
+    g_device->device.updateDescriptorSets({static_cast<u32>(images.size()), writes.data()}, {},
+                                          g_device->dispatch);
 }
 
 void Dispatch(vk::CommandBuffer cmd, const Pipeline& pipeline, vk::DescriptorSet set,
@@ -219,10 +234,11 @@ vk::Extent2D RenderExtent(vk::Extent2D output) {
     const auto scale = [](u32 pixels) {
         return std::clamp(2u * ((pixels + 1u) / 3u), std::min(pixels, 2u), pixels);
     };
-    if (g_lower_resolution || (active && g_fixed_480p)) {
+    if (g_resolution_tier == AdaptiveResolutionBudget::Tier::Low || (active && g_fixed_480p)) {
         return {scale(output.width), scale(output.height)};
     }
-    if (!active || g_adaptive || output.height <= 544) {
+    if (!active || (g_adaptive && g_resolution_tier == AdaptiveResolutionBudget::Tier::Full) ||
+        output.height <= 544) {
         return output;
     }
     const u32 height = std::max(544u, 2u * ((output.height + 2u) / 4u));
@@ -230,8 +246,8 @@ vk::Extent2D RenderExtent(vk::Extent2D output) {
     return {std::clamp(width, std::min(output.width, 2u), output.width), height};
 }
 
-void SetLowerResolution(bool lower) {
-    g_lower_resolution = lower;
+void SetResolutionTier(AdaptiveResolutionBudget::Tier tier) {
+    g_resolution_tier = tier;
 }
 
 float LodBias() {
@@ -268,11 +284,11 @@ bool Resize(vk::Extent2D render, vk::Extent2D output) {
     g_reset = true;
     g_next_history = 0;
     for (u32 next = 0; next < g_history.size(); ++next) {
-        WriteSet(g_sets[1 + next], {{{g_linear, g_history[1 - next].view, General},
-                                     {g_nearest, g_motion.view, General},
-                                     {g_nearest, g_color.view, General},
-                                     {{}, g_picture.view, General},
-                                     {{}, g_history[next].view, General}}});
+        WriteSet(g_sets[2 + next], {{g_linear, g_history[1 - next].view, General},
+                                    {g_nearest, g_motion.view, General},
+                                    {g_nearest, g_color.view, General},
+                                    {{}, g_picture.view, General},
+                                    {{}, g_history[next].view, General}});
     }
     return true;
 }
@@ -283,11 +299,19 @@ void SetInputs(vk::Image, vk::ImageView depth, vk::Image, vk::ImageView velocity
     g_velocity = vk::DescriptorImageInfo{g_nearest, velocity, General};
 }
 
+void SetCharacterDepth(vk::ImageView depth) {
+    g_character_depth = vk::DescriptorImageInfo{
+        g_nearest, depth, vk::ImageLayout::eDepthStencilReadOnlyOptimal};
+}
+
 void SetColor(vk::Image, vk::ImageView color, vk::Format) {
     if (Active()) {
-        WriteSet(g_sets[0], {{{g_nearest, color, vk::ImageLayout::eShaderReadOnlyOptimal},
-                             g_depth, g_velocity, {{}, g_motion.view, General},
-                             {{}, g_color.view, General}}});
+        // UI-only frames don't run the character pass. Compare scene depth to itself there.
+        for (u32 set = 0; set < 2; ++set) {
+            WriteSet(g_sets[set], {{g_nearest, color, vk::ImageLayout::eShaderReadOnlyOptimal},
+                                  g_depth, g_velocity, {{}, g_motion.view, General},
+                                  {{}, g_color.view, General}, set == 0 ? g_character_depth : g_depth});
+        }
     }
 }
 
@@ -303,11 +327,39 @@ void BeginFrame(const u8* packet) {
     }
     const auto now = Clock::now();
     g_camera = Android::ReadTemporalCamera(packet, g_camera);
+    if (g_camera.valid) {
+        // Map unjittered (x, y, 1, depth) directly to previous clip x/y/w.
+        // Compose the inverse projection on the CPU once, instead of unprojecting each pixel.
+        const u8* light = packet + Scene::LightOffset;
+        std::array<float, 16> matrix;
+        std::array<float, 4> inverse;
+        std::memcpy(matrix.data(), light + offsetof(Scene::Light, view_to_previous), sizeof(matrix));
+        std::memcpy(inverse.data(), light + offsetof(Scene::Light, inverse_projection),
+                    sizeof(inverse));
+        const auto row = [&](u32 i) -> std::array<float, 4> {
+            const float translation = matrix[12 + i];
+            return {matrix[i] * inverse[0], matrix[4 + i] * inverse[1],
+                    -matrix[8 + i] + translation * (inverse[2] + inverse[3]),
+                    -2.0f * translation * inverse[2]};
+        };
+        g_previous_clip = {row(0), row(1), row(3)};
+    }
     g_reset = g_reset || g_camera.cut || g_frame != g_last_drawn + 1 ||
               now - g_last_time > std::chrono::milliseconds{100};
     g_last_time = now;
     g_last_drawn = g_frame;
     g_drawn = true;
+    char mode[PROP_VALUE_MAX]{};
+    __system_property_get("debug.gr2.motioniso", mode);
+    const u32 pick = mode[0] >= '1' && mode[0] <= '7' ? mode[0] - '0' : 7u;
+    static int prior = -1;
+    if (prior != static_cast<int>(pick)) {
+        g_reset = true;
+        g_diagnostic_mode = pick;
+        prior = static_cast<int>(pick);
+        LOG_INFO(Render_Vulkan, "GR2 motion isolation mode {} render {}x{}",
+                 pick, g_render.width, g_render.height);
+    }
     g_phase = g_reset ? 0 : (g_phase + 1) % 32;
     g_jitter = g_reset ? Offset{} : Offset{Halton(g_phase, 2) - 0.5f, Halton(g_phase, 3) - 0.5f};
 }
@@ -349,12 +401,15 @@ bool Record(vk::CommandBuffer cmd, vk::Image, vk::ImageView) {
         {g_render.width, g_render.height}, {g_output.width, g_output.height},
         {1.0f / g_render.width, 1.0f / g_render.height},
         {1.0f / g_output.width, 1.0f / g_output.height},
-        g_jitter, g_reset || !g_drawn, g_camera.stationary, g_camera.horizontal_fov,
+        g_jitter, g_reset || !g_drawn, g_camera.stationary,
+        // Qualcomm expects the tangent of the half-angle, not the angle in radians.
+        std::tan(0.5f * g_camera.horizontal_fov), g_diagnostic_mode,
+        g_previous_clip[0], g_previous_clip[1], g_previous_clip[2],
     };
-    Dispatch(cmd, g_convert, g_sets[0], push, g_render);
+    Dispatch(cmd, g_convert, g_sets[g_drawn ? 0 : 1], push, g_render);
     readable(g_motion);
     readable(g_color);
-    Dispatch(cmd, g_resolve, g_sets[1 + g_next_history], push, g_output);
+    Dispatch(cmd, g_resolve, g_sets[2 + g_next_history], push, g_output);
     readable(g_picture);
     readable(g_history[g_next_history]);
     g_initialized = true;

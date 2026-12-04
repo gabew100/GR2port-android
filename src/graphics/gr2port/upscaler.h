@@ -5,6 +5,7 @@
 
 #include <vector>
 
+#include "graphics/gr2port/adaptive_resolution_budget.h"
 #include "graphics/gr2port/device.h"
 
 namespace Gr2Port {
@@ -56,7 +57,7 @@ vk::Extent2D RenderExtent(vk::Extent2D output);
 
 #ifdef __ANDROID__
 // Capture and rendering each select the extent for their current frame.
-void SetLowerResolution(bool lower);
+void SetResolutionTier(AdaptiveResolutionBudget::Tier tier);
 #endif
 
 /// The mip level bias of the scene's material samplers: log2 of the render width over the output
@@ -72,6 +73,11 @@ bool Resize(vk::Extent2D render, vk::Extent2D output);
 /// With the GPU idle, after Resize: the scene's depth and velocity at the render size.
 void SetInputs(vk::Image depth, vk::ImageView depth_view, vk::Image velocity,
                vk::ImageView velocity_view);
+
+#ifdef __ANDROID__
+/// With the GPU idle, after SetInputs: the separate character depth for history rejection.
+void SetCharacterDepth(vk::ImageView depth_view);
+#endif
 
 /// With the GPU idle, after SetInputs: the toned colour the upscaler reads, at the render size.
 void SetColor(vk::Image toned, vk::ImageView view, vk::Format format);

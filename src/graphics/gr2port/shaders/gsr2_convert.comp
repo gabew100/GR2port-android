@@ -16,6 +16,7 @@ layout(set = 0, binding = 1) uniform sampler2D InputDepth;
 layout(set = 0, binding = 2) uniform sampler2D InputVelocity;
 layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D MotionDepthClipAlphaBuffer;
 layout(set = 0, binding = 4, r32ui) uniform writeonly uimage2D YCoCgColor;
+layout(set = 0, binding = 5) uniform sampler2D CharacterDepth;
 
 void main()
 {
@@ -47,7 +48,29 @@ void main()
     const float depthclip = nearDepth > 1.0e-5 ?
         1.0 - dot(clamp(separation / (abs(nearDepth - quadDepth) + 1.19e-7), 0.0, 1.0),
                   vec4(0.25)) : 0.0;
+    // Reverse-Z equivalent of the reference's nearest 3x3 depth. The existing four
+    // depth gathers already cover all nine samples, so no other texture read is needed.
+    const float nearestDepth = max(max(max(nearDepth, quadDepth.x), topRight.w), bottomLeft.w);
+    // Final scene depth may already contain the opaque character's depth.
+    // Match equality without labeling blank depth or characters behind other geometry.
+    const float characterDepth = texelFetch(CharacterDepth, ivec2(InputPos), 0).r;
+    const bool character = params.diagnosticMode >= 6u
+        ? characterDepth > 0.0 && characterDepth >= topleft.y
+        : characterDepth > topleft.y;
     vec2 motion = -texelFetch(InputVelocity, ivec2(InputPos), 0).xy;
+    // Keep the renderer's character motion and history mask unchanged. At world edges
+    // use the nearer surface's camera reprojection instead of the distant center depth.
+    if (!character && params.reset == 0u && nearestDepth > topleft.y + 1.19e-7) {
+        const vec2 uv = (vec2(InputPos) + 0.5 - params.jitterOffset) * ViewportSizeInverse;
+        const vec2 ndc = vec2(2.0 * uv.x - 1.0, 1.0 - 2.0 * uv.y);
+        const vec4 clip = vec4(ndc, 1.0, nearestDepth);
+        const float prevW = dot(params.previousClipW, clip);
+        if (prevW > 1.0e-6) {
+            const vec2 prev = vec2(dot(params.previousClipX, clip),
+                                  dot(params.previousClipY, clip)) / prevW;
+            motion = ndc - prev;
+        }
+    }
     if (any(isnan(motion)) || any(isinf(motion))) {
         motion = vec2(0.0);
     }
@@ -69,6 +92,7 @@ void main()
 
     imageStore(YCoCgColor, ivec2(gl_GlobalInvocationID.xy), uvec4(((x11 << 21u) | (y11 << 10u)) | z10));
 
-    vec4 v29 = vec4(motion, depthclip, ColorMax);
+    // Keep ownership in the same half-float as depth clip instead of allocating another image.
+    vec4 v29 = vec4(motion, depthclip + (character ? 2.0 : 0.0), ColorMax);
     imageStore(MotionDepthClipAlphaBuffer, ivec2(gl_GlobalInvocationID.xy), v29);
 }
