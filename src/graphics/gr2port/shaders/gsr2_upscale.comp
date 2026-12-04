@@ -82,6 +82,8 @@ void main()
     float biasfactor = max(0.25f * depthfactor, kernelfactor);
     float kernelbias = mix(biasmax, biasmin, biasfactor);
     float motion_viewport_len = length(Motion * HistoryInfoViewportSize);
+    // Motion is in NDC, so one display pixel corresponds to two units of this length.
+    const float cameraPan = clamp(0.25 * (motion_viewport_len - 0.5), 0.0, 1.0);
     float curvebias = mix(-2.0, -3.0, clamp(motion_viewport_len * 0.02, 0.0, 1.0));
 
     vec3 rectboxcenter = vec3(0.0);
@@ -265,7 +267,12 @@ void main()
     rectboxvar *= rectboxweight;
     rectboxvar = sqrt(abs(rectboxvar - rectboxcenter * rectboxcenter));
 
-    Upsampledcw.xyz =  clamp(Upsampledcw.xyz / max(Upsampledcw.w, 0.001), rectboxmin - vec3(0.05), rectboxmax + vec3(0.05));
+    // Limit negative-lobe ringing on small world edges. The former fixed allowance
+    // was large enough to draw a dark rim even on a low-contrast background.
+    const vec3 worldMargin = (vec3(0.004) + 0.04 * (rectboxmax - rectboxmin)) * (1.0 - cameraPan);
+    const vec3 margin = character ? vec3(0.05) : worldMargin;
+    Upsampledcw.xyz = clamp(Upsampledcw.xyz / max(Upsampledcw.w, 0.001),
+                           rectboxmin - margin, rectboxmax + margin);
     Upsampledcw.w = Upsampledcw.w * (1.0f / 3.0f) ;
 
     float OneMinusWfactor = 1.0f - Wfactor;
@@ -288,9 +295,15 @@ void main()
     const bool historyInBox = all(equal(clampedColor, HistoryColor));
     // Character velocities only describe the camera today. Fast shading changes here also
     // indicate untracked motion even when both samples still belong to a character.
-    const float characterTrust = character
-        ? 1.0 - smoothstep(0.025, 0.10, abs(HistoryColor.x - Upsampledcw.x)) : 1.0;
-    const float historyTrust = validHistory ? characterTrust : 0.0;
+    const float currentLumaDelta = abs(HistoryColor.x - Upsampledcw.x);
+    const float characterTrust = 1.0 - smoothstep(0.025, 0.10, currentLumaDelta);
+    // Keep accumulating stationary distant detail. During a pan, reduce history only
+    // where it lies outside the local color range or disagrees across a depth edge.
+    const float rejectedLuma = abs(HistoryColor.x - clampedColor.x);
+    const float worldMismatch = max(rejectedLuma, depthfactor * currentLumaDelta);
+    const float worldTrust = 1.0 - cameraPan * clamp((worldMismatch - 0.0125) * 16.0, 0.0, 1.0);
+    const float temporalTrust = character ? characterTrust : worldTrust;
+    const float historyTrust = validHistory ? temporalTrust : 0.0;
     basealpha = (historyInBox ? basealpha : min(basealpha, 0.1)) * historyTrust;
 
     const float alphasum = max(EPSILON, basealpha + Upsampledcw.w);
@@ -298,7 +311,7 @@ void main()
     Upsampledcw.xyz = mix(clampedColor, Upsampledcw.xyz, alpha);
 
     const float historyWeight = validHistory && historyInBox
-        ? min(Wfactor + 0.12, 0.8) * (1.0 - depthfactor) * characterTrust : 0.0;
+        ? min(Wfactor + 0.12, 0.8) * (1.0 - depthfactor) * temporalTrust : 0.0;
     const float packedConfidence = (character ? -1.0 : 1.0) * (1.0 + historyWeight);
     imageStore(HistoryOutput, ivec2(gl_GlobalInvocationID.xy),
                vec4(Upsampledcw.xyz, packedConfidence));
