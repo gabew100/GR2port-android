@@ -27,6 +27,7 @@
 #include "common/stb.h"
 #include "common/thread.h"
 #include "core/game_check/game_patches.h"
+#include "graphics/gr2port/adaptive_resolution_budget.h"
 #include "graphics/gr2port/capture.h"
 #include "graphics/gr2port/capture_math.h"
 #include "graphics/gr2port/catcher.h"
@@ -92,6 +93,8 @@
 
 namespace Gr2Port::Renderer {
 
+using AdaptiveResolutionBudget::Tier;
+
 namespace {
 
 constexpr u32 FramesInFlight = 2;
@@ -127,7 +130,7 @@ constexpr u32 PictureInterval = SurfacesInterval + 8;
 constexpr u32 ReportFrames = 600;
 #ifdef __ANDROID__
 constexpr u32 QuickReportFrames = 120;
-std::atomic<bool> g_lower_resolution{false};
+std::atomic<AdaptiveResolutionBudget::Tier> g_resolution_tier{AdaptiveResolutionBudget::Tier::Full};
 #endif
 constexpr vk::Format DepthFormat = vk::Format::eD32Sfloat;
 // The game's own picture: the scene's size when the chosen one finds no room.
@@ -158,7 +161,7 @@ struct Slot {
     bool timed = false;
 #ifdef __ANDROID__
     bool resolution_sample = false;
-    bool lower_resolution = false;
+    Tier resolution_tier = Tier::Full;
     vk::Semaphore generated_acquired;
     std::optional<u32> generated_image;
 #endif
@@ -307,7 +310,7 @@ private:
     void Report();
     void PublishStats();
     bool Recreate();
-    bool ResizeScene(vk::Extent2D extent, bool lower_resolution = false);
+    bool ResizeScene(vk::Extent2D extent, Tier tier = Tier::Full);
     bool SizeScene(const Scene::Header& header, const u8* packet);
     void TakeSettings();
 
@@ -329,8 +332,8 @@ private:
     vk::Extent2D render_extent;
 #ifdef __ANDROID__
     bool adaptive_resolution = false;
-    bool scene_lower_resolution = false;
-    u32 resolution_samples = 0;
+    Tier scene_resolution_tier = Tier::Full;
+    AdaptiveResolutionBudget::Samples resolution_samples;
     Android::FrameGeneration frame_generation;
     bool generation_refresh_supported = false;
     bool generation_ready = false;
@@ -730,7 +733,7 @@ void Thread::TakeSettings() {
 }
 
 // Makes the scene's images for a picture of output. When one is not made, the scene has none.
-bool Thread::ResizeScene(vk::Extent2D output, bool lower_resolution) {
+bool Thread::ResizeScene(vk::Extent2D output, Tier tier) {
 #ifdef __ANDROID__
     const auto resize_started = std::chrono::steady_clock::now();
 #endif
@@ -738,8 +741,8 @@ bool Thread::ResizeScene(vk::Extent2D output, bool lower_resolution) {
         return false;
     }
 #ifdef __ANDROID__
-    const bool switching = output == scene_extent && lower_resolution != scene_lower_resolution;
-    Upscaler::SetLowerResolution(lower_resolution);
+    const bool switching = output == scene_extent && tier != scene_resolution_tier;
+    Upscaler::SetResolutionTier(tier);
 #else
     constexpr bool switching = false;
 #endif
@@ -763,7 +766,10 @@ bool Thread::ResizeScene(vk::Extent2D output, bool lower_resolution) {
         return false;
     }
     Upscaler::SetInputs(depth.image, depth.view, Velocity::MotionImage(), Velocity::MotionView());
-    const vk::Extent2D picture = lower_resolution && !Upscaler::Active() ? extent : output;
+#ifdef __ANDROID__
+    Upscaler::SetCharacterDepth(character_depth.view);
+#endif
+    const vk::Extent2D picture = tier != Tier::Full && !Upscaler::Active() ? extent : output;
     if (!Look::Resize(extent, picture, Ui::TargetFormat, depth.view) ||
         !ShadowTrace::Resize(extent, depth.view) ||
         !MotionBlur::Resize(extent, Velocity::View(), depth.view, character_depth.view,
@@ -780,7 +786,7 @@ bool Thread::ResizeScene(vk::Extent2D output, bool lower_resolution) {
     scene_extent = output;
     render_extent = extent;
 #ifdef __ANDROID__
-    scene_lower_resolution = lower_resolution;
+    scene_resolution_tier = tier;
     if (generation_ready) {
         frame_generation.Resize(output);
     }
@@ -814,25 +820,25 @@ bool Thread::SizeScene(const Scene::Header& header, const u8* packet) {
         }
     }
     bool current = extent == scene_extent && !scene_stale;
-    bool lower_resolution = false;
+    auto tier = Tier::Full;
 #ifdef __ANDROID__
-    lower_resolution = header.ui.only != 0 ? scene_lower_resolution : header.lower_resolution != 0;
-    if (lower_resolution && !adaptive_resolution) {
+    tier = header.ui.only != 0 ? scene_resolution_tier : static_cast<Tier>(header.resolution_tier);
+    if (tier != Tier::Full && !adaptive_resolution) {
         return false;
     }
-    current = current && lower_resolution == scene_lower_resolution;
+    current = current && tier == scene_resolution_tier;
 #endif
-    if (current || ResizeScene(extent, lower_resolution)) {
+    if (current || ResizeScene(extent, tier)) {
         return true;
     }
 #ifdef __ANDROID__
     if (adaptive_resolution) {
         adaptive_resolution = false;
-        g_lower_resolution.store(false, std::memory_order_relaxed);
+        g_resolution_tier.store(Tier::Full, std::memory_order_relaxed);
         LOG_WARNING(Render_Vulkan,
                     "GR2port: adaptive resolution disabled after image allocation failed");
         if (ResizeScene(extent)) {
-            return !lower_resolution;
+            return tier == Tier::Full;
         }
     }
 #endif
@@ -941,14 +947,17 @@ void Thread::ReadTimes(u32 slot_index) {
             }
         }
         if (adaptive_resolution && slot.resolution_sample &&
-            slot.lower_resolution == g_lower_resolution.load(std::memory_order_relaxed)) {
+            slot.resolution_tier == g_resolution_tier.load(std::memory_order_relaxed)) {
             const double budget = 1000.0 / std::max(started.game.frame_rate, 1u);
-            const bool lower = slot.lower_resolution;
-            const bool change = lower ? gpu_ms < 0.69 * budget : gpu_ms > 0.96 * budget;
-            resolution_samples = change ? resolution_samples + 1 : 0;
-            if (resolution_samples >= (lower ? 90u : 4u)) {
-                resolution_samples = 0;
-                g_lower_resolution.store(!lower, std::memory_order_relaxed);
+            const bool adaptive_720p = started.game.render_size == GamePatches::AdaptiveRenderSize;
+            const bool has_middle = adaptive_720p && Upscaler::Active();
+            const Tier next = resolution_samples.Next(slot.resolution_tier, adaptive_720p,
+                                                      has_middle, gpu_ms, budget);
+            if (next != slot.resolution_tier) {
+                LOG_INFO(Render_Vulkan, "GR2port: adaptive tier {} -> {} at {:.2f} ms GPU",
+                         static_cast<unsigned>(slot.resolution_tier), static_cast<unsigned>(next),
+                         gpu_ms);
+                g_resolution_tier.store(next, std::memory_order_relaxed);
             }
         }
 #endif
@@ -1830,7 +1839,7 @@ void Thread::Record(Slot& slot, u32 index, const SceneRing::Packet& packet,
         slot.timed = true;
 #ifdef __ANDROID__
         slot.resolution_sample = header.ui.only == 0 && header.draws != 0;
-        slot.lower_resolution = header.lower_resolution != 0;
+        slot.resolution_tier = static_cast<Tier>(header.resolution_tier);
 #endif
     }
     PassTimes::Mark(cmd, PassTimes::Pass::Present);
@@ -2391,8 +2400,8 @@ void SettingsChanged() {
 }
 
 #ifdef __ANDROID__
-bool LowerResolutionRequested() {
-    return g_lower_resolution.load(std::memory_order_relaxed);
+Tier ResolutionTierRequested() {
+    return g_resolution_tier.load(std::memory_order_relaxed);
 }
 #endif
 
