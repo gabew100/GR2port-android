@@ -8,19 +8,15 @@ namespace Gr2Port::AdaptiveResolutionBudget {
 enum class Tier : unsigned { Full, Low, Middle };
 
 struct Samples {
-    constexpr Tier Next(Tier tier, bool adaptive_720p, bool middle, double gpu_ms,
-                        double budget) {
+    constexpr Tier Next(Tier tier, bool adaptive_720p, bool middle, double gpu_ms, double budget) {
         const bool low = tier == Tier::Low;
         const bool full = tier == Tier::Full;
         // Low -> Middle has a much smaller pixel-count increase than Middle -> Full.
         const double recovery = !middle ? 0.69 : low ? 0.78 : 0.72;
         const double drop = adaptive_720p ? 1.0 : 0.96;
-        const bool crosses = low                  ? gpu_ms < recovery * budget
-                             : gpu_ms > drop * budget;
+        const bool crosses = low ? gpu_ms < recovery * budget : gpu_ms > drop * budget;
         sustained = crosses ? sustained + 1 : 0;
-        below_middle = tier == Tier::Middle && gpu_ms < recovery * budget
-                           ? below_middle + 1
-                           : 0;
+        below_middle = tier == Tier::Middle && gpu_ms < recovery * budget ? below_middle + 1 : 0;
         const double severe_overrun = middle && full ? 1.18 : 1.05;
         severe = adaptive_720p && !low && gpu_ms > severe_overrun * budget ? severe + 1 : 0;
 

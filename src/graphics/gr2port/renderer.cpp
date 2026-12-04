@@ -952,7 +952,7 @@ void Thread::ReadTimes(u32 slot_index) {
             const bool adaptive_720p = started.game.render_size == GamePatches::AdaptiveRenderSize;
             const bool has_middle = adaptive_720p && Upscaler::Active();
             const Tier next = resolution_samples.Next(slot.resolution_tier, adaptive_720p,
-                                                       has_middle, gpu_ms, budget);
+                                                      has_middle, gpu_ms, budget);
             if (next != slot.resolution_tier) {
                 LOG_INFO(Render_Vulkan, "GR2port: adaptive tier {} -> {} at {:.2f} ms GPU",
                          static_cast<unsigned>(slot.resolution_tier), static_cast<unsigned>(next),
