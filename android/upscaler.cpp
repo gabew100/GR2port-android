@@ -364,7 +364,9 @@ bool Record(vk::CommandBuffer cmd, vk::Image, vk::ImageView) {
         {g_render.width, g_render.height}, {g_output.width, g_output.height},
         {1.0f / g_render.width, 1.0f / g_render.height},
         {1.0f / g_output.width, 1.0f / g_output.height},
-        g_jitter, g_reset || !g_drawn, g_camera.stationary, g_camera.horizontal_fov,
+        g_jitter, g_reset || !g_drawn, g_camera.stationary,
+        // Qualcomm expects the tangent of the half-angle, not the angle in radians.
+        std::tan(0.5f * g_camera.horizontal_fov),
     };
     Dispatch(cmd, g_convert, g_sets[g_drawn ? 0 : 1], push, g_render);
     readable(g_motion);
