@@ -41,8 +41,12 @@ struct Push {
     u32 reset;
     u32 stationary;
     float horizontal_fov;
+    alignas(16) std::array<float, 4> previous_x;
+    std::array<float, 4> previous_y;
+    std::array<float, 4> previous_w;
 };
-static_assert(sizeof(Push) == 52);
+static_assert(offsetof(Push, previous_x) == 64);
+static_assert(sizeof(Push) == 112);
 
 const Device* g_device = nullptr;
 Memory* g_memory = nullptr;
@@ -76,6 +80,7 @@ u64 g_frame = 0;
 u64 g_last_drawn = 0;
 Offset g_jitter;
 Android::TemporalCamera g_camera;
+std::array<std::array<float, 4>, 3> g_previous_clip;
 Clock::time_point g_last_time;
 
 void DestroyImages() {
@@ -318,6 +323,23 @@ void BeginFrame(const u8* packet) {
     }
     const auto now = Clock::now();
     g_camera = Android::ReadTemporalCamera(packet, g_camera);
+    if (g_camera.valid) {
+        // Map unjittered (x, y, 1, depth) directly to previous clip x/y/w.
+        // Compose the inverse projection on the CPU once, instead of unprojecting each pixel.
+        const u8* light = packet + Scene::LightOffset;
+        std::array<float, 16> matrix;
+        std::array<float, 4> inverse;
+        std::memcpy(matrix.data(), light + offsetof(Scene::Light, view_to_previous), sizeof(matrix));
+        std::memcpy(inverse.data(), light + offsetof(Scene::Light, inverse_projection),
+                    sizeof(inverse));
+        const auto row = [&](u32 i) -> std::array<float, 4> {
+            const float translation = matrix[12 + i];
+            return {matrix[i] * inverse[0], matrix[4 + i] * inverse[1],
+                    -matrix[8 + i] + translation * (inverse[2] + inverse[3]),
+                    -2.0f * translation * inverse[2]};
+        };
+        g_previous_clip = {row(0), row(1), row(3)};
+    }
     g_reset = g_reset || g_camera.cut || g_frame != g_last_drawn + 1 ||
               now - g_last_time > std::chrono::milliseconds{100};
     g_last_time = now;
@@ -367,6 +389,7 @@ bool Record(vk::CommandBuffer cmd, vk::Image, vk::ImageView) {
         g_jitter, g_reset || !g_drawn, g_camera.stationary,
         // Qualcomm expects the tangent of the half-angle, not the angle in radians.
         std::tan(0.5f * g_camera.horizontal_fov),
+        g_previous_clip[0], g_previous_clip[1], g_previous_clip[2],
     };
     Dispatch(cmd, g_convert, g_sets[g_drawn ? 0 : 1], push, g_render);
     readable(g_motion);
