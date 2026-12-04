@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -340,6 +341,9 @@ private:
     // The characters' depth alone, for the ambient occlusion.
     Image character_depth;
     Pipeline character_pipeline;
+#ifdef __ANDROID__
+    Pipeline solid_character_pipeline;
+#endif
     Pipeline character_depth_pipeline;
     Pipeline interior_pipeline;
     Pipeline interior_depth_pipeline;
@@ -504,6 +508,30 @@ bool Thread::Init() {
                                                        .push_constant_bytes = character_push,
                                                        .set_layouts = set_layouts,
                                                    });
+#ifdef __ANDROID__
+    if (d.driver_id == vk::DriverId::eMesaTurnip && !Catcher::On) {
+        constexpr VkBool32 solid = VK_TRUE;
+        constexpr vk::SpecializationMapEntry entry{
+            .constantID = 102, .offset = 0, .size = sizeof(solid)};
+        const vk::SpecializationInfo specialization{
+            .mapEntryCount = 1,
+            .pMapEntries = &entry,
+            .dataSize = sizeof(solid),
+            .pData = &solid,
+        };
+        solid_character_pipeline = CreateGraphicsPipeline(d, {
+            .vertex = CHARACTER_VERT,
+            .fragment = character_fragment,
+            .fragment_specialization = &specialization,
+            .color = Look::SceneFormat,
+            .depth = DepthFormat,
+            .cull = vk::CullModeFlagBits::eBack,
+            .depth_test = true,
+            .push_constant_bytes = character_push,
+            .set_layouts = set_layouts,
+        });
+    }
+#endif
     const std::array depth_set_layouts{Textures::SetLayout()};
     character_depth_pipeline = CreateGraphicsPipeline(d, {
                                                              .vertex = CHARACTER_VERT,
@@ -839,17 +867,55 @@ void Thread::DrawCharacters(vk::CommandBuffer cmd, Scene::DrawList list, const P
         .light_grid = PointLights::GridAddress(),
         .glow_pass = glow_pass ? 1u : 0u,
     };
-    cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline.pipeline, dl);
-    cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipeline.layout, 0, sets, {}, dl);
     cmd.setViewport(0, viewport, dl);
     cmd.setScissor(0, scissor, dl);
-    cmd.pushConstants(pipeline.layout, vk::ShaderStageFlagBits::eAllGraphics, 0, sizeof(push),
-                      &push, dl);
     cmd.bindIndexBuffer(Meshes::IndexBuffer(), 0, vk::IndexType::eUint16, dl);
-    cmd.drawIndexedIndirect(scene_ring.buffer,
-                            offset + Scene::CommandsOffset() +
-                                u64{Scene::FirstCommand(header, list)} * sizeof(Scene::Command),
-                            count, sizeof(Scene::Command), dl);
+    const u32 first = Scene::FirstCommand(header, list);
+    const auto draw_run = [&](const Pipeline& state, u32 start, u32 length) {
+        cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, state.pipeline, dl);
+        cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, state.layout, 0, sets, {}, dl);
+        cmd.pushConstants(state.layout, vk::ShaderStageFlagBits::eAllGraphics, 0, sizeof(push),
+                          &push, dl);
+        cmd.drawIndexedIndirect(scene_ring.buffer,
+                                offset + Scene::CommandsOffset() +
+                                    u64{first + start} * sizeof(Scene::Command),
+                                length, sizeof(Scene::Command), dl);
+    };
+#ifdef __ANDROID__
+    if (&pipeline == &character_pipeline && solid_character_pipeline.pipeline) {
+        const auto* commands =
+            reinterpret_cast<const Scene::Command*>(packet.data + Scene::CommandsOffset()) + first;
+        const auto* draws = reinterpret_cast<const Scene::Draw*>(packet.data + Scene::DrawsOffset);
+        const auto* characters =
+            reinterpret_cast<const Scene::Character*>(packet.data + Scene::CharactersOffset);
+        // The offsets of punch_through.y and alpha_step in the G2_CH_Main constants.
+        constexpr u32 PunchThresholdWord = 0x194 / sizeof(u32);
+        constexpr u32 AlphaStepWord = 0x1fc / sizeof(u32);
+        const auto solid = [&](const Scene::Command& command) {
+            if (command.first_instance >= header.draws) {
+                return false;
+            }
+            const u32 material = draws[command.first_instance].material - 1;
+            if (material >= header.characters) {
+                return false;
+            }
+            const auto& pixel = characters[material].pixel_constants;
+            return pixel[AlphaStepWord] == 0 &&
+                   std::bit_cast<float>(pixel[PunchThresholdWord]) >= 1.0f;
+        };
+        for (u32 start = 0; start < count;) {
+            const bool opaque = solid(commands[start]);
+            u32 end = start + 1;
+            while (end < count && solid(commands[end]) == opaque) {
+                ++end;
+            }
+            draw_run(opaque ? solid_character_pipeline : pipeline, start, end - start);
+            start = end;
+        }
+        return;
+    }
+#endif
+    draw_run(pipeline, 0, count);
 }
 
 void Thread::ReadTimes(u32 slot_index) {
@@ -1620,9 +1686,15 @@ void Thread::Record(Slot& slot, u32 index, const SceneRing::Packet& packet,
     }
 #endif
     DeviceLost::Mark(d, cmd, DeviceLost::Pass::Ui);
-    Ui::Record(cmd, header, packet.data, packet.address, scene_ring.buffer, offset);
+#ifdef __ANDROID__
+    const bool draw_companion_map = Screenshot::WantsMapPreview();
+#else
+    constexpr bool draw_companion_map = true;
+#endif
+    Ui::Record(cmd, header, packet.data, packet.address, scene_ring.buffer, offset,
+               draw_companion_map);
     Photo::Record(*memory, cmd, header, slot_index);
-    Screenshot::Record(*memory, cmd, header, slot_index);
+    Screenshot::Record(*memory, cmd, header, slot_index, draw_companion_map);
     ImGuiRelay::Update(cmd, frame, frame - FramesInFlight);
     PassTimes::Mark(cmd, PassTimes::Pass::Ui);
 

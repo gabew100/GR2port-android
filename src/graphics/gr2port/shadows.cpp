@@ -54,6 +54,10 @@ vk::DescriptorPool g_pool;
 vk::DescriptorSet g_set;
 // Indexed by caster list.
 std::array<Pipeline, Scene::CasterLists> g_pipelines;
+#ifdef __ANDROID__
+constexpr std::array<u32, 2> PackedStrides{8, 12};
+std::array<std::array<Pipeline, PackedStrides.size()>, 2> g_packed_pipelines;
+#endif
 
 bool AlphaTested(u32 list) {
     return list >= 2;
@@ -239,31 +243,44 @@ bool Start(const Device& device, Memory& memory) {
     const std::array texture_set{Textures::SetLayout()};
     for (u32 list = 0; list < Scene::CasterLists; list++) {
         const bool alpha_tested = AlphaTested(list);
-        g_pipelines[list] = CreateGraphicsPipeline(
-            device,
-            {
-                .vertex = alpha_tested ? std::span<const u32>{SHADOW_ALPHA_VERT}
-                                       : std::span<const u32>{SHADOW_VERT},
-                .fragment =
-                    alpha_tested ? std::span<const u32>{SHADOW_ALPHA_FRAG} : std::span<const u32>{},
-                .depth = DepthFormat,
-                .cull = CullsBackFaces(list) ? vk::CullModeFlagBits::eBack
-                                             : vk::CullModeFlagBits::eNone,
-                .depth_test = true,
-                .depth_compare = vk::CompareOp::eLessOrEqual,
-                .depth_bias = true,
-                .push_constant_bytes = sizeof(PushConstants),
-                .set_layouts = alpha_tested ? std::span<const vk::DescriptorSetLayout>{texture_set}
-                                            : std::span<const vk::DescriptorSetLayout>{},
-            });
+        GraphicsPipelineInfo info{
+            .vertex =
+                alpha_tested ? std::span<const u32>{SHADOW_ALPHA_VERT} : std::span<const u32>{SHADOW_VERT},
+            .fragment = alpha_tested ? std::span<const u32>{SHADOW_ALPHA_FRAG} : std::span<const u32>{},
+            .depth = DepthFormat,
+            .cull = CullsBackFaces(list) ? vk::CullModeFlagBits::eBack : vk::CullModeFlagBits::eNone,
+            .depth_test = true,
+            .depth_compare = vk::CompareOp::eLessOrEqual,
+            .depth_bias = true,
+            .push_constant_bytes = sizeof(PushConstants),
+            .set_layouts = alpha_tested ? std::span<const vk::DescriptorSetLayout>{texture_set}
+                                        : std::span<const vk::DescriptorSetLayout>{},
+        };
+        g_pipelines[list] = CreateGraphicsPipeline(device, info);
         if (!g_pipelines[list].pipeline) {
             return false;
         }
+#ifdef __ANDROID__
+        if (!alpha_tested && device.driver_id == vk::DriverId::eMesaTurnip) {
+            constexpr vk::SpecializationMapEntry entry{
+                .constantID = 106, .offset = 0, .size = sizeof(u32)};
+            for (u32 variant = 0; variant < PackedStrides.size(); ++variant) {
+                const vk::SpecializationInfo packed{
+                    .mapEntryCount = 1,
+                    .pMapEntries = &entry,
+                    .dataSize = sizeof(u32),
+                    .pData = &PackedStrides[variant],
+                };
+                info.vertex_specialization = &packed;
+                g_packed_pipelines[list][variant] = CreateGraphicsPipeline(device, info);
+            }
+        }
+#endif
     }
     return true;
 }
 
-void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* packet, u64 address,
+void Record(vk::CommandBuffer cmd, const Scene::Header& header, u8* packet, u64 address,
             vk::Buffer buffer, u64 offset, vk::QueryPool timestamps, u32 first_query) {
     const auto& dl = g_device->dispatch;
     Transition(cmd, vk::ImageLayout::eUndefined, vk::ImageLayout::eDepthStencilAttachmentOptimal,
@@ -312,18 +329,56 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* packet
                 continue;
             }
             const Pipeline& pipeline = g_pipelines[list];
-            cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline.pipeline, dl);
-            if (AlphaTested(list)) {
-                cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipeline.layout, 0,
-                                       Textures::Set(), {}, dl);
-            }
-            cmd.pushConstants(pipeline.layout, vk::ShaderStageFlagBits::eAllGraphics, 0,
-                              sizeof(push), &push, dl);
-            cmd.bindIndexBuffer(Meshes::IndexBuffer(), 0, vk::IndexType::eUint16, dl);
             const u64 first = Scene::FirstCasterCommand(header, c, list);
-            cmd.drawIndexedIndirect(
-                buffer, offset + Scene::CasterCommandsOffset() + first * sizeof(Scene::Command),
-                count, sizeof(Scene::Command), dl);
+            const auto record = [&](const Pipeline& state, u64 start, u32 length) {
+                if (length == 0) {
+                    return;
+                }
+                cmd.bindPipeline(vk::PipelineBindPoint::eGraphics, state.pipeline, dl);
+                if (AlphaTested(list)) {
+                    cmd.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, state.layout, 0,
+                                           Textures::Set(), {}, dl);
+                }
+                cmd.pushConstants(state.layout, vk::ShaderStageFlagBits::eAllGraphics, 0,
+                                  sizeof(push), &push, dl);
+                const u64 command_offset =
+                    offset + Scene::CasterCommandsOffset() + (first + start) * sizeof(Scene::Command);
+                cmd.drawIndexedIndirect(buffer, command_offset, length, sizeof(Scene::Command), dl);
+            };
+            cmd.bindIndexBuffer(Meshes::IndexBuffer(), 0, vk::IndexType::eUint16, dl);
+#ifdef __ANDROID__
+            if (!AlphaTested(list) && g_packed_pipelines[list][0].pipeline &&
+                g_packed_pipelines[list][1].pipeline) {
+                auto* commands = reinterpret_cast<Scene::Command*>(
+                    packet + Scene::CasterCommandsOffset()) + first;
+                const auto* casters =
+                    reinterpret_cast<const Scene::Caster*>(packet + Scene::CastersOffset());
+                const auto packed = [&](const Scene::Command& command, u32 stride) {
+                    if (command.first_instance >= header.casters) {
+                        return false;
+                    }
+                    const Scene::Caster& caster = casters[command.first_instance];
+                    constexpr u32 HalfPosition = 7u << 8;
+                    return caster.bones == 0 && caster.stride == stride &&
+                           (caster.position & 0xff) == 0 &&
+                           ((caster.position == HalfPosition) == (stride == 8));
+                };
+                // For opaque casters the stored depth is the minimum across draws.
+                auto* begin = commands;
+                for (u32 variant = 0; variant < PackedStrides.size(); ++variant) {
+                    auto* end = std::partition(begin, commands + count, [&](const auto& draw) {
+                        return packed(draw, PackedStrides[variant]);
+                    });
+                    record(g_packed_pipelines[list][variant], begin - commands,
+                           static_cast<u32>(end - begin));
+                    begin = end;
+                }
+                const auto start = static_cast<u32>(begin - commands);
+                record(pipeline, start, count - start);
+                continue;
+            }
+#endif
+            record(pipeline, 0, count);
         }
         MarkPart(cmd, c, 1);
         if (g_draw_casters) {

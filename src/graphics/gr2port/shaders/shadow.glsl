@@ -6,6 +6,8 @@
 #include "scene.glsl"
 #include "vertex.glsl"
 
+layout(constant_id = 106) const uint PackedStride = 0u;
+
 layout(push_constant) uniform Constants {
     Casters scene_casters;
     uint cascade;
@@ -22,16 +24,20 @@ void main() {
     Casters casters = scene_casters;
     const uint i = gl_BaseInstance;
     // A blanked record draws nothing.
-    if (!Loadable(casters.casters[i].vertices, casters.casters[i].bones,
-                  casters.casters[i].skin, casters.casters[i].palette)) {
+    const uint64_t vertices = casters.casters[i].vertices;
+    const uint bones = PackedStride == 0u ? casters.casters[i].bones : 0u;
+    const uint64_t skin = PackedStride == 0u ? casters.casters[i].skin : 0ul;
+    const uint64_t palette = PackedStride == 0u ? casters.casters[i].palette : 0ul;
+    if (!Loadable(vertices, bones, skin, palette)) {
         gl_Position = vec4(0.0);
         return;
     }
-    vec3 model = LoadPosition(casters.casters[i].vertices, casters.casters[i].stride,
-                              casters.casters[i].position);
-    const uint bones = casters.casters[i].bones;
+    const uint stride = PackedStride == 0u ? casters.casters[i].stride : PackedStride;
+    const uint position = PackedStride == 0u ? casters.casters[i].position
+                                           : PackedStride == 8u ? FormatRgba16Float << 8 : 0u;
+    vec3 model = LoadPosition(vertices, stride, position);
     if (bones != 0u) {
-        model = SkinPosition(model, casters.casters[i].skin, casters.casters[i].palette, bones);
+        model = SkinPosition(model, skin, palette, bones);
     }
     vec4 clip = casters.casters[i].clip_from_model[cascade] * vec4(model, 1.0);
     if (clip.w > 0.5) {

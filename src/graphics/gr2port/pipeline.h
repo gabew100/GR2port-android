@@ -24,6 +24,7 @@ struct GraphicsPipelineInfo {
     /// None for a depth-only pipeline.
     std::span<const u32> fragment;
     const vk::SpecializationInfo* fragment_specialization = nullptr;
+    const vk::SpecializationInfo* vertex_specialization = nullptr;
     /// Undefined for no colour attachment. colors, when not empty, replaces it with several.
     vk::Format color = vk::Format::eUndefined;
     std::span<const vk::Format> colors;

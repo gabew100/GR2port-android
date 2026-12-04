@@ -30,7 +30,7 @@ bool Choose(Settings::Quality quality);
 /// cascades and leaves them for fragment and compute shaders to sample. The packet is at offset in
 /// buffer.
 /// With a query pool, writes a timestamp after each cascade from first_query on.
-void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* packet, u64 address,
+void Record(vk::CommandBuffer cmd, const Scene::Header& header, u8* packet, u64 address,
             vk::Buffer buffer, u64 offset, vk::QueryPool timestamps, u32 first_query);
 
 /// The set with the cascades for fragment shaders: the first two cascades at binding 0 as a

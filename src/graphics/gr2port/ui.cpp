@@ -788,7 +788,7 @@ void CopyTarget(vk::CommandBuffer cmd, u32 target, vk::Buffer buffer, const Imag
 }
 
 void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* packet, u64 address,
-            vk::Buffer buffer, u64 offset) {
+            vk::Buffer buffer, u64 offset, bool draw_companion_map) {
     const auto& dl = g_device->dispatch;
     const u32 count = std::min(header.ui.runs, Scene::MaxUiRuns);
     if (count == 0) {
@@ -807,6 +807,7 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* packet
     for (u32 i = 0; i < count; i++) {
         const Scene::UiRun& run = runs[i];
         if (!HasImage(header, run.target) ||
+            (!draw_companion_map && header.ui.companion_map == run.target + 1) ||
             (header.ui.hidden != 0 && run.kept == 0 && run.target == header.ui.picture)) {
             continue;
         }

@@ -161,6 +161,10 @@ u64 RequestMapPreview() {
     return id;
 }
 
+bool WantsMapPreview() {
+    return g_slot == NoSlot && g_map_requested.load() != 0;
+}
+
 std::optional<u32> PendingMapPreviewSlot() {
     return g_map_inflight ? std::optional{g_slot} : std::nullopt;
 }
@@ -192,7 +196,8 @@ void PlayShutter() {
     }
 }
 
-void Record(Memory& memory, vk::CommandBuffer cmd, const Scene::Header& header, u32 slot) {
+void Record(Memory& memory, vk::CommandBuffer cmd, const Scene::Header& header, u32 slot,
+            [[maybe_unused]] bool map_drawn) {
     if (g_slot != NoSlot) {
         return;
     }
@@ -206,7 +211,7 @@ void Record(Memory& memory, vk::CommandBuffer cmd, const Scene::Header& header, 
         save = g_requested.exchange(false, std::memory_order_relaxed);
         preview = g_preview_requested.exchange(0);
     }
-    if (!save && !preview && header.ui.companion_map != 0) {
+    if (!save && !preview && map_drawn && header.ui.companion_map != 0) {
         target = header.ui.companion_map - 1;
         if (Ui::TargetExtent(target).width != 0) {
             preview = g_map_requested.exchange(0);
