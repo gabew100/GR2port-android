@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 GR2port Android contributors
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <sys/system_properties.h>
 #include <algorithm>
 #include <initializer_list>
 #include <tuple>
@@ -41,6 +42,7 @@ struct Push {
     u32 reset;
     u32 stationary;
     float horizontal_fov;
+    u32 diagnostic_mode;
     alignas(16) std::array<float, 4> previous_x;
     std::array<float, 4> previous_y;
     std::array<float, 4> previous_w;
@@ -76,6 +78,7 @@ bool g_reset = true;
 bool g_drawn = false;
 u32 g_next_history = 0;
 u32 g_phase = 0;
+u32 g_diagnostic_mode = 0;
 u64 g_frame = 0;
 u64 g_last_drawn = 0;
 Offset g_jitter;
@@ -345,6 +348,17 @@ void BeginFrame(const u8* packet) {
     g_last_time = now;
     g_last_drawn = g_frame;
     g_drawn = true;
+    char mode[PROP_VALUE_MAX]{};
+    __system_property_get("debug.gr2.motioniso", mode);
+    const u32 pick = mode[0] >= '1' && mode[0] <= '7' ? mode[0] - '0' : 7u;
+    static int prior = -1;
+    if (prior != static_cast<int>(pick)) {
+        g_reset = true;
+        g_diagnostic_mode = pick;
+        prior = static_cast<int>(pick);
+        LOG_INFO(Render_Vulkan, "GR2 motion isolation mode {} render {}x{}",
+                 pick, g_render.width, g_render.height);
+    }
     g_phase = g_reset ? 0 : (g_phase + 1) % 32;
     g_jitter = g_reset ? Offset{} : Offset{Halton(g_phase, 2) - 0.5f, Halton(g_phase, 3) - 0.5f};
 }
@@ -388,7 +402,7 @@ bool Record(vk::CommandBuffer cmd, vk::Image, vk::ImageView) {
         {1.0f / g_output.width, 1.0f / g_output.height},
         g_jitter, g_reset || !g_drawn, g_camera.stationary,
         // Qualcomm expects the tangent of the half-angle, not the angle in radians.
-        std::tan(0.5f * g_camera.horizontal_fov),
+        std::tan(0.5f * g_camera.horizontal_fov), g_diagnostic_mode,
         g_previous_clip[0], g_previous_clip[1], g_previous_clip[2],
     };
     Dispatch(cmd, g_convert, g_sets[g_drawn ? 0 : 1], push, g_render);

@@ -51,7 +51,12 @@ void main()
     // Reverse-Z equivalent of the reference's nearest 3x3 depth. The existing four
     // depth gathers already cover all nine samples, so no other texture read is needed.
     const float nearestDepth = max(max(max(nearDepth, quadDepth.x), topRight.w), bottomLeft.w);
-    const bool character = texelFetch(CharacterDepth, ivec2(InputPos), 0).r > topleft.y;
+    // Final scene depth may already contain the opaque character's depth.
+    // Match equality without labeling blank depth or characters behind other geometry.
+    const float characterDepth = texelFetch(CharacterDepth, ivec2(InputPos), 0).r;
+    const bool character = params.diagnosticMode >= 6u
+        ? characterDepth > 0.0 && characterDepth >= topleft.y
+        : characterDepth > topleft.y;
     vec2 motion = -texelFetch(InputVelocity, ivec2(InputPos), 0).xy;
     // Keep the renderer's character motion and history mask unchanged. At world edges
     // use the nearer surface's camera reprojection instead of the distant center depth.

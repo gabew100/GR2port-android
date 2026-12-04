@@ -37,6 +37,64 @@ layout(set = 0, binding = 2) uniform usampler2D YCoCgColor;
 layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D SceneColorOutput;
 layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D HistoryOutput;
 
+// History kernel from Bloodborne-Android (GPL-2.0-or-later)
+vec3 SampleHistoryCatmullRom(vec2 uv)
+{
+    vec2 size = vec2(textureSize(PrevHistoryOutput, 0));
+    vec2 pos = uv * size;
+    vec2 center = floor(pos - 0.5) + 0.5;
+    vec2 f = pos - center;
+    vec2 f2 = f * f;
+    vec2 f3 = f2 * f;
+    vec2 w0 = -0.5 * f3 + f2 - 0.5 * f;
+    vec2 w1 = 1.5 * f3 - 2.5 * f2 + 1.0;
+    vec2 w2 = -1.5 * f3 + 2.0 * f2 + 0.5 * f;
+    vec2 w3 = 0.5 * f3 - 0.5 * f2;
+    vec2 w12 = w1 + w2;
+    vec2 tc12 = (center + w2 / w12) / size;
+    vec2 tc0 = (center - 1.0) / size;
+    vec2 tc3 = (center + 2.0) / size;
+    vec3 c = textureLod(PrevHistoryOutput, vec2(tc12.x, tc0.y), 0.0).xyz * (w12.x * w0.y)
+           + textureLod(PrevHistoryOutput, vec2(tc0.x, tc12.y), 0.0).xyz * (w0.x * w12.y)
+           + textureLod(PrevHistoryOutput, vec2(tc12.x, tc12.y), 0.0).xyz * (w12.x * w12.y)
+           + textureLod(PrevHistoryOutput, vec2(tc3.x, tc12.y), 0.0).xyz * (w3.x * w12.y)
+           + textureLod(PrevHistoryOutput, vec2(tc12.x, tc3.y), 0.0).xyz * (w12.x * w3.y);
+    float wsum = w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
+    return c / wsum;
+}
+
+bool CatmullRomMatchesOwnership(ivec2 base, vec2 invSize, float ownership)
+{
+    // The five filtered samples cover a 4x4 cross. Skip its four unused corners.
+    const vec4 tl = ownership * textureGather(PrevHistoryOutput, vec2(base) * invSize, 3);
+    const vec4 tr = ownership * textureGather(PrevHistoryOutput, (vec2(base) + vec2(2, 0)) * invSize, 3);
+    const vec4 bl = ownership * textureGather(PrevHistoryOutput, (vec2(base) + vec2(0, 2)) * invSize, 3);
+    const vec4 br = ownership * textureGather(PrevHistoryOutput, (vec2(base) + vec2(2, 2)) * invSize, 3);
+    return all(greaterThanEqual(tl.xyz, vec3(1.0))) &&
+           all(greaterThanEqual(tr.xyw, vec3(1.0))) &&
+           all(greaterThanEqual(bl.yzw, vec3(1.0))) &&
+           all(greaterThanEqual(br.xzw, vec3(1.0)));
+}
+
+vec4 SampleMatchingHistory(ivec2 base, vec2 fraction, ivec2 size, float ownership)
+{
+    vec4 sum = vec4(0.0);
+    float total = 0.0;
+    for (int y = 0; y < 2; ++y) {
+        for (int x = 0; x < 2; ++x) {
+            const ivec2 offset = ivec2(x, y);
+            const vec4 tap = texelFetch(PrevHistoryOutput, clamp(base + offset, ivec2(0), size - 1), 0);
+            if (ownership * tap.w >= 1.0) {
+                const vec2 weights = mix(1.0 - fraction, fraction, vec2(offset));
+                const float weight = weights.x * weights.y;
+                sum += tap * weight;
+                total += weight;
+            }
+        }
+    }
+    return total >= 0.5 ? sum / total : vec4(0.0);
+}
+
 void main()
 {
     if (any(greaterThanEqual(gl_GlobalInvocationID.xy, params.displaySize))) {
@@ -67,13 +125,27 @@ void main()
     const float depthfactor = mda.z - (character ? 2.0 : 0.0);
     const float ColorMax = mda.w;
 
-    const vec4 History = resetHistory ? vec4(0.0) : textureLod(PrevHistoryOutput, PrevUV, 0.0);
+    vec4 history = vec4(0.0);
+    bool useCatmullRom = params.diagnosticMode >= 2u;
+    const float ownership = character ? -1.0 : 1.0;
+    if (!resetHistory) {
+        if (params.diagnosticMode == 7u) {
+            const ivec2 size = textureSize(PrevHistoryOutput, 0);
+            const vec2 texel = PrevUV * vec2(size) - 0.5;
+            const ivec2 base = ivec2(floor(texel));
+            useCatmullRom = CatmullRomMatchesOwnership(base, params.displaySizeRcp, ownership);
+            history = useCatmullRom ? textureLod(PrevHistoryOutput, PrevUV, 0.0)
+                                    : SampleMatchingHistory(base, fract(texel), size, ownership);
+        } else {
+            history = textureLod(PrevHistoryOutput, PrevUV, 0.0);
+        }
+    }
     // History alpha stores confidence in [1, 1.8], negative for characters. A value
     // close to zero can only be a reset or a bilinear sample across an ownership edge.
-    const float signedConfidence = character ? -History.w : History.w;
+    const float signedConfidence = ownership * history.w;
     const bool validHistory = !resetHistory && signedConfidence >= 1.0;
     const float Wfactor = clamp(signedConfidence - 1.0, 0.0, 0.8);
-    const vec3 HistoryColor = History.xyz;
+    const vec3 HistoryColor = (useCatmullRom && validHistory) ? SampleHistoryCatmullRom(PrevUV) : history.xyz;
 
     vec4 Upsampledcw = vec4(0.0);
     float kernelfactor = validHistory ? Wfactor : 1.0;
@@ -105,7 +177,7 @@ void main()
     uvec2 topRight;
     uvec2 bottomLeft;
 
-    uint sameCameraFrmNum = params.sameCameraFrmNum;
+    uint sameCameraFrmNum = (params.diagnosticMode == 1u || params.diagnosticMode >= 3u) ? 1u : params.sameCameraFrmNum;
 
     if (sameCameraFrmNum!=0u)
     {
@@ -304,7 +376,13 @@ void main()
     const float worldTrust = 1.0 - cameraPan * clamp((worldMismatch - 0.0125) * 16.0, 0.0, 1.0);
     const float temporalTrust = character ? characterTrust : worldTrust;
     const float historyTrust = validHistory ? temporalTrust : 0.0;
-    basealpha = (historyInBox ? basealpha : min(basealpha, 0.1)) * historyTrust;
+    basealpha = (historyInBox ? basealpha : min(basealpha, params.diagnosticMode == 4u ? 0.25 : 0.1)) * historyTrust;
+
+    // The renderer only supplies camera motion, not the previous skinned pose. Limit the
+    // old-frame contribution to 10% on character pixels even if history fits the color box.
+    if (params.diagnosticMode >= 5u && character) {
+        basealpha = min(basealpha, max(Upsampledcw.w, 0.0) / 9.0);
+    }
 
     const float alphasum = max(EPSILON, basealpha + Upsampledcw.w);
     const float alpha = clamp(Upsampledcw.w / alphasum, 0.0, 1.0);

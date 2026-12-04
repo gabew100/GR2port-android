@@ -10,6 +10,7 @@ layout(push_constant) uniform Params {
     uint reset;
     uint sameCameraFrmNum;
     float cameraFovAngleHor;
+    uint diagnosticMode;
     vec4 previousClipX;
     vec4 previousClipY;
     vec4 previousClipW;
