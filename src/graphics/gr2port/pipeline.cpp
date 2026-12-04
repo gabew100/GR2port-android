@@ -248,6 +248,7 @@ Pipeline CreateGraphicsPipeline(const Device& d, const GraphicsPipelineInfo& inf
         .stage = vk::ShaderStageFlagBits::eVertex,
         .module = vertex,
         .pName = "main",
+        .pSpecializationInfo = info.vertex_specialization,
     }};
     if (tessellated) {
         stages.push_back({
