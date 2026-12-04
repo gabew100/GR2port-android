@@ -4096,8 +4096,8 @@ void OnFrame(VAddr frame_graph, VAddr view) {
         return;
     }
 #ifdef __ANDROID__
-    const bool lower_resolution = Renderer::LowerResolutionRequested();
-    Upscaler::SetLowerResolution(lower_resolution);
+    const auto resolution_tier = Renderer::ResolutionTierRequested();
+    Upscaler::SetResolutionTier(resolution_tier);
 #endif
     g_known_frame = static_cast<u32>(frame);
     if (g_known_frame == 0) {
@@ -4277,7 +4277,7 @@ void OnFrame(VAddr frame_graph, VAddr view) {
     writer.EndPart(Scene::CapturePart::Characters);
     Scene::Header header = writer.Header();
 #ifdef __ANDROID__
-    header.lower_resolution = lower_resolution;
+    header.resolution_tier = static_cast<u32>(resolution_tier);
 #endif
     header.frame = frame;
     header.game_time = game_time;

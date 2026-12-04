@@ -55,7 +55,7 @@ Memory* g_memory = nullptr;
 std::atomic<bool> g_active = false;
 bool g_adaptive = false;
 bool g_fixed_480p = false;
-thread_local bool g_lower_resolution = false;
+thread_local auto g_resolution_tier = AdaptiveResolutionBudget::Tier::Full;
 vk::Extent2D g_render;
 vk::Extent2D g_output;
 Pipeline g_convert;
@@ -234,10 +234,11 @@ vk::Extent2D RenderExtent(vk::Extent2D output) {
     const auto scale = [](u32 pixels) {
         return std::clamp(2u * ((pixels + 1u) / 3u), std::min(pixels, 2u), pixels);
     };
-    if (g_lower_resolution || (active && g_fixed_480p)) {
+    if (g_resolution_tier == AdaptiveResolutionBudget::Tier::Low || (active && g_fixed_480p)) {
         return {scale(output.width), scale(output.height)};
     }
-    if (!active || g_adaptive || output.height <= 544) {
+    if (!active || (g_adaptive && g_resolution_tier == AdaptiveResolutionBudget::Tier::Full) ||
+        output.height <= 544) {
         return output;
     }
     const u32 height = std::max(544u, 2u * ((output.height + 2u) / 4u));
@@ -245,8 +246,8 @@ vk::Extent2D RenderExtent(vk::Extent2D output) {
     return {std::clamp(width, std::min(output.width, 2u), output.width), height};
 }
 
-void SetLowerResolution(bool lower) {
-    g_lower_resolution = lower;
+void SetResolutionTier(AdaptiveResolutionBudget::Tier tier) {
+    g_resolution_tier = tier;
 }
 
 float LodBias() {

@@ -5,6 +5,7 @@
 
 #include <vector>
 
+#include "graphics/gr2port/adaptive_resolution_budget.h"
 #include "graphics/gr2port/device.h"
 
 namespace Gr2Port {
@@ -56,7 +57,7 @@ vk::Extent2D RenderExtent(vk::Extent2D output);
 
 #ifdef __ANDROID__
 // Capture and rendering each select the extent for their current frame.
-void SetLowerResolution(bool lower);
+void SetResolutionTier(AdaptiveResolutionBudget::Tier tier);
 #endif
 
 /// The mip level bias of the scene's material samplers: log2 of the render width over the output
