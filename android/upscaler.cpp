@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <initializer_list>
+#include <tuple>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -56,8 +58,10 @@ vk::Sampler g_nearest;
 vk::Sampler g_linear;
 vk::DescriptorSetLayout g_layout;
 vk::DescriptorPool g_pool;
-std::array<vk::DescriptorSet, 3> g_sets;
+// Two convert sets (with and without a character pass) and two ping-pong resolve sets.
+std::array<vk::DescriptorSet, 4> g_sets;
 vk::DescriptorImageInfo g_depth;
+vk::DescriptorImageInfo g_character_depth;
 vk::DescriptorImageInfo g_velocity;
 Image g_motion;
 Image g_color;
@@ -81,19 +85,21 @@ void DestroyImages() {
 }
 
 bool CreatePipelines(const Device& d) {
-    std::array<vk::DescriptorSetLayoutBinding, 5> bindings;
+    std::array<vk::DescriptorSetLayoutBinding, 6> bindings;
     for (u32 i = 0; i < bindings.size(); ++i) {
-        bindings[i] = {i, i < 3 ? SampledImage : StorageImage, 1, Stage};
+        bindings[i] = {i, i == 3 || i == 4 ? StorageImage : SampledImage, 1, Stage};
     }
     g_layout = CreateSetLayout(d, bindings);
     if (!g_layout) {
         return false;
     }
-    const std::array layouts{g_layout, g_layout, g_layout};
-    const std::array sizes{vk::DescriptorPoolSize{SampledImage, 9},
-                           vk::DescriptorPoolSize{StorageImage, 6}};
+    const std::array layouts{g_layout, g_layout, g_layout, g_layout};
+    constexpr u32 SetCount = std::tuple_size_v<decltype(g_sets)>;
+    static_assert(layouts.size() == SetCount);
+    const std::array sizes{vk::DescriptorPoolSize{SampledImage, 4 * SetCount},
+                           vk::DescriptorPoolSize{StorageImage, 2 * SetCount}};
     const auto pool = d.device.createDescriptorPool(
-        {.maxSets = 3, .poolSizeCount = sizes.size(), .pPoolSizes = sizes.data()}, nullptr,
+        {.maxSets = SetCount, .poolSizeCount = sizes.size(), .pPoolSizes = sizes.data()}, nullptr,
         d.dispatch);
     g_pool = pool.value;
     if (pool.result != vk::Result::eSuccess) {
@@ -120,14 +126,15 @@ bool CreatePipelines(const Device& d) {
     return g_nearest && g_linear && g_convert.pipeline && g_resolve.pipeline;
 }
 
-void WriteSet(vk::DescriptorSet set, const std::array<vk::DescriptorImageInfo, 5>& images) {
-    std::array<vk::WriteDescriptorSet, 5> writes;
-    for (u32 i = 0; i < writes.size(); ++i) {
+void WriteSet(vk::DescriptorSet set, std::initializer_list<vk::DescriptorImageInfo> images) {
+    std::array<vk::WriteDescriptorSet, 6> writes;
+    for (u32 i = 0; i < images.size(); ++i) {
         writes[i] = {.dstSet = set, .dstBinding = i, .descriptorCount = 1,
-                     .descriptorType = i < 3 ? SampledImage : StorageImage,
-                     .pImageInfo = &images[i]};
+                     .descriptorType = i == 3 || i == 4 ? StorageImage : SampledImage,
+                     .pImageInfo = images.begin() + i};
     }
-    g_device->device.updateDescriptorSets(writes, {}, g_device->dispatch);
+    g_device->device.updateDescriptorSets({static_cast<u32>(images.size()), writes.data()}, {},
+                                          g_device->dispatch);
 }
 
 void Dispatch(vk::CommandBuffer cmd, const Pipeline& pipeline, vk::DescriptorSet set,
@@ -268,11 +275,11 @@ bool Resize(vk::Extent2D render, vk::Extent2D output) {
     g_reset = true;
     g_next_history = 0;
     for (u32 next = 0; next < g_history.size(); ++next) {
-        WriteSet(g_sets[1 + next], {{{g_linear, g_history[1 - next].view, General},
-                                     {g_nearest, g_motion.view, General},
-                                     {g_nearest, g_color.view, General},
-                                     {{}, g_picture.view, General},
-                                     {{}, g_history[next].view, General}}});
+        WriteSet(g_sets[2 + next], {{g_linear, g_history[1 - next].view, General},
+                                    {g_nearest, g_motion.view, General},
+                                    {g_nearest, g_color.view, General},
+                                    {{}, g_picture.view, General},
+                                    {{}, g_history[next].view, General}});
     }
     return true;
 }
@@ -283,11 +290,19 @@ void SetInputs(vk::Image, vk::ImageView depth, vk::Image, vk::ImageView velocity
     g_velocity = vk::DescriptorImageInfo{g_nearest, velocity, General};
 }
 
+void SetCharacterDepth(vk::ImageView depth) {
+    g_character_depth = vk::DescriptorImageInfo{
+        g_nearest, depth, vk::ImageLayout::eDepthStencilReadOnlyOptimal};
+}
+
 void SetColor(vk::Image, vk::ImageView color, vk::Format) {
     if (Active()) {
-        WriteSet(g_sets[0], {{{g_nearest, color, vk::ImageLayout::eShaderReadOnlyOptimal},
-                             g_depth, g_velocity, {{}, g_motion.view, General},
-                             {{}, g_color.view, General}}});
+        // UI-only frames don't run the character pass. Compare scene depth to itself there.
+        for (u32 set = 0; set < 2; ++set) {
+            WriteSet(g_sets[set], {{g_nearest, color, vk::ImageLayout::eShaderReadOnlyOptimal},
+                                  g_depth, g_velocity, {{}, g_motion.view, General},
+                                  {{}, g_color.view, General}, set == 0 ? g_character_depth : g_depth});
+        }
     }
 }
 
@@ -351,10 +366,10 @@ bool Record(vk::CommandBuffer cmd, vk::Image, vk::ImageView) {
         {1.0f / g_output.width, 1.0f / g_output.height},
         g_jitter, g_reset || !g_drawn, g_camera.stationary, g_camera.horizontal_fov,
     };
-    Dispatch(cmd, g_convert, g_sets[0], push, g_render);
+    Dispatch(cmd, g_convert, g_sets[g_drawn ? 0 : 1], push, g_render);
     readable(g_motion);
     readable(g_color);
-    Dispatch(cmd, g_resolve, g_sets[1 + g_next_history], push, g_output);
+    Dispatch(cmd, g_resolve, g_sets[2 + g_next_history], push, g_output);
     readable(g_picture);
     readable(g_history[g_next_history]);
     g_initialized = true;

@@ -16,6 +16,7 @@ layout(set = 0, binding = 1) uniform sampler2D InputDepth;
 layout(set = 0, binding = 2) uniform sampler2D InputVelocity;
 layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D MotionDepthClipAlphaBuffer;
 layout(set = 0, binding = 4, r32ui) uniform writeonly uimage2D YCoCgColor;
+layout(set = 0, binding = 5) uniform sampler2D CharacterDepth;
 
 void main()
 {
@@ -69,6 +70,9 @@ void main()
 
     imageStore(YCoCgColor, ivec2(gl_GlobalInvocationID.xy), uvec4(((x11 << 21u) | (y11 << 10u)) | z10));
 
-    vec4 v29 = vec4(motion, depthclip, ColorMax);
+    // The bottom-right texel of the top-left gather is InputPos. Depth is reversed.
+    // Keep ownership in the same half-float as depth clip instead of allocating another image.
+    const bool character = texelFetch(CharacterDepth, ivec2(InputPos), 0).r > topleft.y;
+    vec4 v29 = vec4(motion, depthclip + (character ? 2.0 : 0.0), ColorMax);
     imageStore(MotionDepthClipAlphaBuffer, ivec2(gl_GlobalInvocationID.xy), v29);
 }

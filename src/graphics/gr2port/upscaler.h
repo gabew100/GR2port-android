@@ -73,6 +73,11 @@ bool Resize(vk::Extent2D render, vk::Extent2D output);
 void SetInputs(vk::Image depth, vk::ImageView depth_view, vk::Image velocity,
                vk::ImageView velocity_view);
 
+#ifdef __ANDROID__
+/// With the GPU idle, after SetInputs: the separate character depth for history rejection.
+void SetCharacterDepth(vk::ImageView depth_view);
+#endif
+
 /// With the GPU idle, after SetInputs: the toned colour the upscaler reads, at the render size.
 void SetColor(vk::Image toned, vk::ImageView view, vk::Format format);
 

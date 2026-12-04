@@ -763,6 +763,9 @@ bool Thread::ResizeScene(vk::Extent2D output, bool lower_resolution) {
         return false;
     }
     Upscaler::SetInputs(depth.image, depth.view, Velocity::MotionImage(), Velocity::MotionView());
+#ifdef __ANDROID__
+    Upscaler::SetCharacterDepth(character_depth.view);
+#endif
     const vk::Extent2D picture = lower_resolution && !Upscaler::Active() ? extent : output;
     if (!Look::Resize(extent, picture, Ui::TargetFormat, depth.view) ||
         !ShadowTrace::Resize(extent, depth.view) ||
