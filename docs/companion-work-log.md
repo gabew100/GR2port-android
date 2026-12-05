@@ -19,10 +19,14 @@ An unchecked item may have verified partial work; complete it only when its orig
 | B03 / B04 / B09 / B10 / B11 / C03 | Partial at baseline | Local tests cover the District objective transition, stable waypoint controls while pending, companion-only capture retirement, button transition guards, interrupted pan/pinch, and notice dismissal. | Native acknowledgements, full capture identity, gesture routing and physical checks remain open. |
 | B11 | Gesture fallback verified locally | [00e6c83a4](https://github.com/gabew100/GR2port-android/commit/00e6c83a4287d02cfd85e721bf711ba219dee1b9): new Robolectric regression failed before the change and passed after it. District, World, and Quick Menu reject unintended directional input; ordinary pause-map navigation still works in the fixture. 27 logic checks, 31 presentation tests, 2 trace-query tests, Java compilation, D8 and aapt2 passed. | Test the actual native pause-map takeover and interrupted gestures on Thor; no device claims yet. |
 
-Next: B01 and B09 share a capture boundary. Attach map identity to the actual
-render packet (not the Java request), carry it through readback, then validate
-it before allowing B02 marker actions. Keep source, ownership and timestamp
-independent from the page/projection identity.
+| B12 | Partial | `46b2378b8`: malformed, absent and ambiguous empty native payloads preserve recorded progress and disable live actions. Robolectric covers failure, valid empty lists and recovery. | Authoritative save/session identity, partial-snapshot signaling and localized JNI encoding. |
+| B01 / B09 | Partial | `85cb6ae44`: dedicated map frames carry native page/view generations and boot-clock production time. Native and Android reject stale frames, including a round trip and a rebuild with unchanged mode bits. 27 logic checks, 33 Robolectric tests, 2 trace-query tests, Java/D8/aapt2, and Android ARM64 and Windows syntax checks for affected units passed. | Projection revision, distinct ordinary pause-map ownership, full hosted links and device reproduction. |
+| H06 | Partial | `b05696395`: Android CI now runs all three synthetic suites. The Maven/Robolectric wrapper passed offline using the pinned versions. | Confirm cold dependency resolution and ARM64/APK checks in hosted CI. |
+
+Next: B02 needs a projection revision or stable marker record belonging to the
+published frame. Separate B09 pause-map ownership from generic picture previews.
+For B07, start with a lifecycle-scoped, acknowledged Hide/Show result; wait
+for authoritative guest state before claiming that Camera or Picture Roll opened.
 
 ## Checklist index
 
