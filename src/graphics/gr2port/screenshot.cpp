@@ -5,7 +5,6 @@
 #include <chrono>
 #include <ctime>
 #include <filesystem>
-#include <mutex>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -71,15 +70,9 @@ vk::Extent2D g_extent;
 u64 g_taken = 0;
 
 #ifdef __ANDROID__
-std::atomic<u64> g_preview_sequence{0};
-std::atomic<u64> g_preview_requested{0};
-std::atomic<u64> g_map_requested{0};
-std::mutex g_preview_mutex;
-std::optional<Preview> g_preview;
-u64 g_preview_ready = 0;
-u64 g_preview_inflight = 0;
+Detail::PreviewQueue<Preview> g_preview_queue;
+std::optional<Detail::PreviewTicket> g_preview_inflight;
 bool g_save_inflight = false;
-bool g_map_inflight = false;
 std::optional<Scene::CompanionMapFrameStamp> g_map_stamp_inflight;
 Image g_map_preview;
 #endif
@@ -150,36 +143,26 @@ void Request() {
 }
 
 #ifdef __ANDROID__
-u64 RequestPreview() {
-    const u64 id = ++g_preview_sequence;
-    g_preview_requested.store(id);
-    return id;
+u64 RequestPreview(PreviewOwner owner) {
+    return g_preview_queue.Request(owner);
 }
 
-u64 RequestMapPreview() {
-    const u64 id = ++g_preview_sequence;
-    g_map_requested.store(id);
-    return id;
-}
-
-void CancelQueuedMapPreview() {
-    g_map_requested.store(0);
+void CancelPreview(PreviewOwner owner) {
+    g_preview_queue.Cancel(owner);
 }
 
 bool WantsMapPreview() {
-    return g_slot == NoSlot && g_map_requested.load() != 0;
+    return g_slot == NoSlot && g_preview_queue.HasPending(PreviewOwner::CompanionMap);
 }
 
 std::optional<u32> PendingMapPreviewSlot() {
-    return g_map_inflight ? std::optional{g_slot} : std::nullopt;
+    return g_preview_inflight && g_preview_inflight->owner == PreviewOwner::CompanionMap
+               ? std::optional{g_slot}
+               : std::nullopt;
 }
 
-std::optional<Preview> TakePreview(u64 request) {
-    std::scoped_lock lock(g_preview_mutex);
-    if (g_preview_ready != request || !g_preview) {
-        return std::nullopt;
-    }
-    return std::exchange(g_preview, std::nullopt);
+std::optional<Preview> TakePreview(PreviewOwner owner, u64 request) {
+    return g_preview_queue.Take(owner, request);
 }
 #endif
 
@@ -209,22 +192,18 @@ void Record(Memory& memory, vk::CommandBuffer cmd, const Scene::Header& header, 
     u32 target = header.ui.picture;
     const Image* scaled = nullptr;
 #ifdef __ANDROID__
-    bool save = false;
-    u64 preview = 0;
-    bool map = false;
-    if (Ui::TargetExtent(target).width != 0) {
-        save = g_requested.exchange(false, std::memory_order_relaxed);
-        preview = g_preview_requested.exchange(0);
-    }
-    if (!save && !preview && map_drawn && header.ui.companion_map != 0) {
-        target = header.ui.companion_map - 1;
-        if (Ui::TargetExtent(target).width != 0) {
-            preview = g_map_requested.exchange(0);
-            map = preview != 0;
-        }
-    }
-    if (!save && !preview) {
+    const bool picture_available = Ui::TargetExtent(target).width != 0;
+    const bool companion_available = map_drawn && header.ui.companion_map != 0 &&
+                                     header.ui.companion_map_stamp.page_generation != 0 &&
+                                     Ui::TargetExtent(header.ui.companion_map - 1).width != 0;
+    auto plan = g_preview_queue.Plan(picture_available, companion_available,
+                                     g_requested.load(std::memory_order_relaxed));
+    if (!plan.save && !plan.preview)
         return;
+    const bool save = plan.save && g_requested.exchange(false, std::memory_order_relaxed);
+    const bool map = plan.preview && plan.preview->owner == PreviewOwner::CompanionMap;
+    if (map) {
+        target = header.ui.companion_map - 1;
     }
 #else
     if (Ui::TargetExtent(target).width == 0 ||
@@ -262,13 +241,19 @@ void Record(Memory& memory, vk::CommandBuffer cmd, const Scene::Header& header, 
             return;
         }
     }
+#ifdef __ANDROID__
+    if (plan.preview && !g_preview_queue.IsCurrent(*plan.preview)) {
+        plan.preview.reset();
+        if (!save)
+            return;
+    }
+#endif
     Ui::CopyTarget(cmd, target, g_buffer.buffer, scaled);
     g_slot = slot;
     g_extent = extent;
 #ifdef __ANDROID__
     g_save_inflight = save;
-    g_preview_inflight = preview;
-    g_map_inflight = map;
+    g_preview_inflight = plan.preview;
     g_map_stamp_inflight = map ? std::optional{header.ui.companion_map_stamp} : std::nullopt;
 #endif
 }
@@ -280,14 +265,13 @@ void Collect(u32 slot) {
     g_slot = NoSlot;
     auto* end = g_buffer.mapped + u64{g_extent.width} * g_extent.height * PixelBytes;
 #ifdef __ANDROID__
-    g_map_inflight = false;
-    if (g_preview_inflight != 0) {
+    const auto preview = std::exchange(g_preview_inflight, std::nullopt);
+    const auto stamp = std::exchange(g_map_stamp_inflight, std::nullopt);
+    if (preview && g_preview_queue.IsCurrent(*preview)) {
         Preview frame{g_extent.width, g_extent.height, std::vector<u8>(g_buffer.mapped, end),
-                      std::exchange(g_map_stamp_inflight, std::nullopt)};
-        std::scoped_lock lock(g_preview_mutex);
-        g_preview = std::move(frame);
-        g_preview_ready = g_preview_inflight;
-        g_preview_inflight = 0;
+                      stamp};
+        // Cancellation or a newer request may have won while the pixels were copied.
+        g_preview_queue.Publish(*preview, std::move(frame));
     }
     if (!g_save_inflight) {
         return;

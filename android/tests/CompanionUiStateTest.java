@@ -32,6 +32,27 @@ public final class CompanionUiStateTest {
         check(CompanionUiState.MissionFilter.CHALLENGE.includes("cm01"), "challenge category");
         check(CompanionUiState.MissionFilter.OTHER.includes("dm01"), "standalone mission category");
 
+        for (String id : new String[]{"ep00", "ep04", "eps05", "sm01", "cm03", "dm01"}) {
+            check(CompanionUiState.canonicalMissionId(id).equals(id), "exact native ID: " + id);
+            check(CompanionUiState.journalMissionId(id).equals(id), "exact journal ID: " + id);
+        }
+        check(CompanionUiState.journalMissionId("ep04_a").equals("ep04"), "story start stage");
+        check(CompanionUiState.journalMissionId("ep04_00200m").equals("ep04"), "movie stage");
+        check(CompanionUiState.journalMissionId("ep27_00400s").equals("ep27"), "credits stage");
+        check(CompanionUiState.journalMissionId("eps05_00100m").equals("eps05"),
+                "special episode stage retains its own identity");
+        check(CompanionUiState.canonicalMissionId("eps05_00100m").isEmpty(),
+                "stage names must not reach the native waypoint API");
+        check(CompanionUiState.alternateMissionTitleId("eps05").equals("ep05"),
+                "special episodes can borrow a title without changing waypoint identity");
+        check(CompanionUiState.alternateMissionTitleId("ep05").isEmpty(),
+                "regular episode titles have no alternate ID");
+        for (String invalid : new String[]{null, "EP04", "ep4", "ep004", "ep04foo", "ep04_a_more",
+                "eps05_00100z", "sm01_a", "cm03_a", "dlc01", "ep04 ", "ep\u0660\u0664"}) {
+            check(CompanionUiState.canonicalMissionId(invalid).isEmpty(), "reject native ID: " + invalid);
+            check(CompanionUiState.journalMissionId(invalid).isEmpty(), "reject journal ID: " + invalid);
+        }
+
         long timeout = CompanionUiState.MAP_INPUT_MS;
         check(!CompanionUiState.freshFrame(0, 100, timeout), "missing frame");
         check(!CompanionUiState.freshFrame(201, 200, timeout), "future frame is invalid");

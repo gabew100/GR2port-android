@@ -8,6 +8,7 @@
 #ifdef __ANDROID__
 #include <optional>
 #include <vector>
+#include "graphics/gr2port/preview_queue.h"
 #endif
 #include "graphics/gr2port/memory.h"
 #include "graphics/gr2port/scene.h"
@@ -33,13 +34,12 @@ struct Preview {
 };
 
 // Requests a single readback without saving a screenshot or playing a sound.
-u64 RequestPreview();
-u64 RequestMapPreview();
-/// Drop a queued map-only readback. A copy already submitted to the GPU can still finish.
-void CancelQueuedMapPreview();
+u64 RequestPreview(PreviewOwner owner);
+/// Retires this owner's queued, submitted, or ready preview, not an explicit saved screenshot.
+void CancelPreview(PreviewOwner owner);
 /// Render thread before recording UI. A request arriving later is picked up on the next frame.
 bool WantsMapPreview();
-std::optional<Preview> TakePreview(u64 request);
+std::optional<Preview> TakePreview(PreviewOwner owner, u64 request);
 std::optional<u32> PendingMapPreviewSlot();
 #endif
 

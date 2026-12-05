@@ -148,11 +148,13 @@ public final class GameActivity extends SDLActivity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        if (companion != null) companion.setActivityForeground(true);
         updateTouchControls();
     }
 
     @Override protected void onPause() {
         resumed = false;
+        if (companion != null) companion.setActivityForeground(false);
         updateTouchControls();
         super.onPause();
     }
@@ -285,6 +287,7 @@ public final class GameActivity extends SDLActivity {
         closeCompanion();
         try {
             companion = new CompanionPresentation(this, target, companionTab);
+            companion.setActivityForeground(resumed);
             companion.show();
         } catch (WindowManager.InvalidDisplayException unavailable) {
             closeCompanion();

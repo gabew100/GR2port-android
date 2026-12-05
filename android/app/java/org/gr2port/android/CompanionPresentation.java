@@ -53,8 +53,6 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -91,7 +89,6 @@ final class CompanionPresentation extends Presentation {
     private static final long WAYPOINT_NOTICE_MS = 2000;
     private static final long JOURNAL_INTERVAL_MS = 250;
     private static final long CAMERA_INTERVAL_MS = 1000;
-    private static final Pattern MISSION_CODE = Pattern.compile("^(eps|ep|sm|cm|dm)([0-9]+).*$");
     private static final String[] SHAPES = {"Circle", "Crescent", "Triangle"};
     private static final String[] SHAPE_SYMBOLS = {"○", "☾", "△"};
     private static final String[] UPGRADE_KEYS = {"Combat", "Dodge", "GravityKick", "Grab", "Slider", "SpecialAtk"};
@@ -111,6 +108,8 @@ final class CompanionPresentation extends Presentation {
     private static native byte[][] nativeMenuArt();
     private static native boolean nativeAction(int action);
     private static native long nativeRequestPreview();
+    private static native void nativeCancelCameraPreviews();
+    private static native void nativeCancelMapPreviews();
     private static native Bitmap nativePreview(long request);
     private static native void nativeSetViewfinderCommandsActive(boolean active);
     private static native long nativeRequestViewfinder(boolean hide);
@@ -166,6 +165,7 @@ final class CompanionPresentation extends Presentation {
     private long cameraRequest, cameraRequestTime, nextCameraFrame, cameraFrameTime;
     private boolean cameraLoading;
     private long viewfinderRequest;
+    private boolean activityForeground, viewfinderStarted, viewfinderCommandsArmed;
     private String area = "";
     private JSONObject journal = new JSONObject();
     private String journalPayload = "{}";
@@ -346,13 +346,16 @@ final class CompanionPresentation extends Presentation {
             nativeSetActive(true);
             nativeSetMapRequested(tab == MAP_TAB);
         } catch (UnsatisfiedLinkError ignored) { }
-        setViewfinderCommandsActive(tab == CAMERA_TAB);
+        viewfinderStarted = true;
+        updateViewfinderCommandAvailability();
         handler.post(poll);
     }
 
     @Override protected void onStop() {
         stopped = true;
-        setViewfinderCommandsActive(false);
+        viewfinderStarted = false;
+        updateViewfinderCommandAvailability();
+        retireCameraPreviewRequest();
         if (nativeMapView != null) nativeMapView.cancelGesture();
         try {
             nativeSetMapRequested(false);
@@ -372,6 +375,7 @@ final class CompanionPresentation extends Presentation {
             try {
                 gameState = nativeState();
                 boolean mapOpen = tab == MAP_TAB && state(STATE_NATIVE_MAP);
+                if (!mapOpen) retireMapPreviewRequest();
                 boolean keepFrame = tab == MAP_TAB && gameState >= 0 && nativeMapFrameTime != 0 &&
                         now - nativeMapFrameTime < MAP_TIMEOUT_MS;
                 setNativeMapVisible(mapOpen || keepFrame);
@@ -390,6 +394,7 @@ final class CompanionPresentation extends Presentation {
                 }
             } catch (UnsatisfiedLinkError unavailable) {
                 gameState = -1;
+                retireMapPreviewRequest();
                 setNativeMapVisible(false);
                 updateMapInput(now);
                 if (tab == CAMERA_TAB) updateCameraPreview(now);
@@ -743,7 +748,7 @@ final class CompanionPresentation extends Presentation {
     private void setNativeMapVisible(boolean visible) {
         if (nativeMapVisible == visible) return;
         nativeMapVisible = visible;
-        nativeMapRequest = 0;
+        retireMapPreviewRequest();
         nativeMapFrameTime = 0;
         nativeMapFramePage = nativeMapFrameView = nativeMapFrameProjection = 0;
         mapInteractionUntil = 0;
@@ -753,6 +758,14 @@ final class CompanionPresentation extends Presentation {
         nativeMapStatus.setVisibility(View.VISIBLE);
         updateMapFrameState();
         updateMapHeader();
+    }
+
+    private void retireMapPreviewRequest() {
+        if (nativeMapRequest == 0) return;
+        nativeMapRequest = 0;
+        try {
+            nativeCancelMapPreviews();
+        } catch (UnsatisfiedLinkError ignored) { }
     }
 
     private void pollNativeMap(long now) {
@@ -767,7 +780,7 @@ final class CompanionPresentation extends Presentation {
         // Do not let a frame for a previous view hold up the capture for this one.
         if (nativeMapRequest != 0 &&
                 (nativeMapRequestMode != currentMode || now - nativeMapRequestTime >= 1000))
-            nativeMapRequest = 0;
+            retireMapPreviewRequest();
         if (nativeMapLoading) return;
         if (nativeMapRequest == 0) {
             if (waitForIdleWorldCapture(now, currentMode)) return;
@@ -1047,8 +1060,6 @@ final class CompanionPresentation extends Presentation {
 
     private void showPage(int index) {
         if (index == tab) return;
-        if (tab == CAMERA_TAB || index == CAMERA_TAB)
-            setViewfinderCommandsActive(index == CAMERA_TAB && !stopped);
         if (index != MAP_TAB) {
             objectiveUntil = 0;
             mapWaypointRequest = 0;
@@ -1057,11 +1068,12 @@ final class CompanionPresentation extends Presentation {
             setNativeMapVisible(false);
         }
         if (index != CAMERA_TAB) {
-            cameraRequest = 0;
+            retireCameraPreviewRequest();
             cameraFrameTime = 0;
             nextCameraFrame = 0;
         }
         tab = index;
+        updateViewfinderCommandAvailability();
         nextJournalSample = 0;
         try {
             nativeSetMapRequested(tab == MAP_TAB && !stopped);
@@ -1209,7 +1221,7 @@ final class CompanionPresentation extends Presentation {
         JSONObject previous = journal;
         journal = sample;
         journalPayload = data;
-        trackedMission = missionGroup(journal.optString("selectedMission"));
+        trackedMission = CompanionUiState.canonicalMissionId(journal.optString("selectedMission"));
         updateJournalStatus();
         updateMapMission();
         updateHeaderGems();
@@ -1232,38 +1244,32 @@ final class CompanionPresentation extends Presentation {
         return false;
     }
 
-    private static String missionGroup(String code) {
-        Matcher match = MISSION_CODE.matcher(code);
-        return match.matches() ? match.group(1) + match.group(2) : "";
-    }
-
     private Set<String> readyMissions() {
         Set<String> ready = new LinkedHashSet<>();
-        ready.add(missionGroup(journal.optString("ReadyMissionName")));
+        ready.add(CompanionUiState.journalMissionId(journal.optString("ReadyMissionName")));
         JSONArray available = journal.optJSONArray("availableMissions");
         if (available != null) {
-            for (int i = 0; i < available.length(); i++) ready.add(missionGroup(available.optString(i)));
+            for (int i = 0; i < available.length(); i++)
+                ready.add(CompanionUiState.canonicalMissionId(available.optString(i)));
         }
         ready.remove("");
-        ready.remove(missionGroup(journal.optString("CurrentMissionName")));
+        ready.remove(CompanionUiState.journalMissionId(journal.optString("CurrentMissionName")));
         return ready;
     }
 
     private String missionKind(String code) {
-        Matcher match = MISSION_CODE.matcher(code);
-        if (!match.matches()) return "Mission";
-        switch (match.group(1)) {
-            case "sm": return "Side mission";
-            case "cm": return "Challenge mission";
-            case "ep": case "eps": return "Episode " + match.group(2);
-            default: return "Mission " + match.group(2);
-        }
+        if (CompanionUiState.canonicalMissionId(code).isEmpty()) return "Mission";
+        if (code.startsWith("sm")) return "Side mission";
+        if (code.startsWith("cm")) return "Challenge mission";
+        String number = code.substring(code.length() - 2);
+        return (code.startsWith("ep") ? "Episode " : "Mission ") + number;
     }
 
     private String missionLabel(String code) {
         if (missionText != null) {
             String title = missionText.optString(code);
-            if (title.isEmpty() && code.startsWith("eps")) title = missionText.optString("ep" + code.substring(3));
+            String alias = CompanionUiState.alternateMissionTitleId(code);
+            if (title.isEmpty() && !alias.isEmpty()) title = missionText.optString(alias);
             if (!title.isEmpty()) return title;
         }
         if (code.startsWith("sm") || code.startsWith("cm")) return missionKind(code) + " " + code.substring(2);
@@ -1271,7 +1277,7 @@ final class CompanionPresentation extends Presentation {
     }
 
     private void updateMapMission() {
-        String current = missionGroup(journal.optString("CurrentMissionName"));
+        String current = CompanionUiState.journalMissionId(journal.optString("CurrentMissionName"));
         String next = "";
         if (current.isEmpty() && trackedMission.isEmpty()) {
             Set<String> ready = readyMissions();
@@ -1325,7 +1331,7 @@ final class CompanionPresentation extends Presentation {
     }
 
     private void renderMissions() {
-        String current = missionGroup(journal.optString("CurrentMissionName"));
+        String current = CompanionUiState.journalMissionId(journal.optString("CurrentMissionName"));
         Set<String> ready = readyMissions();
         if (ready.isEmpty()) missionFilter = CompanionUiState.MissionFilter.ALL;
         if (!current.isEmpty()) {
@@ -1333,7 +1339,7 @@ final class CompanionPresentation extends Presentation {
             card.setPadding(dp(16), dp(12), dp(16), dp(12));
             card.setBackground(accentEdge(gradient(0xff342234, 0xff211b30), Gravity.LEFT, PINK, 3));
             String title = missionLabel(current);
-            boolean replay = !missionGroup(journal.optString("MissionReplay")).isEmpty();
+            boolean replay = !CompanionUiState.journalMissionId(journal.optString("MissionReplay")).isEmpty();
             String progress = replay ? "Replay in progress" : "In progress";
             card.addView(label(title.equals(missionKind(current)) ? progress :
                     missionKind(current) + " · " + progress, 13, GOLD));
@@ -1449,7 +1455,7 @@ final class CompanionPresentation extends Presentation {
     }
 
     private void requestMissionWaypoint(String mission, boolean clear) {
-        if (!canRequestMissionWaypoint()) return;
+        if (!canRequestMissionWaypoint() || CompanionUiState.canonicalMissionId(mission).isEmpty()) return;
         try {
             missionWaypointRequest = nativeRequestMissionWaypoint(mission, clear);
         } catch (UnsatisfiedLinkError unavailable) {
@@ -1719,7 +1725,7 @@ final class CompanionPresentation extends Presentation {
         cameraButton.setEnabled(ready);
         hideButton.setVisibility(camera ? View.VISIBLE : View.GONE);
         setText(hideButton, state(STATE_VIEWFINDER_HIDDEN) ? "Show viewfinder" : "Hide viewfinder");
-        hideButton.setEnabled(ready && camera);
+        hideButton.setEnabled(ready && camera && viewfinderCommandsArmed);
         captureButton.setEnabled(ready);
         rollButton.setEnabled(ready && camera);
     }
@@ -1736,15 +1742,27 @@ final class CompanionPresentation extends Presentation {
         updateCameraControls();
     }
 
-    private void setViewfinderCommandsActive(boolean active) {
-        if (!active) viewfinderRequest = 0;
+    void setActivityForeground(boolean foreground) {
+        activityForeground = foreground;
+        updateViewfinderCommandAvailability();
+    }
+
+    private void updateViewfinderCommandAvailability() {
+        boolean active = activityForeground && viewfinderStarted && !stopped && tab == CAMERA_TAB;
+        if (active == viewfinderCommandsArmed) return;
+        viewfinderCommandsArmed = active;
+        if (!active && viewfinderRequest != 0) {
+            viewfinderRequest = 0;
+            if (cameraStatus != null) setText(cameraStatus, "");
+        }
         try {
             nativeSetViewfinderCommandsActive(active);
         } catch (UnsatisfiedLinkError ignored) { }
+        updateCameraControls();
     }
 
     private void requestViewfinderCommand() {
-        if (stopped || tab != CAMERA_TAB || !state(STATE_CAMERA) ||
+        if (!viewfinderCommandsArmed || !state(STATE_CAMERA) ||
                 state(STATE_BUSY) || viewfinderRequest != 0) return;
         boolean hide = !state(STATE_VIEWFINDER_HIDDEN);
         try {
@@ -1778,7 +1796,7 @@ final class CompanionPresentation extends Presentation {
                 cameraFrameTime = 0;
             }
             if (gameState < 0) {
-                cameraRequest = 0;
+                retireCameraPreviewRequest();
                 nextCameraFrame = 0;
                 setText(cameraStatus, "");
             }
@@ -1787,10 +1805,18 @@ final class CompanionPresentation extends Presentation {
         }
     }
 
+    private void retireCameraPreviewRequest() {
+        if (cameraRequest == 0) return;
+        cameraRequest = 0;
+        try {
+            nativeCancelCameraPreviews();
+        } catch (UnsatisfiedLinkError ignored) { }
+    }
+
     private void pollCamera(long now) {
         if (cameraLoading) return;
         if (cameraRequest != 0 && now - cameraRequestTime >= MAP_TIMEOUT_MS) {
-            cameraRequest = 0;
+            retireCameraPreviewRequest();
             nextCameraFrame = now + CAMERA_INTERVAL_MS;
         }
         if (cameraRequest == 0) {

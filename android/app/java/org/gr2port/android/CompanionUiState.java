@@ -3,9 +3,16 @@
 
 package org.gr2port.android;
 
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
 final class CompanionUiState {
     // Keep a last frame briefly through a transition, but never act on an old image.
     static final long MAP_INPUT_MS = 500;
+    // The native marker registry and RequestMissionWaypoint use exact two-digit IDs.
+    private static final Pattern MISSION_ID = Pattern.compile("(?:eps|ep|sm|cm|dm)[0-9]{2}");
+    // Story seeds use _a for an episode start and _NNNNNm/_NNNNNs for scripted stages.
+    private static final Pattern STORY_STAGE = Pattern.compile("((?:eps|ep)[0-9]{2})_(?:a|[0-9]{5}[ms])");
 
     enum MissionFilter {
         ALL("All"), STORY("Story"), SIDE("Side"), CHALLENGE("Challenges"), OTHER("Other");
@@ -36,6 +43,21 @@ final class CompanionUiState {
     static String missionToShow(String current, String tracked, String ready) {
         if (!current.isEmpty()) return current;
         return !tracked.isEmpty() ? tracked : ready;
+    }
+
+    static String canonicalMissionId(String value) {
+        return value != null && MISSION_ID.matcher(value).matches() ? value : "";
+    }
+
+    static String journalMissionId(String value) {
+        String exact = canonicalMissionId(value);
+        if (!exact.isEmpty() || value == null) return exact;
+        Matcher stage = STORY_STAGE.matcher(value);
+        return stage.matches() ? stage.group(1) : "";
+    }
+
+    static String alternateMissionTitleId(String id) {
+        return canonicalMissionId(id).startsWith("eps") ? "ep" + id.substring(3) : "";
     }
 
     static boolean freshFrame(long frameTime, long now, long lifetime) {

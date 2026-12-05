@@ -239,6 +239,7 @@ public class CompanionIterationTest {
     public static class CancelDragRecorder extends ShadowDialog {
         static int calls;
         static int normalReleases;
+        static int mapPreviewCancellations, cameraPreviewCancellations;
         static int waypointResult;
         static long mapPage, mapView, tappedProjection;
         static boolean dragAccepted = true;
@@ -248,6 +249,8 @@ public class CompanionIterationTest {
             return true;
         }
         @Implementation protected static void nativeCancelMapDrag() { calls++; }
+        @Implementation protected static void nativeCancelMapPreviews() { mapPreviewCancellations++; }
+        @Implementation protected static void nativeCancelCameraPreviews() { cameraPreviewCancellations++; }
         @Implementation protected static int nativeMapWaypointResult(long request) {
             return waypointResult;
         }
@@ -268,6 +271,26 @@ public class CompanionIterationTest {
             if (!active) normalReleases++;
             return dragAccepted;
         }
+    }
+
+    @Test
+    @Config(shadows = CancelDragRecorder.class)
+    public void switchingPagesRetiresOnlyTheDepartingPreviewOwner() throws Exception {
+        int district = 32 | 64 | 2048;
+        openMap(district, 100L);
+        CancelDragRecorder.mapPreviewCancellations = 0;
+        CancelDragRecorder.cameraPreviewCancellations = 0;
+        set("nativeMapRequest", 31L);
+        page(3);
+        assertEquals(1, CancelDragRecorder.mapPreviewCancellations);
+        assertEquals(0, CancelDragRecorder.cameraPreviewCancellations);
+        assertEquals(0L, get("nativeMapRequest"));
+
+        set("cameraRequest", 32L);
+        page(0);
+        assertEquals(1, CancelDragRecorder.mapPreviewCancellations);
+        assertEquals(1, CancelDragRecorder.cameraPreviewCancellations);
+        assertEquals(0L, get("cameraRequest"));
     }
 
     @Test
@@ -891,6 +914,8 @@ public class CompanionIterationTest {
     @Test
     @Config(shadows = ViewfinderCommands.class)
     public void viewfinderWaitsForNativeConfirmationAndReportsFailure() throws Exception {
+        view.setActivityForeground(true);
+        view.onStart();
         page(3);
         set("gameState", 4);
         call("updateCameraControls", new Class<?>[0]);
@@ -922,6 +947,8 @@ public class CompanionIterationTest {
     @Test
     @Config(shadows = ViewfinderCommands.class)
     public void leavingCameraRetiresTheViewfinderRequest() throws Exception {
+        view.setActivityForeground(true);
+        view.onStart();
         page(3);
         set("gameState", 4);
         call("updateCameraControls", new Class<?>[0]);
@@ -939,6 +966,41 @@ public class CompanionIterationTest {
         view.onStop();
         assertFalse(ViewfinderCommands.active);
         view = null;
+    }
+
+    @Test
+    @Config(shadows = ViewfinderCommands.class)
+    public void activityPauseDisarmsViewfinderWithoutStoppingThePresentation() throws Exception {
+        view.onStop();
+        create(3);
+        view.onStart();
+        set("gameState", 4);
+        call("updateCameraControls", new Class<?>[0]);
+        Button control = (Button) get("hideButton");
+        assertFalse("Presentation created while Activity is paused must not arm commands",
+                ViewfinderCommands.active);
+        assertFalse(control.isEnabled());
+
+        view.setActivityForeground(true);
+        assertTrue(ViewfinderCommands.active);
+        assertSame(control, get("hideButton"));
+        assertTrue(control.isEnabled());
+        assertTrue(control.performClick());
+        assertNotEquals(0L, get("viewfinderRequest"));
+        view.setActivityForeground(false);
+        assertFalse(ViewfinderCommands.active);
+        assertEquals(0L, get("viewfinderRequest"));
+        assertEquals("", text("cameraStatus"));
+        assertFalse(control.isEnabled());
+
+        int before = ViewfinderCommands.polled;
+        ViewfinderCommands.result = 1;
+        view.setActivityForeground(true);
+        call("pollViewfinderCommand", new Class<?>[0]);
+        assertEquals("Late result from before pause must not reach the view",
+                before, ViewfinderCommands.polled);
+        assertSame(control, get("hideButton"));
+        assertTrue(control.isEnabled());
     }
 
     @Test public void delayedCameraFrameExpiresInTheUiQueueAndDoesNotSlowTheRetry() throws Exception {

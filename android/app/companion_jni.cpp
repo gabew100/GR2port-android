@@ -649,19 +649,40 @@ Java_org_gr2port_android_CompanionPresentation_nativeMissionWaypointResult(JNIEn
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_org_gr2port_android_CompanionPresentation_nativeRequestPreview(JNIEnv*, jclass) {
-    return Input::GameFunctions::HasObservedStyle() ? Gr2Port::Screenshot::RequestPreview() : 0;
+    using namespace Gr2Port::Screenshot;
+    return Input::GameFunctions::HasObservedStyle() ? RequestPreview(PreviewOwner::Camera) : 0;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_gr2port_android_CompanionPresentation_nativeCancelCameraPreviews(JNIEnv*, jclass) {
+    using namespace Gr2Port::Screenshot;
+    CancelPreview(PreviewOwner::Camera);
+}
+
+namespace {
+void CancelMapPreviews() {
+    using namespace Gr2Port::Screenshot;
+    CancelPreview(PreviewOwner::CompanionMap);
+    CancelPreview(PreviewOwner::PauseMap);
+}
+} // namespace
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_gr2port_android_CompanionPresentation_nativeCancelMapPreviews(JNIEnv*, jclass) {
+    CancelMapPreviews();
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_org_gr2port_android_CompanionPresentation_nativeSetMapRequested(JNIEnv*, jclass, jboolean requested) {
     Gr2Port::PlayerControl::SetCompanionMapRequested(requested);
-    if (!requested) Gr2Port::Screenshot::CancelQueuedMapPreview();
+    if (!requested) CancelMapPreviews();
 }
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_org_gr2port_android_CompanionPresentation_nativeRequestMapFrame(JNIEnv*, jclass) {
-    if (Gr2Port::PlayerControl::CompanionMapOpen()) return Gr2Port::Screenshot::RequestMapPreview();
-    return Gr2Port::PlayerControl::NativeMapOpen() ? Gr2Port::Screenshot::RequestPreview() : 0;
+    using namespace Gr2Port::Screenshot;
+    if (Gr2Port::PlayerControl::CompanionMapOpen()) return RequestPreview(PreviewOwner::CompanionMap);
+    return Gr2Port::PlayerControl::NativeMapOpen() ? RequestPreview(PreviewOwner::PauseMap) : 0;
 }
 
 namespace {
@@ -707,7 +728,9 @@ bool IsCurrentMapPreview(const Gr2Port::Screenshot::Preview& frame) {
 extern "C" JNIEXPORT jobject JNICALL
 Java_org_gr2port_android_CompanionPresentation_nativeMapFrame(JNIEnv* env, jclass presentation,
                                                                jlong request, jlongArray stamp) {
-    auto frame = Gr2Port::Screenshot::TakePreview(static_cast<u64>(request));
+    using namespace Gr2Port::Screenshot;
+    auto frame = TakePreview(PreviewOwner::CompanionMap, static_cast<u64>(request));
+    if (!frame) frame = TakePreview(PreviewOwner::PauseMap, static_cast<u64>(request));
     if (!frame || !IsCurrentMapPreview(*frame)) return nullptr;
     if (frame->companion_map_stamp) {
         if (!stamp || env->GetArrayLength(stamp) != 4) return nullptr;
@@ -733,7 +756,8 @@ Java_org_gr2port_android_CompanionPresentation_nativeMapFrameIsCurrent(JNIEnv*, 
 extern "C" JNIEXPORT jobject JNICALL
 Java_org_gr2port_android_CompanionPresentation_nativePreview(JNIEnv* env, jclass presentation,
                                                               jlong request) {
-    auto frame = Gr2Port::Screenshot::TakePreview(static_cast<u64>(request));
+    using namespace Gr2Port::Screenshot;
+    auto frame = TakePreview(PreviewOwner::Camera, static_cast<u64>(request));
     return frame ? PreviewBitmap(env, presentation, *frame) : nullptr;
 }
 

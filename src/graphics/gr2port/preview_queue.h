@@ -1,0 +1,118 @@
+// SPDX-FileCopyrightText: Copyright 2026 GR2port
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <mutex>
+#include <optional>
+#include <utility>
+
+namespace Gr2Port::Screenshot {
+
+enum class PreviewOwner { Camera, PauseMap, CompanionMap };
+
+namespace Detail {
+
+struct PreviewTicket {
+    PreviewOwner owner;
+    std::uint64_t id;
+};
+
+struct PreviewCopyPlan {
+    std::optional<PreviewTicket> preview;
+    bool save = false;
+};
+
+/// Latest-only, individually cancellable preview streams sharing one GPU readback slot.
+template <class PixelFrame>
+class PreviewQueue {
+public:
+    std::uint64_t Request(PreviewOwner owner) {
+        std::lock_guard lock(mutex);
+        const std::uint64_t id = ++sequence;
+        channels[Index(owner)] = {.latest = id, .pending = id, .ready = std::nullopt};
+        return id;
+    }
+
+    void Cancel(PreviewOwner owner) {
+        std::lock_guard lock(mutex);
+        channels[Index(owner)] = {};
+    }
+
+    bool HasPending(PreviewOwner owner) {
+        std::lock_guard lock(mutex);
+        return channels[Index(owner)].pending != 0;
+    }
+
+    PreviewCopyPlan Plan(bool picture_available, bool companion_available, bool save_pending) {
+        std::lock_guard lock(mutex);
+        const bool can_save = picture_available && save_pending;
+        // A dedicated map copy and a saved picture cannot share a slot. In the presence
+        // of both, let a map go first, then guarantee a slot for the save next time.
+        const bool defer_map = can_save && last_copy_was_companion;
+        PreviewCopyPlan result;
+        for (std::size_t step = 0; step < channels.size(); ++step) {
+            const std::size_t index = (next_owner + step) % channels.size();
+            const auto owner = static_cast<PreviewOwner>(index);
+            const bool companion = owner == PreviewOwner::CompanionMap;
+            if (channels[index].pending &&
+                (companion ? companion_available && !defer_map : picture_available)) {
+                result.preview = PreviewTicket{owner, std::exchange(channels[index].pending, 0)};
+                next_owner = (index + 1) % channels.size();
+                break;
+            }
+        }
+        const bool copy_map = result.preview && result.preview->owner == PreviewOwner::CompanionMap;
+        result.save = can_save && !copy_map;
+        if (result.preview || result.save)
+            last_copy_was_companion = copy_map;
+        return result;
+    }
+
+    bool IsCurrent(PreviewTicket ticket) {
+        std::lock_guard lock(mutex);
+        return IsCurrentLocked(ticket);
+    }
+
+    bool Publish(PreviewTicket ticket, PixelFrame frame) {
+        std::lock_guard lock(mutex);
+        if (!IsCurrentLocked(ticket))
+            return false;
+        channels[Index(ticket.owner)].ready = std::move(frame);
+        return true;
+    }
+
+    std::optional<PixelFrame> Take(PreviewOwner owner, std::uint64_t id) {
+        std::lock_guard lock(mutex);
+        if (!IsCurrentLocked({owner, id}))
+            return std::nullopt;
+        return std::exchange(channels[Index(owner)].ready, std::nullopt);
+    }
+
+private:
+    struct Channel {
+        std::uint64_t latest = 0;
+        std::uint64_t pending = 0;
+        std::optional<PixelFrame> ready;
+    };
+
+    static constexpr std::size_t Index(PreviewOwner owner) {
+        return static_cast<std::size_t>(owner);
+    }
+
+    bool IsCurrentLocked(PreviewTicket ticket) const {
+        return ticket.id && channels[Index(ticket.owner)].latest == ticket.id;
+    }
+
+    std::mutex mutex;
+    std::array<Channel, Index(PreviewOwner::CompanionMap) + 1> channels{};
+    std::uint64_t sequence = 0;
+    std::size_t next_owner = 0;
+    bool last_copy_was_companion = false;
+};
+
+} // namespace Detail
+} // namespace Gr2Port::Screenshot
