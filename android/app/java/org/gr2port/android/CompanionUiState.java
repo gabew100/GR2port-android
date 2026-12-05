@@ -7,6 +7,26 @@ final class CompanionUiState {
     // Keep a last frame briefly through a transition, but never act on an old image.
     static final long MAP_INPUT_MS = 500;
 
+    enum MissionFilter {
+        ALL("All"), STORY("Story"), SIDE("Side"), CHALLENGE("Challenges"), OTHER("Other");
+
+        final String label;
+        MissionFilter(String label) {
+            this.label = label;
+        }
+
+        boolean includes(String mission) {
+            return this == ALL || this == category(mission);
+        }
+
+        static MissionFilter category(String mission) {
+            if (mission.startsWith("ep")) return STORY;
+            if (mission.startsWith("sm")) return SIDE;
+            if (mission.startsWith("cm")) return CHALLENGE;
+            return OTHER;
+        }
+    }
+
     private CompanionUiState() { }
 
     static int clampTab(int selection, int count) {

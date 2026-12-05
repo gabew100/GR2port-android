@@ -25,6 +25,13 @@ public final class CompanionUiStateTest {
                 "ready mission is the second fallback");
         check(CompanionUiState.missionToShow("", "", "").isEmpty(), "no mission");
 
+        check(CompanionUiState.MissionFilter.ALL.includes("cm01"), "all includes challenges");
+        check(CompanionUiState.MissionFilter.STORY.includes("eps20"), "story includes special episodes");
+        check(CompanionUiState.MissionFilter.SIDE.includes("sm01"), "side mission category");
+        check(!CompanionUiState.MissionFilter.SIDE.includes("ep04"), "side excludes story");
+        check(CompanionUiState.MissionFilter.CHALLENGE.includes("cm01"), "challenge category");
+        check(CompanionUiState.MissionFilter.OTHER.includes("dm01"), "standalone mission category");
+
         long timeout = CompanionUiState.MAP_INPUT_MS;
         check(!CompanionUiState.freshFrame(0, 100, timeout), "missing frame");
         check(!CompanionUiState.freshFrame(201, 200, timeout), "future frame is invalid");

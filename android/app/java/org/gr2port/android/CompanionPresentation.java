@@ -45,6 +45,7 @@ import android.widget.TextView;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.EnumSet;
 import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Set;
@@ -153,6 +154,7 @@ final class CompanionPresentation extends Presentation {
     private JSONObject journal = new JSONObject();
     private String journalPayload = "{}";
     private boolean journalLive;
+    private CompanionUiState.MissionFilter missionFilter = CompanionUiState.MissionFilter.ALL;
     private String trackedMission = "";
     private String missionWaypointMessage = "";
     private long missionWaypointRequest, missionWaypointUntil, missionWaypointNoticeUntil;
@@ -1073,6 +1075,7 @@ final class CompanionPresentation extends Presentation {
     private void renderMissions() {
         String current = missionGroup(journal.optString("CurrentMissionName"));
         Set<String> ready = readyMissions();
+        if (ready.isEmpty()) missionFilter = CompanionUiState.MissionFilter.ALL;
         if (!missionWaypointMessage.isEmpty()) {
             TextView message = label(missionWaypointMessage, 14, GOLD);
             message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -1105,7 +1108,7 @@ final class CompanionPresentation extends Presentation {
             append(liveJournal, card, 14);
         }
         boolean selectedOutsideList = !trackedMission.isEmpty() && !trackedMission.equals(current) &&
-                !ready.contains(trackedMission);
+                (!ready.contains(trackedMission) || !missionFilter.includes(trackedMission));
         if (selectedOutsideList) {
             TextView title = label("Tracked mission", 13, GOLD);
             title.setTypeface(MEDIUM);
@@ -1125,8 +1128,43 @@ final class CompanionPresentation extends Presentation {
         TextView title = label("Ready to start", 13, GOLD);
         title.setTypeface(MEDIUM);
         append(liveJournal, title, 14);
+        renderMissionFilters(ready);
         rule(liveJournal);
-        for (String id : ready) appendReadyMission(id);
+        boolean shown = false;
+        for (String id : ready) {
+            if (!missionFilter.includes(id)) continue;
+            appendReadyMission(id);
+            shown = true;
+        }
+        if (!shown) append(liveJournal, label("No ready missions in this filter", 14, MUTED), 10);
+    }
+
+    private void renderMissionFilters(Set<String> ready) {
+        var all = CompanionUiState.MissionFilter.ALL;
+        var categories = EnumSet.noneOf(CompanionUiState.MissionFilter.class);
+        for (String id : ready) categories.add(CompanionUiState.MissionFilter.category(id));
+        if (categories.size() < 2 && missionFilter == all) return;
+        categories.add(all);
+        categories.add(missionFilter);
+        final int columns = compact() ? 3 : 5;
+        LinearLayout row = null;
+        int count = 0;
+        for (var filter : categories) {
+            if (count++ % columns == 0) {
+                row = horizontal();
+                append(liveJournal, row, 4);
+            }
+            Button control = button(filter.label, () -> {
+                if (missionFilter != filter) {
+                    missionFilter = filter;
+                    renderLiveJournal();
+                }
+            });
+            styleButton(control, filter == missionFilter);
+            control.setSelected(filter == missionFilter);
+            control.setContentDescription("Filter ready missions: " + filter.label);
+            row.addView(control, weight());
+        }
     }
 
     private void appendReadyMission(String id) {

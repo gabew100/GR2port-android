@@ -7,6 +7,7 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.hardware.display.DisplayManager;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.TextView;
@@ -87,6 +88,33 @@ public class CompanionIterationTest {
         assertEquals("Last recorded mission", text("mapContext"));
         assertEquals(View.GONE, ((View) get("mapObjective")).getVisibility());
         assertFalse(((Button) get("missionObjectiveButton")).isEnabled());
+    }
+
+    private static View labeled(View root, String description) {
+        if (description.contentEquals(root.getContentDescription() == null ? "" :
+                root.getContentDescription())) return root;
+        if (root instanceof ViewGroup) {
+            ViewGroup children = (ViewGroup) root;
+            for (int i = 0; i < children.getChildCount(); i++) {
+                View found = labeled(children.getChildAt(i), description);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    @Test public void missionFilterKeepsTrackedWaypointWithinReach() throws Exception {
+        journal("1{\"CurrentMissionName\":\"ep04\",\"selectedMission\":\"sm01\","
+                + "\"availableMissions\":[\"sm01\",\"ep05\",\"cm03\"]}");
+        page(1);
+        View body = (View) get("body");
+        assertNotNull(labeled(body, "Set waypoint Challenge mission 03"));
+        View filter = labeled(body, "Filter ready missions: Story");
+        assertNotNull(filter);
+        assertTrue(filter.performClick());
+        assertNull(labeled(body, "Set waypoint Challenge mission 03"));
+        assertNotNull(labeled(body, "Set waypoint Episode 05"));
+        assertNotNull(labeled(body, "Clear waypoint Side mission 01"));
     }
 
     @Test public void unknownAreaDoesNotReuseOldLocation() throws Exception {
