@@ -573,6 +573,7 @@ Java_org_gr2port_android_CompanionPresentation_nativeRequestPreview(JNIEnv*, jcl
 extern "C" JNIEXPORT void JNICALL
 Java_org_gr2port_android_CompanionPresentation_nativeSetMapRequested(JNIEnv*, jclass, jboolean requested) {
     Gr2Port::PlayerControl::SetCompanionMapRequested(requested);
+    if (!requested) Gr2Port::Screenshot::CancelQueuedMapPreview();
 }
 
 extern "C" JNIEXPORT jlong JNICALL

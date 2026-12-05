@@ -161,6 +161,10 @@ u64 RequestMapPreview() {
     return id;
 }
 
+void CancelQueuedMapPreview() {
+    g_map_requested.store(0);
+}
+
 bool WantsMapPreview() {
     return g_slot == NoSlot && g_map_requested.load() != 0;
 }

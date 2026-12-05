@@ -33,6 +33,8 @@ struct Preview {
 // Requests a single readback without saving a screenshot or playing a sound.
 u64 RequestPreview();
 u64 RequestMapPreview();
+/// Drop a queued map-only readback. A copy already submitted to the GPU can still finish.
+void CancelQueuedMapPreview();
 /// Render thread before recording UI. A request arriving later is picked up on the next frame.
 bool WantsMapPreview();
 std::optional<Preview> TakePreview(u64 request);
