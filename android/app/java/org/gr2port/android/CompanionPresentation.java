@@ -155,7 +155,7 @@ final class CompanionPresentation extends Presentation {
     private boolean journalLive;
     private String trackedMission = "";
     private String missionWaypointMessage = "";
-    private long missionWaypointRequest, missionWaypointUntil;
+    private long missionWaypointRequest, missionWaypointUntil, missionWaypointNoticeUntil;
     private boolean clearingMissionWaypoint;
     private boolean powerUp;
     private int selectedTalisman, selectedUpgrade;
@@ -371,7 +371,11 @@ final class CompanionPresentation extends Presentation {
                 if (tab == CAMERA_TAB) updateCameraPreview(now);
                 updateMetrics(null);
             }
-            if (previousState != gameState) updateState();
+            if (previousState != gameState) {
+                updateState();
+                if (tab == MISSIONS_TAB && (previousState < 0) != (gameState < 0))
+                    renderLiveJournal();
+            }
             handler.postDelayed(this, nativeMapVisible || missionWaypointRequest != 0 ? 16 : 125);
         }
     };
@@ -1024,24 +1028,22 @@ final class CompanionPresentation extends Presentation {
 
     private void updateMapMission() {
         String current = missionGroup(journal.optString("CurrentMissionName"));
-        String selected = trackedMission.isEmpty() ? current : trackedMission;
+        String next = "";
+        if (current.isEmpty() && trackedMission.isEmpty()) {
+            Set<String> ready = readyMissions();
+            if (!ready.isEmpty()) next = ready.iterator().next();
+        }
+        String selected = CompanionUiState.missionToShow(current, trackedMission, next);
         boolean reported = journal.has("CurrentMissionName") || journal.has("ReadyMissionName") ||
                 journal.has("availableMissions");
-        String context = "";
-        if (!selected.isEmpty()) {
-            context = !trackedMission.isEmpty() ? "Tracked mission" : "Mission in progress";
-        } else {
-            Set<String> ready = readyMissions();
-            if (!ready.isEmpty()) {
-                selected = ready.iterator().next();
-                context = "Ready to start";
-            }
-        }
+        String context = !current.isEmpty() ? "Mission in progress" :
+                !trackedMission.isEmpty() ? "Tracked mission" :
+                !next.isEmpty() ? "Ready to start" : "";
         setText(mapContext, !selected.isEmpty() && !journalLive ? "Last recorded mission" : context);
         mapContext.setVisibility(mapContext.length() == 0 ? View.GONE : View.VISIBLE);
         setText(mapMission, !selected.isEmpty() ? missionLabel(selected) :
                 reported ? "No active mission" : "Waiting for mission data");
-        String objective = !current.isEmpty() && current.equals(selected) ? liveObjective() : "";
+        String objective = current.isEmpty() ? "" : liveObjective();
         setText(mapObjective, objective);
         mapObjective.setVisibility(objective.isEmpty() ? View.GONE : View.VISIBLE);
     }
@@ -1141,7 +1143,7 @@ final class CompanionPresentation extends Presentation {
         Button track = button(action, () -> requestMissionWaypoint(id, tracked));
         track.setContentDescription(action + " " + name);
         track.setSelected(tracked);
-        track.setEnabled(missionWaypointRequest == 0);
+        track.setEnabled(journalLive && gameState >= 0 && missionWaypointRequest == 0);
         row.addView(track, spacedButton());
         append(liveJournal, row, 3);
         rule(liveJournal);
@@ -1156,7 +1158,9 @@ final class CompanionPresentation extends Presentation {
         }
         if (missionWaypointRequest == 0) {
             missionWaypointMessage = "Waypoint unavailable";
+            missionWaypointNoticeUntil = SystemClock.elapsedRealtime() + WAYPOINT_NOTICE_MS;
         } else {
+            missionWaypointNoticeUntil = 0;
             clearingMissionWaypoint = clear;
             missionWaypointUntil = SystemClock.elapsedRealtime() + MAP_TIMEOUT_MS;
             missionWaypointMessage = clear ? "Clearing waypoint…" : "Setting waypoint…";
@@ -1167,10 +1171,18 @@ final class CompanionPresentation extends Presentation {
     }
 
     private void pollMissionWaypoint(long now) {
-        if (missionWaypointRequest == 0) return;
+        if (missionWaypointRequest == 0) {
+            if (missionWaypointNoticeUntil != 0 && now >= missionWaypointNoticeUntil) {
+                missionWaypointMessage = "";
+                missionWaypointNoticeUntil = 0;
+                if (tab == MISSIONS_TAB) renderLiveJournal();
+            }
+            return;
+        }
         int result = nativeMissionWaypointResult(missionWaypointRequest);
         if (result == 0 && now < missionWaypointUntil) return;
         missionWaypointRequest = 0;
+        missionWaypointNoticeUntil = now + WAYPOINT_NOTICE_MS;
         if (result > 0) {
             missionWaypointMessage = clearingMissionWaypoint ? "Waypoint cleared" : "Waypoint set";
             nextJournalSample = 0;

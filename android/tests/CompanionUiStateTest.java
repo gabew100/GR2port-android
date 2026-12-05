@@ -17,6 +17,14 @@ public final class CompanionUiStateTest {
         check(CompanionUiState.clampTab(-1, 4) == 0, "uninitialized tab falls back to map");
         check(CompanionUiState.clampTab(4, 4) == 0, "unknown tab falls back to map");
 
+        check(CompanionUiState.missionToShow("ep04", "sm01", "ep05").equals("ep04"),
+                "a waypoint cannot replace the active mission objective");
+        check(CompanionUiState.missionToShow("", "sm01", "ep05").equals("sm01"),
+                "tracked mission is the first fallback");
+        check(CompanionUiState.missionToShow("", "", "ep05").equals("ep05"),
+                "ready mission is the second fallback");
+        check(CompanionUiState.missionToShow("", "", "").isEmpty(), "no mission");
+
         long timeout = CompanionUiState.MAP_INPUT_MS;
         check(!CompanionUiState.freshFrame(0, 100, timeout), "missing frame");
         check(!CompanionUiState.freshFrame(201, 200, timeout), "future frame is invalid");

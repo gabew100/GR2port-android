@@ -13,6 +13,11 @@ final class CompanionUiState {
         return selection >= 0 && selection < count ? selection : 0;
     }
 
+    static String missionToShow(String current, String tracked, String ready) {
+        if (!current.isEmpty()) return current;
+        return !tracked.isEmpty() ? tracked : ready;
+    }
+
     static boolean freshFrame(long frameTime, long now, long lifetime) {
         return frameTime > 0 && now >= frameTime && now - frameTime < lifetime;
     }
