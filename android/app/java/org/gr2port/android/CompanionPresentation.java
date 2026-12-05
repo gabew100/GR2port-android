@@ -155,6 +155,7 @@ final class CompanionPresentation extends Presentation {
     private JSONObject journal = new JSONObject();
     private String journalPayload = "{}";
     private boolean journalLive;
+    private int gameDataGeneration;
     private CompanionUiState.MissionFilter missionFilter = CompanionUiState.MissionFilter.ALL;
     private String trackedMission = "";
     private String missionWaypointMessage = "";
@@ -374,20 +375,35 @@ final class CompanionPresentation extends Presentation {
                 if (tab == CAMERA_TAB) updateCameraPreview(now);
                 updateMetrics(null);
             }
-            if (previousState != gameState) {
-                updateState();
-                if (tab == MISSIONS_TAB && (previousState < 0) != (gameState < 0))
-                    renderLiveJournal();
-            }
+            if (previousState != gameState) onGameStateChanged(previousState);
             handler.postDelayed(this, nativeMapVisible || missionWaypointRequest != 0 ? 16 : 125);
         }
     };
+
+    private void onGameStateChanged(int previousState) {
+        boolean connectionChanged = (previousState < 0) != (gameState < 0);
+        if (connectionChanged) {
+            gameDataGeneration++;
+            nextJournalSample = 0;
+            if (gameState < 0) {
+                objectiveUntil = 0;
+                missionWaypointRequest = 0;
+                missionWaypointNoticeUntil = 0;
+                missionWaypointMessage = "";
+                if (journalLive) updateJournal("0" + journalPayload);
+                updateMetrics(null);
+            }
+        }
+        updateState();
+        if (connectionChanged && tab == MISSIONS_TAB) renderLiveJournal();
+    }
 
     private void pollCompanionData(long now) {
         if (journalLoading || now < nextJournalSample) return;
         journalLoading = true;
         nextJournalSample = now + JOURNAL_INTERVAL_MS;
         boolean live = gameState >= 0;
+        int generation = gameDataGeneration;
         worker.execute(() -> {
             String journalData = null;
             String metricsData = null;
@@ -397,14 +413,22 @@ final class CompanionPresentation extends Presentation {
             } catch (UnsatisfiedLinkError ignored) { }
             String journalResult = journalData;
             String metricsResult = metricsData;
-            handler.post(() -> {
-                if (stopped) return;
-                journalLoading = false;
-                updateJournal(journalResult);
-                updateMetrics(gameState >= 0 ? metricsResult : null);
-            });
+            handler.post(() -> publishCompanionData(generation, journalResult, metricsResult));
         });
         if (live) loadPageAssets(now);
+    }
+
+    private void publishCompanionData(int generation, String journalResult, String metricsResult) {
+        if (stopped) return;
+        journalLoading = false;
+        if (generation != gameDataGeneration) return;
+        if (gameState < 0) {
+            if (journalResult != null && journalResult.length() > 1)
+                updateJournal("0" + journalResult.substring(1));
+        } else {
+            updateJournal(journalResult);
+        }
+        updateMetrics(gameState >= 0 ? metricsResult : null);
     }
 
     private boolean state(int flag) {

@@ -232,6 +232,44 @@ public class CompanionIterationTest {
         assertFalse(((Button) get("missionObjectiveButton")).isEnabled());
     }
 
+    @Test public void losingLiveGameInvalidatesMissionActionsAndInFlightSamples() throws Exception {
+        String live = "1{\"CurrentMissionName\":\"ep04\",\"ReadyMissionName\":\"sm01\","
+                + "\"missionObjective\":\"Find the next marker\"}";
+        page(1);
+        set("gameState", 0);
+        journal(live);
+        View root = (View) get("root");
+        assertTrue(labeled(root, "Set waypoint Side mission 01").isEnabled());
+        assertTrue(((Button) get("missionObjectiveButton")).isEnabled());
+        set("objectiveUntil", 1L);
+        set("missionWaypointRequest", 7L);
+        // Native game data is deliberately unavailable in this local presentation test.
+        ((Runnable) get("poll")).run();
+        assertEquals("Showing last recorded progress", text("journalStatus"));
+        assertEquals(View.GONE, ((View) get("mapObjective")).getVisibility());
+        assertFalse(labeled(root, "Set waypoint Side mission 01").isEnabled());
+        assertFalse(((Button) get("missionObjectiveButton")).isEnabled());
+        assertEquals(0L, get("objectiveUntil"));
+        assertEquals(0L, get("missionWaypointRequest"));
+
+        int oldGeneration = (int) get("gameDataGeneration") - 1;
+        call("publishCompanionData", new Class<?>[]{int.class, String.class, String.class},
+                get("gameDataGeneration"), "", null);
+        assertEquals("Showing last recorded progress", text("journalStatus"));
+        call("publishCompanionData", new Class<?>[]{int.class, String.class, String.class},
+                get("gameDataGeneration"), live, null);
+        assertFalse(((Button) get("missionObjectiveButton")).isEnabled());
+        set("gameState", 0);
+        call("onGameStateChanged", new Class<?>[]{int.class}, -1);
+        call("publishCompanionData", new Class<?>[]{int.class, String.class, String.class},
+                oldGeneration, live, null);
+        assertFalse(((Button) get("missionObjectiveButton")).isEnabled());
+        call("publishCompanionData", new Class<?>[]{int.class, String.class, String.class},
+                get("gameDataGeneration"), live, null);
+        assertTrue(((Button) get("missionObjectiveButton")).isEnabled());
+        assertTrue(labeled(root, "Set waypoint Side mission 01").isEnabled());
+    }
+
     private static View labeled(View root, String description) {
         if (description.contentEquals(root.getContentDescription() == null ? "" :
                 root.getContentDescription())) return root;
