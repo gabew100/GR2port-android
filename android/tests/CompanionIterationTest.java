@@ -357,6 +357,54 @@ public class CompanionIterationTest {
         assertNull(preview.getDrawable());
     }
 
+    @Test public void cameraDisconnectClearsStatusAndRequestsFreshFrameOnReconnect() throws Exception {
+        page(3);
+        set("gameState", 4);
+        call("updateCameraControls", new Class<?>[0]);
+        assertTrue(((Button) get("rollButton")).isEnabled());
+        Bitmap bitmap = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888);
+        set("cameraRequest", 10L);
+        publishCamera(10L, bitmap, 5_000L);
+        set("cameraRequest", 11L);
+        set("cameraLoading", true);
+        ((TextView) get("cameraStatus")).setText("Screenshot requested");
+        ImageView preview = (ImageView) get("cameraPreview");
+        assertNotNull(preview.getDrawable());
+
+        ((Runnable) get("poll")).run();
+        assertNull(preview.getDrawable());
+        assertEquals("Game view unavailable", text("cameraPreviewStatus"));
+        assertEquals("", text("cameraStatus"));
+        assertFalse(((Button) get("captureButton")).isEnabled());
+        assertFalse(((Button) get("rollButton")).isEnabled());
+        assertEquals(0L, get("nextCameraFrame"));
+
+        set("gameState", 4);
+        call("onGameStateChanged", new Class<?>[]{int.class}, -1);
+        call("updateCameraPreview", new Class<?>[]{long.class}, 5_100L);
+        assertEquals("Waiting for game view", text("cameraPreviewStatus"));
+        assertTrue(((Button) get("captureButton")).isEnabled());
+        publishCamera(11L, bitmap, 5_100L);
+        assertNull(preview.getDrawable());
+        set("cameraRequest", 12L);
+        publishCamera(12L, bitmap, 5_200L);
+        assertNotNull(preview.getDrawable());
+    }
+
+    @Test public void cameraActionsStayDisabledWhileTheGameIsBusy() throws Exception {
+        page(3);
+        set("gameState", 4 | 8 | 16);
+        call("updateCameraControls", new Class<?>[0]);
+        assertEquals("Show viewfinder", text("hideButton"));
+        for (String name : new String[]{"cameraButton", "hideButton", "captureButton", "rollButton"}) {
+            assertFalse(name + " should be disabled", ((Button) get(name)).isEnabled());
+        }
+        set("gameState", 4 | 8);
+        call("updateCameraControls", new Class<?>[0]);
+        assertTrue(((Button) get("captureButton")).isEnabled());
+        assertEquals("Show viewfinder", text("hideButton"));
+    }
+
     private void publishCamera(long request, Bitmap bitmap, long now) throws Exception {
         call("publishCameraFrame", new Class<?>[]{long.class, Bitmap.class, long.class},
                 request, bitmap, now);

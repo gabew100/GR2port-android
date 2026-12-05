@@ -10,6 +10,7 @@ Run `android/tests/run-companion-ui-tests.sh` with JDK 11 or newer for the logic
 The presentation suite checks the World map at 320 × 360 dp with an active waypoint: all five map controls must be visible, at least 48 dp tall, and inside the map without overlapping.
 It also checks 150% and 200% text at 480 × 420 dp with a live objective. Tabs and map controls remain usable; on the most constrained layout the gauges move off the map but remain available on the other tabs.
 The presentation suite simulates a live-data disconnect and reconnect. Recorded progress stays visible, pending map actions are dropped, and mission actions remain unavailable until a fresh sample arrives.
+Camera regression checks cover busy controls, expired previews, and reconnecting without showing a previous screenshot request or frame.
 
 Physical dual-screen checks on AYN Thor (Android 13), using a test installation and copied save:
 

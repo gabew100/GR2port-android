@@ -1525,7 +1525,11 @@ final class CompanionPresentation extends Presentation {
                 cameraPreview.setImageDrawable(null);
                 cameraFrameTime = 0;
             }
-            if (gameState < 0) cameraRequest = 0;
+            if (gameState < 0) {
+                cameraRequest = 0;
+                nextCameraFrame = 0;
+                setText(cameraStatus, "");
+            }
             setText(cameraPreviewStatus, gameState < 0 ? "Game view unavailable" : "Waiting for game view");
             cameraPreviewStatus.setVisibility(View.VISIBLE);
         }
