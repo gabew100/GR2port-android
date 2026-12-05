@@ -582,35 +582,47 @@ void PrepareNativeAspect(std::string_view app_version, std::string_view executab
     }
     const auto size = std::ranges::find(RenderSizes, game.render_size, &RenderSize::name);
     const u32 height = size == RenderSizes.end() ? 1080 : size->lines;
-    if (height != 720 && height != 1080) {
-        LOG_INFO(Loader, "GR2port: Display aspect is available at 720p and 1080p output");
-        return;
-    }
-    const u32 template_width = height * 7 / 3;
-    // Guest post-processing allocates quarter-width targets. Keep the width aligned to eight.
-    const auto scaled_width = u64{height} * static_cast<u32>(usable_width);
-    const auto alignment = u64{8} * static_cast<u32>(usable_height);
-    const u32 width = static_cast<u32>(
-        std::min<u64>(template_width, 8 * ((scaled_width + alignment / 2) / alignment)));
-    if (width <= height * 16 / 9) {
-        return;
-    }
+    const u32 original_width = size == RenderSizes.end() ? 1920 : size->columns;
 
     pugi::xml_document doc;
     const std::string_view xml = GameCheck::PatchXml();
     if (!doc.load_buffer(xml.data(), xml.size())) {
         return;
     }
-    const std::string name = fmt::format("Ultrawide 21:9 (7:3) {}x{}", template_width, height);
-    const auto patch = doc.child("Patch").find_child_by_attribute("Metadata", "Name", name.c_str());
-    if (std::string_view{patch.attribute("Category").value()} != NativeTemplate.category ||
-        std::string_view{patch.attribute("AppVer").value()} != "01.11" ||
-        std::string_view{patch.attribute("AppElf").value()} != "eboot.bin") {
+    // Use the existing ultrawide template for the selected height, including its authored
+    // width alignment and any memory allocation needed at higher resolutions.
+    const auto patch = doc.child("Patch").find_child([&](const pugi::xml_node& candidate) {
+        return std::string_view{candidate.name()} == "Metadata" &&
+               std::string_view{candidate.attribute("Category").value()} ==
+                   NativeTemplate.category &&
+               std::string_view{candidate.attribute("AppVer").value()} == app_version &&
+               std::string_view{candidate.attribute("AppElf").value()} == executable &&
+               IsChosenSize(candidate.attribute("Name").value(), NativeTemplate, game.render_size);
+    });
+    const std::string_view name = patch.attribute("Name").value();
+    constexpr std::string_view Prefix = "Ultrawide 21:9 (7:3) ";
+    if (!name.starts_with(Prefix)) {
+        return;
+    }
+    u32 template_width{};
+    const auto [separator, error] =
+        std::from_chars(name.data() + Prefix.size(), name.data() + name.size(), template_width);
+    if (error != std::errc{} || separator == name.data() + name.size() || *separator != 'x' ||
+        template_width <= original_width || template_width % 8 != 0 || template_width > 0xffff) {
         return;
     }
 
-    // The two 21:9 templates share their instructions and heap sizes. Substitute only their
-    // width fields. The projection's 16:9 exception literal and every height stay as authored.
+    // Guest post-processing allocates quarter-width targets. Keep the width aligned to eight.
+    const auto scaled_width = u64{height} * static_cast<u32>(usable_width);
+    const auto alignment = u64{8} * static_cast<u32>(usable_height);
+    const u32 width = static_cast<u32>(
+        std::min<u64>(template_width, 8 * ((scaled_width + alignment / 2) / alignment)));
+    if (width <= original_width) {
+        return;
+    }
+
+    // The supported 21:9 templates use the same layout for their width fields. Substitute
+    // only those fields; the projection's 16:9 exception literal and height stay as authored.
     struct Field {
         std::string from;
         std::string to;
@@ -652,7 +664,13 @@ void PrepareNativeAspect(std::string_view app_version, std::string_view executab
             return;
         }
     }
-    if (values.size() != 54 || std::ranges::any_of(fields, [](const Field& field) {
+    // The larger templates have one additional memory patch, kept verbatim.
+    constexpr u64 HeapSize = 0x0183e088;
+    const auto heap = values.find(HeapSize);
+    const bool has_heap = heap != values.end();
+    if ((has_heap && heap->second != "0000004001000000" && heap->second != "0000000002000000") ||
+        values.size() != (has_heap ? 55u : 54u) ||
+        std::ranges::any_of(fields, [](const Field& field) {
             return field.found != field.expected;
         })) {
         LOG_WARNING(Loader, "GR2port: Display aspect template changed, using 16:9");

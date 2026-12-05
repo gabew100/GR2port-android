@@ -1781,9 +1781,9 @@ std::string LauncherSettings(const std::filesystem::path& config, std::string_vi
                 if (aspect == GamePatches::Aspects.front().name) {
                     rows.back()["notice"] = "Uses the game's original framing.";
                 } else if (aspect == GamePatches::NativeAspect) {
-                    rows.back()["notice"] = "Shows more of the scene without stretching at 720p or "
-                                            "1080p (up to 21:9). Some cutscenes keep their black "
-                                            "bars. Requires restart.";
+                    rows.back()["notice"] = "Shows more of the scene without stretching (up to 21:9). "
+                                            "Higher resolutions may run slowly or exceed device memory. "
+                                            "Some cutscenes keep their black bars. Requires restart.";
                 } else {
                     rows.back()["notice"] = "Uses a fixed aspect ratio. Requires restart.";
                 }
