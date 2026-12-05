@@ -6,6 +6,7 @@ package org.gr2port.android;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.hardware.display.DisplayManager;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
@@ -73,6 +74,45 @@ public class CompanionIterationTest {
         call("updateMapInput", new Class<?>[]{long.class}, 600L);
         assertFalse(((Button) get("zoomInButton")).isEnabled());
         assertEquals("Map paused", text("nativeMapStatus"));
+    }
+
+    @Test public void switchingFromDistrictToWorldCancelsAnInFlightTouch() throws Exception {
+        int district = 32 | 64 | 2048;
+        int world = 32 | 64 | 256;
+        set("gameState", district);
+        set("nativeMapVisible", true);
+        set("nativeMapFrameMode", district);
+        set("nativeMapFrameTime", 100L);
+        View map = (View) get("nativeMapView");
+        map.layout(0, 0, 240, 180);
+        Method frame = map.getClass().getDeclaredMethod("showFrame", Bitmap.class);
+        frame.setAccessible(true);
+        Bitmap bitmap = Bitmap.createBitmap(200, 120, Bitmap.Config.ARGB_8888);
+        frame.invoke(map, bitmap);
+        call("updateMapInput", new Class<?>[]{long.class}, 150L);
+        assertTrue(touch(map, MotionEvent.ACTION_DOWN, 120, 90));
+
+        set("gameState", world);
+        call("updateMapInput", new Class<?>[]{long.class}, 160L);
+        assertFalse(((Button) get("zoomInButton")).isEnabled());
+        assertFalse(touch(map, MotionEvent.ACTION_MOVE, 145, 90));
+
+        set("nativeMapFrameMode", world);
+        set("nativeMapFrameTime", 170L);
+        frame.invoke(map, bitmap);
+        call("updateMapInput", new Class<?>[]{long.class}, 175L);
+        assertTrue(((Button) get("zoomInButton")).isEnabled());
+        // The old finger-up must not reach nativeMapTap, even over the new live frame.
+        assertTrue(touch(map, MotionEvent.ACTION_UP, 120, 90));
+    }
+
+    private static boolean touch(View view, int action, float x, float y) {
+        MotionEvent event = MotionEvent.obtain(1L, 2L, action, x, y, 0);
+        try {
+            return view.onTouchEvent(event);
+        } finally {
+            event.recycle();
+        }
     }
 
     @Test public void cachedObjectiveIsNotActionableAndLiveOneStaysOnMap() throws Exception {
