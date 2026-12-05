@@ -234,6 +234,7 @@ public class CompanionIterationTest {
         static int calls;
         static int normalReleases;
         static int waypointResult;
+        static boolean dragAccepted = true;
         static final java.util.List<Integer> actions = new java.util.ArrayList<>();
         @Implementation protected static boolean nativeAction(int action) {
             actions.add(action);
@@ -251,7 +252,30 @@ public class CompanionIterationTest {
         }
         @Implementation protected static boolean nativeMapDrag(float x, float y, boolean active) {
             if (!active) normalReleases++;
-            return true;
+            return dragAccepted;
+        }
+    }
+
+    @Test
+    @Config(shadows = CancelDragRecorder.class)
+    public void rejectedPanDoesNotBecomeADirectionInCompanionViews() throws Exception {
+        CancelDragRecorder.dragAccepted = false;
+        try {
+            for (int mode : new int[]{32 | 64 | 2048, 32 | 64 | 256, 32 | 64 | 1024}) {
+                CancelDragRecorder.actions.clear();
+                View map = openMap(mode, 100L, (mode & 1024) == 0);
+                assertTrue(touch(map, MotionEvent.ACTION_DOWN, 90, 100));
+                assertTrue(touch(map, MotionEvent.ACTION_MOVE, 145, 100));
+                assertTrue(touch(map, MotionEvent.ACTION_UP, 145, 100));
+                assertTrue("A rejected Companion pan must not navigate the game", CancelDragRecorder.actions.isEmpty());
+            }
+            View pauseMap = openMap(32, 160L);
+            assertTrue(touch(pauseMap, MotionEvent.ACTION_DOWN, 90, 100));
+            assertTrue(touch(pauseMap, MotionEvent.ACTION_MOVE, 145, 100));
+            assertTrue(touch(pauseMap, MotionEvent.ACTION_UP, 145, 100));
+            assertEquals("The ordinary pause map still needs digital navigation", 1, CancelDragRecorder.actions.size());
+        } finally {
+            CancelDragRecorder.dragAccepted = true;
         }
     }
 

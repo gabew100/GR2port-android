@@ -563,8 +563,8 @@ final class CompanionPresentation extends Presentation {
         if (controls || !hasFrame) nativeMapView.setCropHeader(state(STATE_COMPANION_MAP) && !world);
         nativeMapView.setImportantForAccessibility(controls
                 ? View.IMPORTANT_FOR_ACCESSIBILITY_YES : View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        String mapDescription = !controls ? null : world ? "World map. Choose a district."
-                : inMenu ? "Quick map menu."
+        String mapDescription = !controls ? null : inMenu ? "Quick map menu."
+                : world ? "World map. Drag to browse, then use Select to enter a district."
                 : state(STATE_DISTRICT_READY) ? "District map. Tap a marker to set a waypoint, drag to browse, or pinch to zoom."
                 : "Game map.";
         if (!TextUtils.equals(nativeMapView.getContentDescription(), mapDescription))
@@ -848,6 +848,7 @@ final class CompanionPresentation extends Presentation {
                 }
 
                 @Override public boolean onScale(ScaleGestureDetector detector) {
+                    if (state(STATE_MAP_MENU)) return false;
                     scale *= detector.getScaleFactor();
                     if ((scale > 1.12f || scale < .89f) &&
                             nativeAction(scale > 1 ? MAP_ZOOM_IN : MAP_ZOOM_OUT)) scale = 1;
@@ -984,8 +985,17 @@ final class CompanionPresentation extends Presentation {
                     float dx = event.getX() - lastX, dy = event.getY() - lastY;
                     if (!dragging && Math.hypot(dx, dy) < touchSlop) break;
                     moved = true;
-                    dragging = nativeMapDrag(dx / frameBounds.width(), dy / frameBounds.width(), true);
-                    if (!dragging) {
+                    if (state(STATE_COMPANION_MAP)) {
+                        // The dedicated map owns continuous panning. Rejection means its view
+                        // changed or cannot pan, not that the game should get a D-pad press.
+                        if (state(STATE_MAP_MENU) ||
+                                !nativeMapDrag(dx / frameBounds.width(), dy / frameBounds.width(), true)) {
+                            cancelGesture();
+                            break;
+                        }
+                        dragging = true;
+                    } else {
+                        // A regular pause map uses the game's digital navigation instead.
                         int direction = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? MAP_LEFT : MAP_RIGHT)
                                                                 : (dy > 0 ? MAP_UP : MAP_DOWN);
                         if (Math.max(Math.abs(dx), Math.abs(dy)) < dp(12) || !nativeAction(direction)) break;
