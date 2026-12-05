@@ -105,7 +105,7 @@ final class CompanionPresentation extends Presentation {
     private static native byte[][] nativeMenuArt();
     private static native boolean nativeAction(int action);
     private static native long nativeRequestPreview();
-    private static native byte[] nativePreview(long request);
+    private static native Bitmap nativePreview(long request);
     private static native void nativeSetMapRequested(boolean requested);
     private static native long nativeRequestMapFrame();
     private static native Bitmap nativeMapFrame(long request);
@@ -674,7 +674,7 @@ final class CompanionPresentation extends Presentation {
         });
     }
 
-    private static Bitmap makeMapBitmap(int width, int height, ByteBuffer pixels) {
+    private static Bitmap makePreviewBitmap(int width, int height, ByteBuffer pixels) {
         Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         bitmap.copyPixelsFromBuffer(pixels);
         return bitmap;
@@ -1470,8 +1470,7 @@ final class CompanionPresentation extends Presentation {
         frameWorker.execute(() -> {
             Bitmap bitmap = null;
             try {
-                byte[] png = nativePreview(request);
-                if (png != null) bitmap = BitmapFactory.decodeByteArray(png, 0, png.length);
+                bitmap = nativePreview(request);
             } catch (RuntimeException | UnsatisfiedLinkError ignored) { }
             Bitmap result = bitmap;
             handler.post(() -> {

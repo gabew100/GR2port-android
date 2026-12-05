@@ -576,48 +576,42 @@ Java_org_gr2port_android_CompanionPresentation_nativeRequestMapFrame(JNIEnv*, jc
     return Gr2Port::PlayerControl::NativeMapOpen() ? Gr2Port::Screenshot::RequestPreview() : 0;
 }
 
+namespace {
+
+jobject PreviewBitmap(JNIEnv* env, jclass presentation, Gr2Port::Screenshot::Preview& frame) {
+    const size_t count = frame.rgba.size();
+    if (!frame.width || !frame.height || count % 4 != 0 ||
+        count / 4 != u64{frame.width} * frame.height || count > 64 * 1024 * 1024) {
+        return nullptr;
+    }
+    for (size_t i = 3; i < count; i += 4) frame.rgba[i] = 255;
+    const auto make_bitmap = env->GetStaticMethodID(presentation, "makePreviewBitmap",
+        "(IILjava/nio/ByteBuffer;)Landroid/graphics/Bitmap;");
+    if (!make_bitmap) return nullptr;
+    // Java copies the pixels before this frame releases the backing storage.
+    const auto pixels = env->NewDirectByteBuffer(frame.rgba.data(), static_cast<jlong>(count));
+    return pixels ? env->CallStaticObjectMethod(presentation, make_bitmap,
+                                                static_cast<jint>(frame.width),
+                                                static_cast<jint>(frame.height), pixels)
+                  : nullptr;
+}
+
+} // namespace
+
 extern "C" JNIEXPORT jobject JNICALL
 Java_org_gr2port_android_CompanionPresentation_nativeMapFrame(JNIEnv* env, jclass presentation,
                                                                jlong request) {
     auto frame = Gr2Port::Screenshot::TakePreview(static_cast<u64>(request));
     if (!frame || (!Gr2Port::PlayerControl::CompanionMapOpen() &&
                    !Gr2Port::PlayerControl::NativeMapOpen())) return nullptr;
-    const size_t count = frame->rgba.size();
-    if (!frame->width || !frame->height || count != u64{frame->width} * frame->height * 4 ||
-        count > 64 * 1024 * 1024) return nullptr;
-    for (size_t i = 3; i < count; i += 4) frame->rgba[i] = 255;
-    const auto make_bitmap = env->GetStaticMethodID(presentation, "makeMapBitmap",
-        "(IILjava/nio/ByteBuffer;)Landroid/graphics/Bitmap;");
-    if (!make_bitmap) return nullptr;
-    // Java copies the pixels before this frame releases the backing storage.
-    const auto pixels = env->NewDirectByteBuffer(frame->rgba.data(), static_cast<jlong>(count));
-    return pixels ? env->CallStaticObjectMethod(presentation, make_bitmap,
-                                                static_cast<jint>(frame->width),
-                                                static_cast<jint>(frame->height), pixels)
-                  : nullptr;
+    return PreviewBitmap(env, presentation, *frame);
 }
 
-extern "C" JNIEXPORT jbyteArray JNICALL
-Java_org_gr2port_android_CompanionPresentation_nativePreview(JNIEnv* env, jclass, jlong request) {
+extern "C" JNIEXPORT jobject JNICALL
+Java_org_gr2port_android_CompanionPresentation_nativePreview(JNIEnv* env, jclass presentation,
+                                                              jlong request) {
     auto frame = Gr2Port::Screenshot::TakePreview(static_cast<u64>(request));
-    if (!frame) return nullptr;
-    for (size_t i = 3; i < frame->rgba.size(); i += 4) {
-        frame->rgba[i] = 255;
-    }
-    std::vector<u8> png;
-    stbi_write_png_to_func(
-        [](void* context, void* data, int size) {
-            auto& output = *static_cast<std::vector<u8>*>(context);
-            auto* bytes = static_cast<const u8*>(data);
-            output.insert(output.end(), bytes, bytes + size);
-        },
-        &png, static_cast<int>(frame->width), static_cast<int>(frame->height), 4,
-        frame->rgba.data(), static_cast<int>(frame->width * 4));
-    if (png.empty()) return nullptr;
-    auto data = env->NewByteArray(static_cast<jsize>(png.size()));
-    if (data) env->SetByteArrayRegion(data, 0, static_cast<jsize>(png.size()),
-                                    reinterpret_cast<const jbyte*>(png.data()));
-    return data;
+    return frame ? PreviewBitmap(env, presentation, *frame) : nullptr;
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL

@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# SPDX-FileCopyrightText: 2026 GR2port Android contributors
+# SPDX-License-Identifier: GPL-2.0-or-later
+set -eo pipefail
+cd -- "$(dirname -- "$0")/../.."
+if [[ -z "$ANDROID_JAR" || -z "$ROBOLECTRIC_CLASSPATH" ]]; then
+    echo "Set ANDROID_JAR and ROBOLECTRIC_CLASSPATH (Robolectric 4.14.1 and JUnit 4)." >&2
+    exit 2
+fi
+build=$(mktemp -d)
+trap 'rm -rf -- "$build"' EXIT
+javac -encoding UTF-8 -cp "$ANDROID_JAR:$ROBOLECTRIC_CLASSPATH" -d "$build" \
+    android/app/java/org/gr2port/android/CompanionPresentation.java \
+    android/app/java/org/gr2port/android/CompanionUiState.java \
+    android/tests/CompanionIterationTest.java
+java -cp "$build:$ROBOLECTRIC_CLASSPATH:$ANDROID_JAR" \
+    org.junit.runner.JUnitCore org.gr2port.android.CompanionIterationTest

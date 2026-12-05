@@ -1,0 +1,16 @@
+<!--
+SPDX-FileCopyrightText: 2026 GR2port Android contributors
+SPDX-License-Identifier: GPL-2.0-or-later
+-->
+
+# Companion regression checks
+
+Run `android/tests/run-companion-ui-tests.sh` with JDK 11 or newer for the logic checks. To exercise the Android views without a device, set `ANDROID_JAR` to an Android SDK platform jar and `ROBOLECTRIC_CLASSPATH` to the Robolectric 4.14.1 and JUnit 4 dependencies (including the AndroidX test classes). Run `android/tests/run-companion-presentation-tests.sh` with JDK 17 or newer. Use Robolectric's normal dependency resolution for its Android SDK simulations, or point it at a local cache via `JAVA_TOOL_OPTIONS`.
+
+Physical dual-screen checks on AYN Thor (Android 13), using a test installation and copied save:
+
+1. Start gameplay and check the district map, gauges, and objective on the lower display. Tap a marker and clear its waypoint. Drag and pinch, then switch tabs mid-gesture and return; no movement should persist.
+2. Open World and Quick menu, then return to District. Interact immediately after each change: only the currently visible map frame should accept input. Enter and leave the regular pause map; its controller behavior and tutorial must stay intact.
+3. Track a different ready mission while one is active. The map should still show the current objective; the selected waypoint remains visible under Missions.
+4. Switch to Camera and check the live preview, controls, and screenshot action. Suspend/resume or disconnect the lower screen; the last tab should reopen, and a missing live view should not leave behind an apparently usable old picture.
+5. Compare equivalent gameplay with the Companion enabled and disabled before drawing any FPS or battery conclusions.

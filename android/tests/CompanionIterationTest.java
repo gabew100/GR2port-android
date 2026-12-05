@@ -1,0 +1,117 @@
+// SPDX-FileCopyrightText: 2026 GR2port Android contributors
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+package org.gr2port.android;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.hardware.display.DisplayManager;
+import android.view.View;
+import android.widget.Button;
+import android.widget.ImageView;
+import android.widget.TextView;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.nio.ByteBuffer;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
+
+import static org.junit.Assert.*;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 33, manifest = Config.NONE, qualifiers = "w620dp-h540dp")
+public class CompanionIterationTest {
+    private CompanionPresentation view;
+    @Before public void create() { create(0); }
+    private void create(int tab) {
+        Context app = RuntimeEnvironment.getApplication();
+        DisplayManager manager = app.getSystemService(DisplayManager.class);
+        view = new CompanionPresentation(app, manager.getDisplay(0), tab);
+        view.onCreate(null);
+    }
+    @After public void stop() { if (view != null) view.onStop(); }
+    private Field field(String name) throws Exception {
+        Field f = CompanionPresentation.class.getDeclaredField(name);
+        f.setAccessible(true);
+        return f;
+    }
+    private Object get(String name) throws Exception { return field(name).get(view); }
+    private void set(String name, Object data) throws Exception { field(name).set(view, data); }
+    private Object call(String name, Class<?>[] types, Object... args) throws Exception {
+        Method m = CompanionPresentation.class.getDeclaredMethod(name, types);
+        m.setAccessible(true);
+        return m.invoke(view, args);
+    }
+    private void page(int tab) throws Exception { call("showPage", new Class<?>[]{int.class}, tab); }
+    private void journal(String json) throws Exception { call("updateJournal", new Class<?>[]{String.class}, json); }
+    private void metrics(String json) throws Exception { call("updateMetrics", new Class<?>[]{String.class}, json); }
+    private String text(String name) throws Exception { return ((TextView) get(name)).getText().toString(); }
+
+    @Test public void savedTabOpensAndReselectDoesNotResetPage() throws Exception {
+        view.onStop();
+        create(3);
+        assertEquals(3, view.selectedTab());
+        ImageView preview = (ImageView) get("cameraPreview");
+        assertNotNull(preview);
+        page(3);
+        assertSame(preview, get("cameraPreview"));
+    }
+
+    @Test public void liveMapFrameLosesInputWhenStale() throws Exception {
+        set("gameState", 32 | 64 | 2048);
+        set("nativeMapVisible", true);
+        set("nativeMapFrameMode", 32 | 64 | 2048);
+        set("nativeMapFrameTime", 100L);
+        call("updateMapInput", new Class<?>[]{long.class}, 199L);
+        assertTrue(((Button) get("zoomInButton")).isEnabled());
+        call("updateMapInput", new Class<?>[]{long.class}, 600L);
+        assertFalse(((Button) get("zoomInButton")).isEnabled());
+        assertEquals("Map paused", text("nativeMapStatus"));
+    }
+
+    @Test public void cachedObjectiveIsNotActionableAndLiveOneStaysOnMap() throws Exception {
+        set("gameState", 0);
+        String source = "{\"CurrentMissionName\":\"ep04\",\"selectedMission\":\"sm01\","
+                + "\"missionObjective\":\"Find the next marker\"}";
+        journal("1"+source);
+        assertEquals("Mission in progress", text("mapContext"));
+        assertEquals("Find the next marker", text("mapObjective"));
+        page(1);
+        assertTrue(((Button) get("missionObjectiveButton")).isEnabled());
+        journal("0"+source);
+        assertEquals("Last recorded mission", text("mapContext"));
+        assertEquals(View.GONE, ((View) get("mapObjective")).getVisibility());
+        assertFalse(((Button) get("missionObjectiveButton")).isEnabled());
+    }
+
+    @Test public void unknownAreaDoesNotReuseOldLocation() throws Exception {
+        metrics("{\"area\":\"cc_a_root\",\"values\":[70,100,100,50,100,100]}");
+        assertEquals("Auldnoir", text("areaStatus"));
+        metrics("{\"area\":\"\",\"values\":[]}");
+        assertEquals("Map", text("areaStatus"));
+    }
+
+    @Test public void cameraDropsOldPictureAndAcceptsDirectBitmap() throws Exception {
+        page(3);
+        set("gameState", 0);
+        ByteBuffer pixels = ByteBuffer.allocateDirect(16);
+        pixels.put(new byte[]{(byte)255, 0, 0, (byte)255, 0, (byte)255, 0, (byte)255,
+                               0, 0, (byte)255, (byte)255, 0, 0, 0, (byte)255});
+        pixels.rewind();
+        Bitmap b = (Bitmap) call("makePreviewBitmap",
+                new Class<?>[]{int.class, int.class, ByteBuffer.class}, 2, 2, pixels);
+        assertEquals(2, b.getWidth());
+        assertEquals(2, b.getHeight());
+        ImageView preview = (ImageView) get("cameraPreview");
+        preview.setImageBitmap(b);
+        set("cameraFrameTime", 100L);
+        call("updateCameraPreview", new Class<?>[]{long.class}, 3100L);
+        assertNull(preview.getDrawable());
+        assertEquals("Waiting for game view", text("cameraPreviewStatus"));
+    }
+}
