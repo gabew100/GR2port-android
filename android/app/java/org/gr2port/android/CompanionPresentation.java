@@ -123,6 +123,7 @@ final class CompanionPresentation extends Presentation {
     private final Button[] tabs = new Button[TAB_LABELS.length];
     private LinearLayout root, mapPanel, body, liveJournal;
     private ScrollView scroll;
+    private LinearLayout brand;
     private TextView areaStatus, mapRegion, mapContext, mapMission, mapObjective, mapFollow, nativeMapStatus;
     private TextView waypointConfirmation, journalStatus, gemsValue;
     private HeaderGauge healthGauge, gravityGauge, specialGauge;
@@ -226,7 +227,7 @@ final class CompanionPresentation extends Presentation {
     }
 
     private void createHeader() {
-        LinearLayout brand = horizontal();
+        brand = horizontal();
         brand.setGravity(Gravity.CENTER_VERTICAL);
         brand.setMinimumHeight(dp(40));
         brand.setPadding(dp(compact() ? 8 : 16), dp(4), dp(compact() ? 8 : 16), dp(4));
@@ -866,6 +867,9 @@ final class CompanionPresentation extends Presentation {
             nativeSetMapRequested(tab == MAP_TAB && !stopped);
         } catch (UnsatisfiedLinkError ignored) { }
         mapPanel.setVisibility(tab == MAP_TAB ? View.VISIBLE : View.GONE);
+        // Keep gauges on the other pages when their two-row layout would crowd out the map.
+        boolean hideMapGauges = compactVerticalText() && availableWidth() < 270;
+        brand.setVisibility(tab == MAP_TAB && hideMapGauges ? View.GONE : View.VISIBLE);
         scroll.setVisibility(tab == MAP_TAB ? View.GONE : View.VISIBLE);
         scroll.scrollTo(0, 0);
         body.removeAllViews();
@@ -1627,6 +1631,11 @@ final class CompanionPresentation extends Presentation {
         return config.screenWidthDp / Math.max(config.fontScale, 1f);
     }
 
+    private boolean compactVerticalText() {
+        var config = getContext().getResources().getConfiguration();
+        return config.fontScale >= 1.3f && config.screenHeightDp / config.fontScale < 330;
+    }
+
     private LinearLayout column() {
         LinearLayout layout = new LinearLayout(getContext());
         layout.setOrientation(LinearLayout.VERTICAL);
@@ -1717,11 +1726,15 @@ final class CompanionPresentation extends Presentation {
         Button button = tabs[index];
         button.setSelected(selected);
         String symbol = TAB_SYMBOLS[index];
-        SpannableString title = new SpannableString(symbol + "\n" + TAB_LABELS[index]);
-        title.setSpan(new ForegroundColorSpan(selected ? PINK : GOLD), 0, symbol.length(),
-                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        title.setSpan(new RelativeSizeSpan(1.45f), 0, symbol.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        button.setText(title);
+        if (compactVerticalText()) {
+            button.setText(TAB_LABELS[index]);
+        } else {
+            SpannableString title = new SpannableString(symbol + "\n" + TAB_LABELS[index]);
+            title.setSpan(new ForegroundColorSpan(selected ? PINK : GOLD), 0, symbol.length(),
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            title.setSpan(new RelativeSizeSpan(1.45f), 0, symbol.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            button.setText(title);
+        }
         button.setTextColor(selected ? 0xffffd9eb : MUTED);
         Drawable background = selected
                 ? accentEdge(new ColorDrawable(0xff2e1a2c), Gravity.TOP, PINK, 2) : new ColorDrawable(BAR);

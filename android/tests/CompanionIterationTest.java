@@ -4,6 +4,7 @@
 package org.gr2port.android;
 
 import android.content.Context;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.hardware.display.DisplayManager;
 import android.view.MotionEvent;
@@ -135,17 +136,68 @@ public class CompanionIterationTest {
     }
 
     @Test
+    @Config(qualifiers = "w480dp-h420dp-mdpi")
+    public void largerSystemTextLeavesWorldMapControlsReachable() throws Exception {
+        assertWorldMapControlsAtFontScale(1.5f);
+    }
+
+    @Test
+    @Config(qualifiers = "w480dp-h420dp-mdpi")
+    public void maximumSystemTextLeavesWorldMapControlsReachable() throws Exception {
+        assertWorldMapControlsAtFontScale(2f);
+    }
+
+    private void assertWorldMapControlsAtFontScale(float fontScale) throws Exception {
+        view.onStop();
+        Context app = RuntimeEnvironment.getApplication();
+        DisplayManager manager = app.getSystemService(DisplayManager.class);
+        view = new CompanionPresentation(app, manager.getDisplay(0), 0);
+        var resources = view.getContext().getResources();
+        Configuration original = new Configuration(resources.getConfiguration());
+        Configuration largeText = new Configuration(original);
+        largeText.fontScale = fontScale;
+        try {
+            // Give the simulated secondary-display resources the font scale before inflation.
+            resources.updateConfiguration(largeText, null);
+            view.onCreate(null);
+            assertEquals(fontScale, resources.getConfiguration().fontScale, 0.01f);
+            set("gameState", 0);
+            journal("1{\"CurrentMissionName\":\"ep04\",\"missionObjective\":"
+                    + "\"Follow the marker to the other side of the district\"}");
+            assertEquals(View.VISIBLE, ((View) get("mapObjective")).getVisibility());
+            assertWorldMapControlsFit(480, 420);
+            for (Button tab : (Button[]) get("tabs")) {
+                assertTrue(tab.getContentDescription() + " tab should remain tappable", tab.getHeight() >= 48);
+                assertTrue(tab.getContentDescription() + " tab should not clip its label",
+                        tab.getLayout().getHeight() <= tab.getHeight() - tab.getCompoundPaddingTop()
+                                - tab.getCompoundPaddingBottom());
+            }
+            View gauges = (View) get("brand");
+            assertEquals(fontScale == 2f ? View.GONE : View.VISIBLE, gauges.getVisibility());
+            set("gameState", -1);
+            page(1);
+            assertEquals("Gauges should still be available on Missions", View.VISIBLE, gauges.getVisibility());
+        } finally {
+            resources.updateConfiguration(original, null);
+        }
+    }
+
+    @Test
     @Config(qualifiers = "w320dp-h360dp-mdpi")
     public void worldMapControlsFitOnShortDisplay() throws Exception {
+        assertWorldMapControlsFit(320, 360);
+    }
+
+    private void assertWorldMapControlsFit(int width, int height) throws Exception {
         int world = 32 | 64 | 256;
         View map = openMap(world, 100L);
         set("gameState", world | 4096); // Active waypoint; its button must not cover the others.
         call("updateMapFrameState", new Class<?>[0]);
         call("updateMapHeader", new Class<?>[0]);
         View root = (View) get("root");
-        root.measure(View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY));
-        root.layout(0, 0, 320, 360);
+        root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+        root.layout(0, 0, width, height);
         View picture = (View) map.getParent();
         int previousRight = 0;
         for (String name : new String[]{"zoomInButton", "zoomOutButton", "centerMapButton", "selectMapButton",
