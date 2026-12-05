@@ -86,6 +86,7 @@ final class CompanionPresentation extends Presentation {
     private static final long MAP_TIMEOUT_MS = 3000;
     private static final long WORLD_MAP_IDLE_CAPTURE_MS = 80;
     private static final long MAP_INTERACTION_TAIL_MS = 240;
+    private static final long MAP_SWITCH_TIMEOUT_MS = 650;
     private static final long WAYPOINT_NOTICE_MS = 2000;
     private static final long JOURNAL_INTERVAL_MS = 250;
     private static final long CAMERA_INTERVAL_MS = 1000;
@@ -146,6 +147,8 @@ final class CompanionPresentation extends Presentation {
     private boolean nativeMapVisible, nativeMapLoading;
     private long nativeMapRequest, nativeMapRequestTime, nativeMapFrameTime;
     private long mapInteractionUntil;
+    private long mapTransitionUntil;
+    private int mapTransitionFrom;
     private int nativeMapFrameMode, nativeMapRequestMode;
     private boolean mapInputReady;
     private long mapWaypointRequest, mapWaypointUntil;
@@ -572,7 +575,7 @@ final class CompanionPresentation extends Presentation {
         clearMapWaypoint.setVisibility(controls && state(STATE_ACTIVE_WAYPOINT) ? View.VISIBLE : View.GONE);
         clearMapWaypoint.setEnabled(mapWaypointRequest == 0);
         if (!hasFrame || !controls) {
-            setText(nativeMapStatus, hasFrame ? "Map paused" :
+            setText(nativeMapStatus, mapTransitionUntil != 0 ? "Switching map view…" : hasFrame ? "Map paused" :
                     gameState < 0 ? "Waiting for game data" : "Waiting for map frame");
             nativeMapStatus.setBackgroundColor(hasFrame ? 0x99111019 : INK);
             nativeMapStatus.setVisibility(View.VISIBLE);
@@ -606,19 +609,32 @@ final class CompanionPresentation extends Presentation {
     }
 
     private void updateMapInput(long now) {
-        boolean ready = tab == MAP_TAB && nativeMapVisible && state(STATE_NATIVE_MAP) &&
+        boolean transitionEnded = mapTransitionUntil != 0
+                && (now >= mapTransitionUntil || mapViewIdentity() != mapTransitionFrom);
+        if (transitionEnded) mapTransitionUntil = 0;
+        boolean ready = mapTransitionUntil == 0 && tab == MAP_TAB && nativeMapVisible && state(STATE_NATIVE_MAP) &&
                 CompanionUiState.freshFrame(nativeMapFrameTime, now, CompanionUiState.MAP_INPUT_MS) &&
                 nativeMapFrameMode == mapMode();
-        if (ready == mapInputReady) return;
+        if (ready == mapInputReady && !transitionEnded) return;
+        if (mapInputReady && !ready) nativeMapView.cancelGesture();
         mapInputReady = ready;
-        if (!ready) nativeMapView.cancelGesture();
         updateMapFrameState();
     }
 
+    private int mapViewIdentity() {
+        return mapMode() & (STATE_COMPANION_MAP | STATE_MAP_WORLD | STATE_MAP_MENU);
+    }
+
     private void mapAction(int action) {
-        if (mapInputReady) {
-            noteMapInteraction();
-            nativeAction(action);
+        if (!mapInputReady) return;
+        noteMapInteraction();
+        if (nativeAction(action) && state(STATE_COMPANION_MAP)
+                && (action == MAP_WORLD || action == MAP_MENU || action == MAP_BACK || action == MAP_SELECT)) {
+            // Fresh captures for the old view are still possible until the game handles the action.
+            long now = SystemClock.elapsedRealtime();
+            mapTransitionFrom = mapViewIdentity();
+            mapTransitionUntil = now + MAP_SWITCH_TIMEOUT_MS;
+            updateMapInput(now);
         }
     }
 
@@ -690,6 +706,7 @@ final class CompanionPresentation extends Presentation {
         nativeMapRequest = 0;
         nativeMapFrameTime = 0;
         mapInteractionUntil = 0;
+        mapTransitionUntil = 0;
         mapInputReady = false;
         nativeMapView.clearFrame();
         nativeMapStatus.setVisibility(View.VISIBLE);

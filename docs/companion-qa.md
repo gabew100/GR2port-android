@@ -15,6 +15,7 @@ The map gesture test verifies that losing a fresh map frame cancels the pinch de
 An interrupted gesture also clears pan motion waiting in the native queue. A normal drag release still allows its final movement to be applied.
 The accessibility check verifies that a paused frame is hidden from screen readers, the status can announce the pause, and fresh District and World frames expose different descriptions.
 The map capture test verifies that switching views retires an outstanding capture immediately. Its late callback is discarded, and only a new frame for the active view restores controls.
+After the game accepts a view switch, the previous view stops accepting input immediately. If the game does not change views, the controls recover after a short timeout when the current frame is fresh.
 Time spent waiting for the Android UI thread counts toward a map frame's freshness; a delayed callback cannot make an expired frame interactive again.
 A Camera preview that expires in the Android UI queue is also dropped, without delaying the next capture.
 Leaving Map cancels a queued map-only capture without canceling Camera previews or screenshots. An already-submitted GPU copy may finish, but its result will not be presented on another tab.

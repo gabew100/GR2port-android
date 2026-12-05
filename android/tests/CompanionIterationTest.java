@@ -233,11 +233,42 @@ public class CompanionIterationTest {
     public static class CancelDragRecorder extends ShadowDialog {
         static int calls;
         static int normalReleases;
+        @Implementation protected static boolean nativeAction(int action) { return true; }
         @Implementation protected static void nativeCancelMapDrag() { calls++; }
         @Implementation protected static boolean nativeMapDrag(float x, float y, boolean active) {
             if (!active) normalReleases++;
             return true;
         }
+    }
+
+    @Test
+    @Config(shadows = CancelDragRecorder.class)
+    public void acceptedViewSwitchImmediatelyDisablesTheOldMap() throws Exception {
+        int district = 32 | 64 | 2048;
+        int world = 32 | 64 | 256;
+        openMap(district, 100L);
+        assertTrue(((Button) get("worldMapButton")).performClick());
+        assertFalse((boolean) get("mapInputReady"));
+        assertEquals("Switching map view…", text("nativeMapStatus"));
+
+        set("mapTransitionUntil", 750L); // Deterministic clock for the presentation test.
+        openMap(district, 130L, false);
+        assertFalse(((Button) get("zoomInButton")).isEnabled());
+        openMap(world, 160L);
+        assertTrue(((Button) get("zoomInButton")).isEnabled());
+    }
+
+    @Test
+    @Config(shadows = CancelDragRecorder.class)
+    public void mapControlsRecoverIfTheGameDoesNotCompleteTheSwitch() throws Exception {
+        int district = 32 | 64 | 2048;
+        openMap(district, 100L);
+        assertTrue(((Button) get("worldMapButton")).performClick());
+        set("mapTransitionUntil", 750L);
+        openMap(district, 650L, false);
+        call("updateMapInput", new Class<?>[]{long.class}, 750L);
+        assertTrue(((Button) get("zoomInButton")).isEnabled());
+        assertEquals(View.GONE, ((View) get("nativeMapStatus")).getVisibility());
     }
 
     @Test
@@ -292,6 +323,10 @@ public class CompanionIterationTest {
     }
 
     private ImageView openMap(int mode, long time) throws Exception {
+        return openMap(mode, time, true);
+    }
+
+    private ImageView openMap(int mode, long time, boolean ready) throws Exception {
         set("gameState", mode);
         set("nativeMapVisible", true);
         set("nativeMapFrameMode", mode);
@@ -303,7 +338,7 @@ public class CompanionIterationTest {
         Bitmap bitmap = Bitmap.createBitmap(200, 120, Bitmap.Config.ARGB_8888);
         frame.invoke(map, bitmap);
         call("updateMapInput", new Class<?>[]{long.class}, time + 5);
-        assertTrue(((Button) get("zoomInButton")).isEnabled());
+        assertEquals(ready, ((Button) get("zoomInButton")).isEnabled());
         return map;
     }
 
