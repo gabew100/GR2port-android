@@ -358,6 +358,7 @@ struct CompanionMapFrameStamp {
     u64 page_generation = 0;
     u64 view_generation = 0;
     u64 produced_at_ms = 0; // CLOCK_BOOTTIME, like Android SystemClock.elapsedRealtime().
+    u64 projection_revision = 0; // Opaque key for the marker projection attached to this draw.
     u32 view_state = 0;     // Unshifted PlayerControl::MapDisplay flags.
 
     bool operator==(const CompanionMapFrameStamp&) const = default;

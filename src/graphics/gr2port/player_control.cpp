@@ -97,6 +97,7 @@ struct MapTap {
     MapPoint position{};
     float radius = 0;
     bool clear = false;
+    u64 projection_revision = 0;
     u64 id = 0;
     Clock::time_point expires{};
 };
@@ -193,6 +194,32 @@ std::array<Scene::CompanionMapFrameStamp, MapPoolCount> companion_map_stamps{};
 Scene::CompanionMapFrameStamp companion_map_current_stamp{};
 u64 companion_map_page_generation = 0;
 u64 companion_map_view_generation = 0;
+u64 companion_map_projection_revision = 0;
+constexpr size_t MaxMapMarkers = 512;
+constexpr size_t MapProjectionHistory = 64;
+constexpr u64 MapProjectionMaxAgeMs = 500;
+
+struct MapMarkerIdentity {
+    u32 first;
+    u32 second;
+    bool operator==(const MapMarkerIdentity&) const = default;
+};
+
+struct ProjectedMapMarker {
+    MapMarkerIdentity marker;
+    MapPoint point;
+};
+
+struct MapProjection {
+    Scene::CompanionMapFrameStamp stamp;
+    bool readable = false;
+    size_t count = 0;
+    std::array<ProjectedMapMarker, MaxMapMarkers> markers;
+};
+
+// Used only by the guest controls hook: it records a projection immediately after
+// drawing and consumes any later UI taps before updating the next guest view.
+std::array<MapProjection, MapProjectionHistory> companion_map_projections{};
 constexpr u32 MapViewStateMask = std::to_underlying(MapDisplay::World) |
                                  std::to_underlying(MapDisplay::Menu) |
                                  std::to_underlying(MapDisplay::DistrictReady);
@@ -208,16 +235,20 @@ void InvalidateCompanionMapStamp() {
     companion_map_current_stamp = {};
 }
 
-void PublishCompanionMapStamp(u32 pool, u64 item_range, u32 display) {
+Scene::CompanionMapFrameStamp PublishCompanionMapStamp(u32 pool, u64 item_range, u32 display) {
     std::lock_guard lock(companion_map_stamp_mutex);
     if (companion_map_current_stamp.page_generation != companion_map_page_generation ||
         (companion_map_current_stamp.view_state & MapViewStateMask) != (display & MapViewStateMask)) {
         ++companion_map_view_generation;
     }
-    companion_map_current_stamp = {companion_map_page_generation, companion_map_view_generation,
-                                   MapBootMilliseconds(), display};
+    companion_map_current_stamp = {.page_generation = companion_map_page_generation,
+                                   .view_generation = companion_map_view_generation,
+                                   .produced_at_ms = MapBootMilliseconds(),
+                                   .projection_revision = ++companion_map_projection_revision,
+                                   .view_state = display};
     companion_map_stamps[pool] = companion_map_current_stamp;
     companion_map_items[pool].store(item_range, std::memory_order_release);
+    return companion_map_current_stamp;
 }
 
 using MapPageRoutine = void PS4_SYSV_ABI (*)(VAddr);
@@ -342,12 +373,98 @@ bool SetMapWaypoint(VAddr hud, u32 key) {
     return true;
 }
 
+bool SelectableMapMarker(VAddr marker) {
+    using namespace MenuKit;
+    return marker && Read<u8>(marker + 0x77) && !Read<u8>(marker + 0x7a) &&
+           !Read<u8>(marker + 0x7b) && !Read<u8>(marker + 0x74) && !Read<u8>(marker + 0x75);
+}
+
+MapMarkerIdentity ReadMapMarkerIdentity(VAddr marker) {
+    return {MenuKit::Read<u32>(marker + 4), MenuKit::Read<u32>(marker + 8)};
+}
+
+bool ReadMapMarkerRange(VAddr page, VAddr& begin, VAddr& end) {
+    begin = MenuKit::Read<VAddr>(page + MapPageMarkersBegin);
+    end = MenuKit::Read<VAddr>(page + MapPageMarkersEnd);
+    return begin && end >= begin && end - begin <= MaxMapMarkers * sizeof(VAddr) &&
+           (end - begin) % sizeof(VAddr) == 0;
+}
+
+void RememberMapProjection(VAddr page, Scene::CompanionMapFrameStamp stamp) {
+    using namespace MenuKit;
+    auto& projection = companion_map_projections[stamp.projection_revision % MapProjectionHistory];
+    projection.stamp = stamp;
+    projection.count = 0;
+    projection.readable = false;
+    if (!(stamp.view_state & std::to_underlying(MapDisplay::DistrictReady))) return;
+    VAddr begin = 0, end = 0;
+    if (!ReadMapMarkerRange(page, begin, end)) return;
+    const float scale = Read<float>(page + DistrictScale) * Read<float>(page + MapPageZoom) /
+                        MapViewportUnits;
+    if (!std::isfinite(scale) || scale <= 0) return;
+    for (VAddr entry = begin; entry < end; entry += sizeof(VAddr)) {
+        const VAddr marker = Read<VAddr>(entry);
+        if (!SelectableMapMarker(marker)) continue;
+        const auto pos = Read<MapPoint>(marker + MapMarkerProjectedPosition);
+        const MapPoint point{pos[0] * scale, -pos[1] * scale};
+        if (!std::isfinite(point[0]) || !std::isfinite(point[1])) continue;
+        projection.markers[projection.count++] = {ReadMapMarkerIdentity(marker), point};
+    }
+    projection.readable = true;
+}
+
+std::optional<MapMarkerIdentity> FindDisplayedMapMarker(const MapProjection& projection,
+                                                         MapPoint point, float radius) {
+    std::optional<MapMarkerIdentity> nearest;
+    float best = radius * radius;
+    for (size_t i = 0; i < projection.count; ++i) {
+        const auto& marker = projection.markers[i];
+        const float dx = marker.point[0] - point[0];
+        const float dy = std::min(std::abs(marker.point[1] - point[1]),
+                                  std::abs(marker.point[1] - .018f - point[1]));
+        const float distance = dx * dx + dy * dy;
+        if (distance < best) {
+            best = distance;
+            nearest = marker.marker;
+        }
+    }
+    return nearest;
+}
+
+bool ProjectionIsCurrent(const Scene::CompanionMapFrameStamp& displayed,
+                         const Scene::CompanionMapFrameStamp& current, u64 revision, u64 now_ms) {
+    return revision && displayed.projection_revision == revision && displayed.page_generation &&
+           displayed.page_generation == current.page_generation &&
+           displayed.view_generation == current.view_generation && displayed.produced_at_ms &&
+           now_ms >= displayed.produced_at_ms &&
+           now_ms - displayed.produced_at_ms < MapProjectionMaxAgeMs;
+}
+
 MapAction HandleMapTap(VAddr page, VAddr hud, const MapTap& tap, int& result) {
     using namespace MenuKit;
     if (Clock::now() >= tap.expires) return MapAction::None;
 
+    const bool world = (Read<u32>(page + MapPageFlags) & MapPageWorld) != 0;
+    const bool in_menu = MapMenuOpen(page);
+    const bool in_district = !world && !in_menu &&
+                             Read<u32>(page + MapPageState) == DistrictMapActive;
+    if (tap.clear) {
+        if (in_district && SetMapWaypoint(hud, EmptyMarkerKey) && NavigationTarget() == VAddr{0})
+            result = 1;
+        return MapAction::None;
+    }
+
+    const auto& projection = companion_map_projections[tap.projection_revision % MapProjectionHistory];
+    if (!ProjectionIsCurrent(projection.stamp, CurrentCompanionMapFrameStamp(),
+                             tap.projection_revision, MapBootMilliseconds()))
+        return MapAction::None;
+    const u32 actual_view = (world ? std::to_underlying(MapDisplay::World) : 0) |
+                            (in_menu ? std::to_underlying(MapDisplay::Menu) : 0) |
+                            (in_district ? std::to_underlying(MapDisplay::DistrictReady) : 0);
+    if (actual_view != (projection.stamp.view_state & MapViewStateMask)) return MapAction::None;
+
     const VAddr quick = Read<VAddr>(page + MapPageQuickMenu);
-    if (!tap.clear && quick && Read<u32>(quick + MapQuickMenuState) == 2) {
+    if (in_menu && quick && Read<u32>(quick + MapQuickMenuState) == 2) {
         // Undo the scale applied to the v1.11 Quick Menu before testing its rows.
         const float x = QuickMenuAnchor / 2 +
                         (tap.position[0] - QuickMenuAnchor / 2) / QuickMenuScale;
@@ -357,46 +474,26 @@ MapAction HandleMapTap(VAddr page, VAddr hud, const MapTap& tap, int& result) {
         return SelectQuickMenuRow(quick, selected) ? MapAction::Select : MapAction::None;
     }
 
-    if (Read<u32>(page + MapPageState) != DistrictMapActive || MapMenuOpen(page)) {
-        return MapAction::None;
-    }
-    if (tap.clear) {
-        if (SetMapWaypoint(hud, EmptyMarkerKey) && NavigationTarget() == VAddr{0}) result = 1;
-        return MapAction::None;
-    }
-    const float scale = Read<float>(page + DistrictScale) * Read<float>(page + MapPageZoom) /
-                        MapViewportUnits;
-    const VAddr begin = Read<VAddr>(page + MapPageMarkersBegin);
-    const VAddr end = Read<VAddr>(page + MapPageMarkersEnd);
-    if (!begin || end < begin || end - begin > 512 * sizeof(VAddr)) return MapAction::None;
-    VAddr nearest = 0;
-    float best = tap.radius * tap.radius;
-    for (VAddr entry = begin; entry < end; entry += sizeof(VAddr)) {
-        const VAddr marker = Read<VAddr>(entry);
-        if (!marker || !Read<u8>(marker + 0x77) || Read<u8>(marker + 0x7a) ||
-            Read<u8>(marker + 0x7b) ||
-            Read<u8>(marker + 0x74) || Read<u8>(marker + 0x75)) continue;
-        const auto position = Read<MapPoint>(marker + MapMarkerProjectedPosition);
-        const float dx = position[0] * scale - tap.position[0];
-        const float dot_y = -position[1] * scale;
-        const float dy = std::min(std::abs(dot_y - tap.position[1]),
-                                  std::abs(dot_y - .018f - tap.position[1]));
-        const float distance = dx * dx + dy * dy;
-        if (distance < best) {
-            best = distance;
-            nearest = marker;
-        }
-    }
+    if (!in_district || !projection.readable) return MapAction::None;
+    const auto nearest = FindDisplayedMapMarker(projection, tap.position, tap.radius);
     if (!nearest) {
         result = -2;
         return MapAction::None;
     }
 
-    using MarkerKeyRoutine = u32 PS4_SYSV_ABI (*)(VAddr, u32, u32);
-    const auto key_for_marker = Read<MarkerKeyRoutine>(Read<VAddr>(hud) + HudMarkerKeyMethod);
-    const u32 key = Core::Recompiled::Call(key_for_marker, hud, Read<u32>(nearest + 4),
-                                           Read<u32>(nearest + 8));
-    if (key != EmptyMarkerKey && SetMapWaypoint(hud, key)) result = 1;
+    // Do not retarget to whatever moved underneath the touch. The exact displayed
+    // identity must still be eligible in the current guest scene.
+    VAddr begin = 0, end = 0;
+    if (!ReadMapMarkerRange(page, begin, end)) return MapAction::None;
+    for (VAddr entry = begin; entry < end; entry += sizeof(VAddr)) {
+        const VAddr marker = Read<VAddr>(entry);
+        if (!SelectableMapMarker(marker) || ReadMapMarkerIdentity(marker) != *nearest) continue;
+        using MarkerKeyRoutine = u32 PS4_SYSV_ABI (*)(VAddr, u32, u32);
+        const auto key_for_marker = Read<MarkerKeyRoutine>(Read<VAddr>(hud) + HudMarkerKeyMethod);
+        const u32 key = Core::Recompiled::Call(key_for_marker, hud, nearest->first, nearest->second);
+        if (key != EmptyMarkerKey && SetMapWaypoint(hud, key)) result = 1;
+        break;
+    }
     return MapAction::None;
 }
 
@@ -678,7 +775,7 @@ void UpdateCompanionMap(VAddr controls) {
         (menu_open ? std::to_underlying(MapDisplay::Menu) : 0) |
         (district_ready ? std::to_underlying(MapDisplay::DistrictReady) : 0) |
         (district_ready && NavigationTarget().value_or(0) ? std::to_underlying(MapDisplay::Waypoint) : 0);
-    PublishCompanionMapStamp(pool, item_range, display);
+    RememberMapProjection(companion_map_page, PublishCompanionMapStamp(pool, item_range, display));
     companion_map_display.store(display, std::memory_order_relaxed);
     companion_map_seen.store(now.time_since_epoch().count(), std::memory_order_relaxed);
 }
@@ -1440,10 +1537,11 @@ static u64 QueueMapTap(MapTap tap) {
     return tap.id;
 }
 
-u64 TapCompanionMap(float x, float y, float radius) {
-    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(radius) ||
+u64 TapCompanionMap(u64 projection_revision, float x, float y, float radius) {
+    if (!projection_revision || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(radius) ||
         std::abs(x) > .5f || std::abs(y) > .5f || radius <= 0) return 0;
-    return QueueMapTap({.position = {x, y}, .radius = std::min(radius, .06f)});
+    return QueueMapTap({.position = {x, y}, .radius = std::min(radius, .06f),
+                        .projection_revision = projection_revision});
 }
 
 u64 ClearCompanionMapWaypoint() {

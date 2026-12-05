@@ -166,13 +166,14 @@ public class CompanionIterationTest {
     }
 
     private void publishMap(long request, int mode, Bitmap bitmap, long availableAt, long now) throws Exception {
-        publishStampedMap(request, mode, bitmap, availableAt, 0L, 0L, now);
+        publishStampedMap(request, mode, bitmap, availableAt, 0L, 0L, 0L, now);
     }
 
     private void publishStampedMap(long request, int mode, Bitmap bitmap, long producedAt, long page,
-                                   long view, long now) throws Exception {
+                                   long view, long projection, long now) throws Exception {
         call("publishMapFrame", new Class<?>[]{long.class, int.class, Bitmap.class, long.class,
-                long.class, long.class, long.class}, request, mode, bitmap, producedAt, page, view, now);
+                long.class, long.class, long.class, long.class},
+                request, mode, bitmap, producedAt, page, view, projection, now);
     }
 
     @Test public void idleWorldMapSkipsCaptureWithoutThrottlingDistrictOrInteraction() throws Exception {
@@ -239,7 +240,7 @@ public class CompanionIterationTest {
         static int calls;
         static int normalReleases;
         static int waypointResult;
-        static long mapPage, mapView;
+        static long mapPage, mapView, tappedProjection;
         static boolean dragAccepted = true;
         static final java.util.List<Integer> actions = new java.util.ArrayList<>();
         @Implementation protected static boolean nativeAction(int action) {
@@ -252,6 +253,10 @@ public class CompanionIterationTest {
         }
         @Implementation protected static boolean nativeMapFrameIsCurrent(long page, long view) {
             return page == mapPage && view == mapView;
+        }
+        @Implementation protected static long nativeMapTap(long projection, float x, float y, float radius) {
+            tappedProjection = projection;
+            return 90L;
         }
         @Implementation protected static long nativeRequestMissionWaypoint(String mission, boolean clear) {
             return 77L;
@@ -274,24 +279,44 @@ public class CompanionIterationTest {
         CancelDragRecorder.mapPage = 1;
         CancelDragRecorder.mapView = 5;
         set("nativeMapRequest", 61L);
-        publishStampedMap(61L, district, bitmap, 120L, 1L, 5L, 140L);
+        publishStampedMap(61L, district, bitmap, 120L, 1L, 5L, 11L, 140L);
         assertTrue((boolean) get("mapInputReady"));
         var accepted = map.getDrawable();
 
         CancelDragRecorder.mapView = 7; // World and back during a pending Android callback.
         set("nativeMapRequest", 62L);
-        publishStampedMap(62L, district, bitmap, 150L, 1L, 5L, 155L);
+        publishStampedMap(62L, district, bitmap, 150L, 1L, 5L, 12L, 155L);
         assertSame(accepted, map.getDrawable());
         assertFalse((boolean) get("mapInputReady"));
 
         CancelDragRecorder.mapPage = 2; // The district was rebuilt without a Java mode change.
         set("nativeMapRequest", 63L);
-        publishStampedMap(63L, district, bitmap, 160L, 1L, 7L, 165L);
+        publishStampedMap(63L, district, bitmap, 160L, 1L, 7L, 13L, 165L);
         assertSame(accepted, map.getDrawable());
         set("nativeMapRequest", 64L);
-        publishStampedMap(64L, district, bitmap, 170L, 2L, 7L, 175L);
+        publishStampedMap(64L, district, bitmap, 170L, 2L, 7L, 14L, 175L);
         assertNotSame(accepted, map.getDrawable());
         assertTrue((boolean) get("mapInputReady"));
+    }
+
+    @Test
+    @Config(shadows = CancelDragRecorder.class)
+    public void tapUsesDisplayedProjectionFromWhenFingerWentDown() throws Exception {
+        int district = 32 | 64 | 2048;
+        long now = android.os.SystemClock.elapsedRealtime();
+        ImageView map = openMap(district, now);
+        Bitmap bitmap = Bitmap.createBitmap(200, 120, Bitmap.Config.ARGB_8888);
+        CancelDragRecorder.mapPage = 1;
+        CancelDragRecorder.mapView = 5;
+        CancelDragRecorder.tappedProjection = 0;
+        set("nativeMapRequest", 61L);
+        publishStampedMap(61L, district, bitmap, now, 1L, 5L, 21L, now);
+        assertTrue(touch(map, MotionEvent.ACTION_DOWN, 120, 100));
+        set("nativeMapRequest", 62L);
+        publishStampedMap(62L, district, bitmap, now, 1L, 5L, 22L, now);
+        assertTrue(touch(map, MotionEvent.ACTION_UP, 120, 100));
+        assertEquals(21L, CancelDragRecorder.tappedProjection);
+        assertEquals(90L, get("mapWaypointRequest"));
     }
 
     @Test
@@ -844,6 +869,76 @@ public class CompanionIterationTest {
         call("updateCameraControls", new Class<?>[0]);
         assertTrue(((Button) get("captureButton")).isEnabled());
         assertEquals("Show viewfinder", text("hideButton"));
+    }
+
+    @Implements(CompanionPresentation.class)
+    public static class ViewfinderCommands extends ShadowDialog {
+        static boolean active, hide;
+        static int result, requested, polled;
+        @Implementation protected static void nativeSetViewfinderCommandsActive(boolean enabled) {
+            active = enabled;
+        }
+        @Implementation protected static long nativeRequestViewfinder(boolean desired) {
+            hide = desired;
+            return active ? ++requested : 0;
+        }
+        @Implementation protected static int nativeTakeViewfinderResult(long request) {
+            polled++;
+            return result;
+        }
+    }
+
+    @Test
+    @Config(shadows = ViewfinderCommands.class)
+    public void viewfinderWaitsForNativeConfirmationAndReportsFailure() throws Exception {
+        page(3);
+        set("gameState", 4);
+        call("updateCameraControls", new Class<?>[0]);
+        Button control = (Button) get("hideButton");
+        ViewfinderCommands.result = 0;
+        int before = ViewfinderCommands.requested;
+        assertTrue(control.performClick());
+        assertTrue(ViewfinderCommands.hide);
+        assertEquals("Hiding viewfinder…", text("cameraStatus"));
+        assertFalse(control.isEnabled());
+        control.performClick();
+        assertEquals(before + 1, ViewfinderCommands.requested);
+        call("pollViewfinderCommand", new Class<?>[0]);
+        assertEquals("Hiding viewfinder…", text("cameraStatus"));
+        set("gameState", 4 | 8);
+        ViewfinderCommands.result = 1;
+        call("pollViewfinderCommand", new Class<?>[0]);
+        assertEquals("Viewfinder hidden", text("cameraStatus"));
+        assertEquals("Show viewfinder", text("hideButton"));
+        assertTrue(control.isEnabled());
+        assertTrue(control.performClick());
+        assertFalse(ViewfinderCommands.hide);
+        ViewfinderCommands.result = -2;
+        call("pollViewfinderCommand", new Class<?>[0]);
+        assertEquals("Viewfinder request timed out. Try again.", text("cameraStatus"));
+        assertTrue(control.isEnabled());
+    }
+
+    @Test
+    @Config(shadows = ViewfinderCommands.class)
+    public void leavingCameraRetiresTheViewfinderRequest() throws Exception {
+        page(3);
+        set("gameState", 4);
+        call("updateCameraControls", new Class<?>[0]);
+        assertTrue(((Button) get("hideButton")).performClick());
+        assertTrue(ViewfinderCommands.active);
+        page(0);
+        assertFalse(ViewfinderCommands.active);
+        assertEquals(0L, get("viewfinderRequest"));
+        ViewfinderCommands.result = 1;
+        int before = ViewfinderCommands.polled;
+        page(3);
+        call("pollViewfinderCommand", new Class<?>[0]);
+        assertEquals(before, ViewfinderCommands.polled);
+        assertEquals("", text("cameraStatus"));
+        view.onStop();
+        assertFalse(ViewfinderCommands.active);
+        view = null;
     }
 
     @Test public void delayedCameraFrameExpiresInTheUiQueueAndDoesNotSlowTheRetry() throws Exception {

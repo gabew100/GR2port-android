@@ -81,7 +81,7 @@ u32 CompanionMapDisplay();
 bool SendCompanionMapAction(MapAction action);
 bool DragCompanionMap(float x, float y, bool active);
 void CancelCompanionMapDrag();
-u64 TapCompanionMap(float x, float y, float radius);
+u64 TapCompanionMap(u64 projection_revision, float x, float y, float radius);
 u64 ClearCompanionMapWaypoint();
 int MapWaypointResult(u64 request);
 u64 RequestMissionWaypoint(std::string mission, bool clear);

@@ -9,6 +9,7 @@
 #include <cstring>
 #include <cstdlib>
 #include <memory>
+#include <mutex>
 #include <vector>
 #include <time.h>
 #include <SDL3/SDL_timer.h>
@@ -37,6 +38,48 @@ using Button = Libraries::Pad::OrbisPadButtonDataOffset;
 using Gr2Port::PlayerControl::MapAction;
 
 std::atomic<bool> companion_busy{false};
+
+// The viewfinder has its own request lifetime; previews and pad presses are independent.
+constexpr u64 ViewfinderTimeoutMs = 1500;
+enum ViewfinderResult : int { ViewfinderPending, ViewfinderHidden, ViewfinderShown,
+                              ViewfinderUnavailable = -1, ViewfinderTimedOut = -2 };
+struct ViewfinderRequest {
+    u64 id = 0;
+    u64 started = 0;
+    bool hide = false;
+    ViewfinderResult result = ViewfinderPending;
+};
+std::mutex viewfinder_mutex;
+bool viewfinder_active = false;
+u64 next_viewfinder_request = 0;
+ViewfinderRequest viewfinder_request;
+
+u64 ViewfinderClockMs() {
+    timespec now{};
+    if (clock_gettime(CLOCK_BOOTTIME, &now) != 0) return 0;
+    return static_cast<u64>(now.tv_sec) * 1000 + static_cast<u64>(now.tv_nsec) / 1000000;
+}
+
+bool ViewfinderExpired() {
+    const u64 now = ViewfinderClockMs();
+    return now < viewfinder_request.started ||
+           now - viewfinder_request.started >= ViewfinderTimeoutMs;
+}
+
+void SDLCALL ApplyViewfinderRequest(void* userdata) {
+    const std::unique_ptr<u64> id(static_cast<u64*>(userdata));
+    const std::lock_guard lock(viewfinder_mutex);
+    if (!viewfinder_active || viewfinder_request.id != *id ||
+        viewfinder_request.result != ViewfinderPending) return;
+    if (ViewfinderExpired()) {
+        viewfinder_request.result = ViewfinderTimedOut;
+        return;
+    }
+    using namespace Gr2Port::PhotoUi;
+    if (CameraOut() && Hidden() != viewfinder_request.hide) ToggleHidden();
+    viewfinder_request.result = CameraOut() && Hidden() == viewfinder_request.hide
+        ? (viewfinder_request.hide ? ViewfinderHidden : ViewfinderShown) : ViewfinderUnavailable;
+}
 
 enum class CompanionAction : int {
     Normal, Lunar, Jupiter, Map, Menu, Camera, HideUi, Collection, PictureRoll, Capture,
@@ -118,11 +161,6 @@ void SDLCALL StartCompanionPress(void* userdata) {
     const bool camera = Gr2Port::PhotoUi::CameraOut();
     if (*action == CompanionAction::Capture) {
         Gr2Port::Screenshot::Request();
-        finish();
-        return;
-    }
-    if (*action == CompanionAction::HideUi) {
-        if (camera) Gr2Port::PhotoUi::ToggleHidden();
         finish();
         return;
     }
@@ -503,6 +541,7 @@ Java_org_gr2port_android_CompanionPresentation_nativeMapTile(JNIEnv* env, jclass
 extern "C" JNIEXPORT jboolean JNICALL
 Java_org_gr2port_android_CompanionPresentation_nativeAction(JNIEnv*, jclass, jint action) {
     if (action < 0 || action > static_cast<int>(CompanionAction::MapFindObjective)) return JNI_FALSE;
+    if (action == static_cast<int>(CompanionAction::HideUi)) return JNI_FALSE;
     const int first_map_action = static_cast<int>(CompanionAction::MapLeft);
     if (action >= first_map_action && Gr2Port::PlayerControl::CompanionMapOpen()) {
         return Gr2Port::PlayerControl::SendCompanionMapAction(
@@ -522,6 +561,47 @@ Java_org_gr2port_android_CompanionPresentation_nativeAction(JNIEnv*, jclass, jin
     return JNI_TRUE;
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_org_gr2port_android_CompanionPresentation_nativeSetViewfinderCommandsActive(
+    JNIEnv*, jclass, jboolean active) {
+    const std::lock_guard lock(viewfinder_mutex);
+    viewfinder_active = active;
+    if (!active) viewfinder_request = {};
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_org_gr2port_android_CompanionPresentation_nativeRequestViewfinder(
+    JNIEnv*, jclass, jboolean hide) {
+    const u64 started = ViewfinderClockMs();
+    if (!started) return 0;
+    u64 id;
+    {
+        const std::lock_guard lock(viewfinder_mutex);
+        if (!viewfinder_active || viewfinder_request.id != 0) return 0;
+        id = ++next_viewfinder_request;
+        viewfinder_request = {id, started, bool(hide), ViewfinderPending};
+    }
+    // Do not hold the mutex across SDL: it can invoke directly on the SDL thread.
+    auto* data = new u64(id);
+    if (SDL_RunOnMainThread(ApplyViewfinderRequest, data, false)) return static_cast<jlong>(id);
+    delete data;
+    const std::lock_guard lock(viewfinder_mutex);
+    if (viewfinder_request.id == id) viewfinder_request = {};
+    return 0;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_org_gr2port_android_CompanionPresentation_nativeTakeViewfinderResult(
+    JNIEnv*, jclass, jlong request) {
+    const std::lock_guard lock(viewfinder_mutex);
+    if (request <= 0 || viewfinder_request.id != static_cast<u64>(request)) return ViewfinderUnavailable;
+    auto result = viewfinder_request.result;
+    if (result == ViewfinderPending && ViewfinderExpired())
+        result = ViewfinderTimedOut;
+    if (result != ViewfinderPending) viewfinder_request = {};
+    return result;
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_org_gr2port_android_CompanionPresentation_nativeMapDrag(JNIEnv*, jclass, jfloat x, jfloat y,
                                                             jboolean active) {
@@ -529,9 +609,10 @@ Java_org_gr2port_android_CompanionPresentation_nativeMapDrag(JNIEnv*, jclass, jf
 }
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_org_gr2port_android_CompanionPresentation_nativeMapTap(JNIEnv*, jclass, jfloat x, jfloat y,
-                                                           jfloat radius) {
-    return static_cast<jlong>(Gr2Port::PlayerControl::TapCompanionMap(x, y, radius));
+Java_org_gr2port_android_CompanionPresentation_nativeMapTap(JNIEnv*, jclass, jlong projection,
+                                                           jfloat x, jfloat y, jfloat radius) {
+    return static_cast<jlong>(Gr2Port::PlayerControl::TapCompanionMap(
+        static_cast<u64>(projection), x, y, radius));
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -629,12 +710,13 @@ Java_org_gr2port_android_CompanionPresentation_nativeMapFrame(JNIEnv* env, jclas
     auto frame = Gr2Port::Screenshot::TakePreview(static_cast<u64>(request));
     if (!frame || !IsCurrentMapPreview(*frame)) return nullptr;
     if (frame->companion_map_stamp) {
-        if (!stamp || env->GetArrayLength(stamp) != 3) return nullptr;
+        if (!stamp || env->GetArrayLength(stamp) != 4) return nullptr;
         const auto& captured = *frame->companion_map_stamp;
         const jlong values[]{static_cast<jlong>(captured.produced_at_ms),
                              static_cast<jlong>(captured.page_generation),
-                             static_cast<jlong>(captured.view_generation)};
-        env->SetLongArrayRegion(stamp, 0, 3, values);
+                             static_cast<jlong>(captured.view_generation),
+                             static_cast<jlong>(captured.projection_revision)};
+        env->SetLongArrayRegion(stamp, 0, 4, values);
         if (env->ExceptionCheck()) return nullptr;
     }
     return PreviewBitmap(env, presentation, *frame);

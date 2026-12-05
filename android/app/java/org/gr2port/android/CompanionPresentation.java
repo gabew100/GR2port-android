@@ -76,7 +76,7 @@ final class CompanionPresentation extends Presentation {
     private static final Typeface TEXT = Typeface.create("sans-serif", Typeface.NORMAL);
     private static final Typeface MEDIUM = Typeface.create("sans-serif-medium", Typeface.NORMAL);
     private static final Typeface HEADING = Typeface.create("sans-serif-black", Typeface.NORMAL);
-    private static final int CAMERA = 5, HIDE = 6, ROLL = 8, CAPTURE = 9;
+    private static final int CAMERA = 5, ROLL = 8, CAPTURE = 9;
     private static final int MAP_LEFT = 10, MAP_RIGHT = 11, MAP_UP = 12, MAP_DOWN = 13,
             MAP_ZOOM_OUT = 14, MAP_ZOOM_IN = 15, MAP_SELECT = 16, MAP_BACK = 17,
             MAP_MENU = 18, MAP_WORLD = 19, MAP_CENTER = 20, MAP_FIND_OBJECTIVE = 21;
@@ -112,13 +112,16 @@ final class CompanionPresentation extends Presentation {
     private static native boolean nativeAction(int action);
     private static native long nativeRequestPreview();
     private static native Bitmap nativePreview(long request);
+    private static native void nativeSetViewfinderCommandsActive(boolean active);
+    private static native long nativeRequestViewfinder(boolean hide);
+    private static native int nativeTakeViewfinderResult(long request);
     private static native void nativeSetMapRequested(boolean requested);
     private static native long nativeRequestMapFrame();
     private static native Bitmap nativeMapFrame(long request, long[] stamp);
     private static native boolean nativeMapFrameIsCurrent(long page, long view);
     private static native boolean nativeMapDrag(float x, float y, boolean active);
     private static native void nativeCancelMapDrag();
-    private static native long nativeMapTap(float x, float y, float radius);
+    private static native long nativeMapTap(long projection, float x, float y, float radius);
     private static native long nativeClearMapWaypoint();
     private static native int nativeMapWaypointResult(long request);
     private static native long nativeRequestMissionWaypoint(String mission, boolean clear);
@@ -152,7 +155,7 @@ final class CompanionPresentation extends Presentation {
     private long mapTransitionUntil;
     private int mapTransitionFrom;
     private int nativeMapFrameMode, nativeMapRequestMode;
-    private long nativeMapFramePage, nativeMapFrameView;
+    private long nativeMapFramePage, nativeMapFrameView, nativeMapFrameProjection;
     private boolean mapInputReady;
     private long mapWaypointRequest, mapWaypointUntil;
     private boolean clearingMapWaypoint, mapWaypointNoticeCurrent;
@@ -162,6 +165,7 @@ final class CompanionPresentation extends Presentation {
     private boolean journalLoading;
     private long cameraRequest, cameraRequestTime, nextCameraFrame, cameraFrameTime;
     private boolean cameraLoading;
+    private long viewfinderRequest;
     private String area = "";
     private JSONObject journal = new JSONObject();
     private String journalPayload = "{}";
@@ -342,11 +346,13 @@ final class CompanionPresentation extends Presentation {
             nativeSetActive(true);
             nativeSetMapRequested(tab == MAP_TAB);
         } catch (UnsatisfiedLinkError ignored) { }
+        setViewfinderCommandsActive(tab == CAMERA_TAB);
         handler.post(poll);
     }
 
     @Override protected void onStop() {
         stopped = true;
+        setViewfinderCommandsActive(false);
         if (nativeMapView != null) nativeMapView.cancelGesture();
         try {
             nativeSetMapRequested(false);
@@ -379,6 +385,7 @@ final class CompanionPresentation extends Presentation {
                 pollCompanionData(now);
                 if (tab == CAMERA_TAB) {
                     updateCameraPreview(now);
+                    pollViewfinderCommand();
                     if (gameState >= 0) pollCamera(now);
                 }
             } catch (UnsatisfiedLinkError unavailable) {
@@ -738,7 +745,7 @@ final class CompanionPresentation extends Presentation {
         nativeMapVisible = visible;
         nativeMapRequest = 0;
         nativeMapFrameTime = 0;
-        nativeMapFramePage = nativeMapFrameView = 0;
+        nativeMapFramePage = nativeMapFrameView = nativeMapFrameProjection = 0;
         mapInteractionUntil = 0;
         mapTransitionUntil = 0;
         mapInputReady = false;
@@ -779,7 +786,7 @@ final class CompanionPresentation extends Presentation {
         nativeMapLoading = true;
         frameWorker.execute(() -> {
             Bitmap bitmap = null;
-            long[] stamp = new long[3];
+            long[] stamp = new long[4];
             Trace.beginSection("GR2MapRead");
             try {
                 bitmap = nativeMapFrame(request, stamp);
@@ -791,7 +798,7 @@ final class CompanionPresentation extends Presentation {
             // Dedicated map uses CLOCK_BOOTTIME from the guest draw. The ordinary pause-map
             // fallback does not yet carry production metadata.
             long frameTime = stamp[0] != 0 ? stamp[0] : SystemClock.elapsedRealtime();
-            handler.post(() -> publishMapFrame(request, mode, result, frameTime, stamp[1], stamp[2],
+            handler.post(() -> publishMapFrame(request, mode, result, frameTime, stamp[1], stamp[2], stamp[3],
                     SystemClock.elapsedRealtime()));
         });
     }
@@ -809,7 +816,7 @@ final class CompanionPresentation extends Presentation {
     }
 
     private void publishMapFrame(long request, int mode, Bitmap result, long frameTime, long page,
-                                 long view, long now) {
+                                 long view, long projection, long now) {
         nativeMapLoading = false;
         if (stopped || !nativeMapVisible || nativeMapRequest != request || result == null) return;
         nativeMapRequest = 0;
@@ -825,6 +832,7 @@ final class CompanionPresentation extends Presentation {
         nativeMapFrameTime = frameTime;
         nativeMapFramePage = page;
         nativeMapFrameView = view;
+        nativeMapFrameProjection = projection;
         Trace.beginSection("GR2MapPresent");
         try {
             nativeMapView.showFrame(result);
@@ -847,6 +855,7 @@ final class CompanionPresentation extends Presentation {
         private final RectF frameBounds = new RectF();
         private final Matrix placement = new Matrix();
         private float lastX, lastY, scale = 1, croppedTop;
+        private long tapProjection;
         private boolean gestureActive, singleTouch, dragging, moved, cropHeader;
 
         NativeMapView() {
@@ -960,6 +969,8 @@ final class CompanionPresentation extends Presentation {
                 frameBounds.set(frame.getBounds());
                 getImageMatrix().mapRect(frameBounds);
                 if (!insideVisibleFrame(event)) return false;
+                // Use what was under the player's finger before Kat or the map moved.
+                tapProjection = nativeMapFrameProjection;
                 gestureActive = true;
             } else if (!gestureActive) {
                 // The frame may have recovered while fingers from the old gesture are still down.
@@ -975,11 +986,11 @@ final class CompanionPresentation extends Presentation {
                     moved = false;
                     break;
                 case MotionEvent.ACTION_UP:
-                    if (singleTouch && !moved && mapWaypointRequest == 0 &&
+                    if (singleTouch && !moved && tapProjection != 0 && mapWaypointRequest == 0 &&
                             insideVisibleFrame(event) &&
                             Math.hypot(event.getX() - lastX, event.getY() - lastY) < touchSlop) {
                         float width = frameBounds.width();
-                        long request = nativeMapTap((event.getX() - frameBounds.centerX()) / width,
+                        long request = nativeMapTap(tapProjection, (event.getX() - frameBounds.centerX()) / width,
                                 (event.getY() - frameBounds.centerY()) / width, dp(23) / width);
                         if (state(STATE_DISTRICT_READY)) startMapWaypoint(request, false);
                         if (request != 0) performClick();
@@ -1036,6 +1047,8 @@ final class CompanionPresentation extends Presentation {
 
     private void showPage(int index) {
         if (index == tab) return;
+        if (tab == CAMERA_TAB || index == CAMERA_TAB)
+            setViewfinderCommandsActive(index == CAMERA_TAB && !stopped);
         if (index != MAP_TAB) {
             objectiveUntil = 0;
             mapWaypointRequest = 0;
@@ -1676,7 +1689,7 @@ final class CompanionPresentation extends Presentation {
         cameraButton = button("Open camera", () -> send(CAMERA, ""));
         styleButton(cameraButton, true);
         actions.addView(cameraButton, new LinearLayout.LayoutParams(-1, -2));
-        hideButton = button("Hide viewfinder", () -> send(HIDE, ""));
+        hideButton = button("Hide viewfinder", this::requestViewfinderCommand);
         captureButton = button("Save screenshot", () -> send(CAPTURE, "Screenshot requested"));
         rollButton = button("Picture roll", () -> send(ROLL, "Opens on the main screen"));
         append(actions, hideButton, 5);
@@ -1701,7 +1714,7 @@ final class CompanionPresentation extends Presentation {
     private void updateCameraControls() {
         if (tab != CAMERA_TAB || cameraStatus == null) return;
         boolean camera = state(STATE_CAMERA);
-        boolean ready = gameState >= 0 && !state(STATE_BUSY);
+        boolean ready = gameState >= 0 && !state(STATE_BUSY) && viewfinderRequest == 0;
         setText(cameraButton, camera ? "Put away camera" : "Open camera");
         cameraButton.setEnabled(ready);
         hideButton.setVisibility(camera ? View.VISIBLE : View.GONE);
@@ -1712,7 +1725,7 @@ final class CompanionPresentation extends Presentation {
     }
 
     private void send(int action, String message) {
-        if (gameState < 0) return;
+        if (gameState < 0 || viewfinderRequest != 0) return;
         if (!nativeAction(action)) {
             setText(cameraStatus, "Input unavailable. Try again");
             return;
@@ -1720,6 +1733,40 @@ final class CompanionPresentation extends Presentation {
         gameState |= STATE_BUSY;
         setText(cameraStatus, message);
         nextCameraFrame = 0;
+        updateCameraControls();
+    }
+
+    private void setViewfinderCommandsActive(boolean active) {
+        if (!active) viewfinderRequest = 0;
+        try {
+            nativeSetViewfinderCommandsActive(active);
+        } catch (UnsatisfiedLinkError ignored) { }
+    }
+
+    private void requestViewfinderCommand() {
+        if (stopped || tab != CAMERA_TAB || !state(STATE_CAMERA) ||
+                state(STATE_BUSY) || viewfinderRequest != 0) return;
+        boolean hide = !state(STATE_VIEWFINDER_HIDDEN);
+        try {
+            viewfinderRequest = nativeRequestViewfinder(hide);
+        } catch (UnsatisfiedLinkError ignored) { }
+        setText(cameraStatus, viewfinderRequest == 0 ? "Viewfinder unavailable. Try again." :
+                hide ? "Hiding viewfinder…" : "Showing viewfinder…");
+        updateCameraControls();
+    }
+
+    private void pollViewfinderCommand() {
+        if (viewfinderRequest == 0) return;
+        int result = nativeTakeViewfinderResult(viewfinderRequest);
+        if (result == 0) return;
+        viewfinderRequest = 0;
+        if (state(STATE_CAMERA) && (result == 1 || result == 2)) {
+            setText(cameraStatus, result == 1 ? "Viewfinder hidden" : "Viewfinder shown");
+            nextCameraFrame = 0;
+        } else {
+            setText(cameraStatus, result == -2 ? "Viewfinder request timed out. Try again." :
+                    "Viewfinder unavailable. Open the camera and try again.");
+        }
         updateCameraControls();
     }
 
