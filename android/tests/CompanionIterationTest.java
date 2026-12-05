@@ -553,6 +553,33 @@ public class CompanionIterationTest {
         assertFalse(((Button) get("missionObjectiveButton")).isEnabled());
     }
 
+    @Test public void failedJournalSamplesKeepRecordedProgressUntilFreshDataArrives() throws Exception {
+        set("gameState", 0);
+        page(1);
+        String live = "1{\"CurrentMissionName\":\"ep04\",\"missionObjective\":\"Follow the marker\","
+                + "\"availableMissions\":[\"sm01\"]}";
+        for (String failed : new String[]{"1{broken", "1{}", "0{}", "2{\"availableMissions\":[]}", null}) {
+            journal(live);
+            View root = (View) get("body");
+            assertTrue(labeled(root, "Set waypoint Side mission 01").isEnabled());
+            assertTrue(((View) get("missionObjectiveButton")).isEnabled());
+
+            call("publishCompanionData", new Class<?>[]{int.class, String.class, String.class},
+                    get("gameDataGeneration"), failed, null);
+            assertEquals("Showing last recorded progress", text("journalStatus"));
+            assertFalse(labeled(root, "Set waypoint Side mission 01").isEnabled());
+            assertFalse(((View) get("missionObjectiveButton")).isEnabled());
+            assertEquals(View.GONE, ((View) get("mapObjective")).getVisibility());
+        }
+
+        // An authoritative empty mission list is not a failed read.
+        journal("1{\"availableMissions\":[]}");
+        assertEquals(View.GONE, ((View) get("journalStatus")).getVisibility());
+        assertEquals("No active mission", text("mapMission"));
+        assertNull(get("missionObjectiveButton"));
+        assertNull(labeled((View) get("body"), "Set waypoint Side mission 01"));
+    }
+
     @Test public void losingLiveGameInvalidatesMissionActionsAndInFlightSamples() throws Exception {
         String live = "1{\"CurrentMissionName\":\"ep04\",\"ReadyMissionName\":\"sm01\","
                 + "\"missionObjective\":\"Find the next marker\"}";

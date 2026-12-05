@@ -433,12 +433,9 @@ final class CompanionPresentation extends Presentation {
         if (stopped) return;
         journalLoading = false;
         if (generation != gameDataGeneration) return;
-        if (gameState < 0) {
-            if (journalResult != null && journalResult.length() > 1)
-                updateJournal("0" + journalResult.substring(1));
-        } else {
-            updateJournal(journalResult);
-        }
+        if (gameState < 0 && journalResult != null && journalResult.startsWith("1"))
+            journalResult = "0" + journalResult.substring(1);
+        updateJournal(journalResult);
         updateMetrics(gameState >= 0 ? metricsResult : null);
     }
 
@@ -1153,11 +1150,24 @@ final class CompanionPresentation extends Presentation {
     }
 
     private void updateJournal(String payload) {
-        boolean live = payload != null && payload.startsWith("1");
-        String data = payload == null || payload.length() < 2 ? "{}" : payload.substring(1);
+        boolean validPrefix = payload != null && payload.length() > 1 &&
+                (payload.charAt(0) == '0' || payload.charAt(0) == '1');
+        String data = validPrefix ? payload.substring(1) : journalPayload;
+        JSONObject sample = null;
+        if (validPrefix) {
+            try {
+                JSONObject parsed = data.equals(journalPayload) ? journal : new JSONObject(data);
+                // The native sampler returns {} when the save database is unavailable.
+                // A valid empty mission list still has fields, e.g. availableMissions: [].
+                if (parsed.length() != 0) sample = parsed;
+            } catch (JSONException invalid) {
+                // Keep the prior snapshot, but never treat it as live after a failed read.
+            }
+        }
+        boolean live = sample != null && payload.charAt(0) == '1';
         boolean freshnessChanged = journalLive != live;
         journalLive = live;
-        if (data.equals(journalPayload)) {
+        if (sample == null || data.equals(journalPayload)) {
             if (freshnessChanged) {
                 updateJournalStatus();
                 updateMapMission();
@@ -1167,13 +1177,8 @@ final class CompanionPresentation extends Presentation {
             return;
         }
         JSONObject previous = journal;
-        try {
-            journal = new JSONObject(data);
-            journalPayload = data;
-        } catch (JSONException invalid) {
-            journal = new JSONObject();
-            journalPayload = "{}";
-        }
+        journal = sample;
+        journalPayload = data;
         trackedMission = missionGroup(journal.optString("selectedMission"));
         updateJournalStatus();
         updateMapMission();
