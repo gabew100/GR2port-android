@@ -725,7 +725,8 @@ final class CompanionPresentation extends Presentation {
                 bitmap = nativeMapFrame(request);
             } catch (RuntimeException | UnsatisfiedLinkError ignored) { }
             Bitmap result = bitmap;
-            handler.post(() -> publishMapFrame(request, mode, result, SystemClock.elapsedRealtime()));
+            long availableAt = SystemClock.elapsedRealtime();
+            handler.post(() -> publishMapFrame(request, mode, result, availableAt, SystemClock.elapsedRealtime()));
         });
     }
 
@@ -737,14 +738,19 @@ final class CompanionPresentation extends Presentation {
                 && CompanionUiState.freshFrame(nativeMapFrameTime, now, WORLD_MAP_IDLE_CAPTURE_MS);
     }
 
-    private void publishMapFrame(long request, int mode, Bitmap result, long now) {
+    private void publishMapFrame(long request, int mode, Bitmap result, long availableAt, long now) {
         nativeMapLoading = false;
         if (stopped || !nativeMapVisible || nativeMapRequest != request || result == null) return;
         nativeMapRequest = 0;
         if (mode != mapMode()) return;
+        // Time spent waiting for the UI thread must not extend the life of a frame.
+        if (!CompanionUiState.freshFrame(availableAt, now, CompanionUiState.MAP_INPUT_MS)) {
+            updateMapInput(now);
+            return;
+        }
         boolean first = nativeMapFrameTime == 0 || nativeMapFrameMode != mode;
         nativeMapFrameMode = mode;
-        nativeMapFrameTime = now;
+        nativeMapFrameTime = availableAt;
         nativeMapView.showFrame(result);
         updateMapInput(now);
         if (first) updateMapHeader();

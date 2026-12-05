@@ -132,16 +132,39 @@ public class CompanionIterationTest {
         assertEquals("The District request cannot hold up World", 0L, get("nativeMapRequest"));
         call("updateMapInput", new Class<?>[]{long.class}, 131L);
         Bitmap bitmap = Bitmap.createBitmap(200, 120, Bitmap.Config.ARGB_8888);
-        Class<?>[] callback = {long.class, int.class, Bitmap.class, long.class};
-        call("publishMapFrame", callback, 35L, district, bitmap, 132L);
+        publishMap(35L, district, bitmap, 132L, 132L);
         assertEquals(100L, get("nativeMapFrameTime"));
         assertFalse((boolean) get("mapInputReady"));
         assertFalse((boolean) get("nativeMapLoading"));
         set("nativeMapRequest", 36L);
-        call("publishMapFrame", callback, 36L, world, bitmap, 140L);
+        publishMap(36L, world, bitmap, 140L, 140L);
         assertEquals(world, get("nativeMapFrameMode"));
         assertEquals(140L, get("nativeMapFrameTime"));
         assertTrue((boolean) get("mapInputReady"));
+    }
+
+    @Test public void delayedMapCallbackDoesNotMakeAnExpiredFrameInteractive() throws Exception {
+        int district = 32 | 64 | 2048;
+        ImageView map = openMap(district, 100L);
+        var oldImage = map.getDrawable();
+        Bitmap bitmap = Bitmap.createBitmap(200, 120, Bitmap.Config.ARGB_8888);
+        set("nativeMapRequest", 38L);
+        publishMap(38L, district, bitmap, 130L, 630L);
+        assertSame(oldImage, map.getDrawable());
+        assertEquals(100L, get("nativeMapFrameTime"));
+        assertFalse((boolean) get("mapInputReady"));
+        assertEquals(0L, get("nativeMapRequest"));
+
+        set("nativeMapRequest", 39L);
+        publishMap(39L, district, bitmap, 640L, 665L);
+        assertNotSame(oldImage, map.getDrawable());
+        assertEquals(640L, get("nativeMapFrameTime"));
+        assertTrue((boolean) get("mapInputReady"));
+    }
+
+    private void publishMap(long request, int mode, Bitmap bitmap, long availableAt, long now) throws Exception {
+        call("publishMapFrame", new Class<?>[]{long.class, int.class, Bitmap.class, long.class, long.class},
+                request, mode, bitmap, availableAt, now);
     }
 
     @Test public void idleWorldMapSkipsCaptureWithoutThrottlingDistrictOrInteraction() throws Exception {
