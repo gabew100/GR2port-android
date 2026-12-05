@@ -692,12 +692,16 @@ final class CompanionPresentation extends Presentation {
             updateMapFrameState();
             updateMapHeader();
         }
+        int currentMode = mapMode();
+        // Do not let a frame for a previous view hold up the capture for this one.
+        if (nativeMapRequest != 0 &&
+                (nativeMapRequestMode != currentMode || now - nativeMapRequestTime >= 1000))
+            nativeMapRequest = 0;
         if (nativeMapLoading) return;
-        if (nativeMapRequest != 0 && now - nativeMapRequestTime >= 1000) nativeMapRequest = 0;
         if (nativeMapRequest == 0) {
             nativeMapRequest = nativeRequestMapFrame();
             nativeMapRequestTime = now;
-            nativeMapRequestMode = mapMode();
+            nativeMapRequestMode = currentMode;
             if (nativeMapRequest == 0) return;
         }
         long request = nativeMapRequest;
@@ -709,19 +713,21 @@ final class CompanionPresentation extends Presentation {
                 bitmap = nativeMapFrame(request);
             } catch (RuntimeException | UnsatisfiedLinkError ignored) { }
             Bitmap result = bitmap;
-            handler.post(() -> {
-                nativeMapLoading = false;
-                if (stopped || !nativeMapVisible || nativeMapRequest != request || result == null) return;
-                nativeMapRequest = 0;
-                if (mode != mapMode()) return;
-                boolean first = nativeMapFrameTime == 0 || nativeMapFrameMode != mode;
-                nativeMapFrameMode = mode;
-                nativeMapFrameTime = SystemClock.elapsedRealtime();
-                nativeMapView.showFrame(result);
-                updateMapInput(nativeMapFrameTime);
-                if (first) updateMapHeader();
-            });
+            handler.post(() -> publishMapFrame(request, mode, result, SystemClock.elapsedRealtime()));
         });
+    }
+
+    private void publishMapFrame(long request, int mode, Bitmap result, long now) {
+        nativeMapLoading = false;
+        if (stopped || !nativeMapVisible || nativeMapRequest != request || result == null) return;
+        nativeMapRequest = 0;
+        if (mode != mapMode()) return;
+        boolean first = nativeMapFrameTime == 0 || nativeMapFrameMode != mode;
+        nativeMapFrameMode = mode;
+        nativeMapFrameTime = now;
+        nativeMapView.showFrame(result);
+        updateMapInput(now);
+        if (first) updateMapHeader();
     }
 
     private static Bitmap makePreviewBitmap(int width, int height, ByteBuffer pixels) {

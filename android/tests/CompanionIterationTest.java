@@ -117,6 +117,33 @@ public class CompanionIterationTest {
         assertTrue(touch(map, MotionEvent.ACTION_UP, 120, 90));
     }
 
+    @Test public void switchingMapModeRetiresThePreviousCaptureWithoutWaitingForTimeout() throws Exception {
+        int district = 32 | 64 | 2048;
+        int world = 32 | 64 | 256;
+        openMap(district, 100L);
+        set("nativeMapRequest", 35L);
+        set("nativeMapRequestTime", 105L);
+        set("nativeMapRequestMode", district);
+        set("nativeMapLoading", true); // A short worker read is still in flight.
+        call("pollNativeMap", new Class<?>[]{long.class}, 130L);
+        assertEquals("Keep the request while still on District", 35L, get("nativeMapRequest"));
+        set("gameState", world);
+        call("pollNativeMap", new Class<?>[]{long.class}, 131L);
+        assertEquals("The District request cannot hold up World", 0L, get("nativeMapRequest"));
+        call("updateMapInput", new Class<?>[]{long.class}, 131L);
+        Bitmap bitmap = Bitmap.createBitmap(200, 120, Bitmap.Config.ARGB_8888);
+        Class<?>[] callback = {long.class, int.class, Bitmap.class, long.class};
+        call("publishMapFrame", callback, 35L, district, bitmap, 132L);
+        assertEquals(100L, get("nativeMapFrameTime"));
+        assertFalse((boolean) get("mapInputReady"));
+        assertFalse((boolean) get("nativeMapLoading"));
+        set("nativeMapRequest", 36L);
+        call("publishMapFrame", callback, 36L, world, bitmap, 140L);
+        assertEquals(world, get("nativeMapFrameMode"));
+        assertEquals(140L, get("nativeMapFrameTime"));
+        assertTrue((boolean) get("mapInputReady"));
+    }
+
     @Test public void staleMapCancelsAnInFlightPinchUntilTheNextTouch() throws Exception {
         int district = 32 | 64 | 2048;
         View map = openMap(district, 100L);
