@@ -25,3 +25,15 @@ Physical dual-screen checks on AYN Thor (Android 13), using a test installation 
 3. Track a different ready mission while one is active. The map should still show the current objective; the selected waypoint remains visible under Missions.
 4. Switch to Camera and check the live preview, controls, and screenshot action. Suspend/resume or disconnect the lower screen; the last tab should reopen, and a missing live view should not leave behind an apparently usable old picture.
 5. Compare equivalent gameplay with the Companion enabled and disabled before drawing any FPS or battery conclusions.
+
+## Map performance comparison
+
+Capture Android system traces from debuggable builds using the same graphics profile, save, device power settings, and starting temperature. Use an instrumented baseline with only the idle pacing change disabled, so both captures have the same trace sections. Once warmed up, record equal windows for an idle World map, World panning/zooming, and live District tracking. Repeat in alternating order.
+
+- `GR2MapRequest`: count attempts to request a new capture per second. The idle World view should request fewer captures, but active World and District should stay close to baseline.
+- `GR2MapRead`: worker time retrieving and converting a frame. This includes attempts that have no ready frame yet, so use `GR2MapPresent` counts for the delivered rate.
+- `GR2MapPresent`: count accepted frames and compare their time spacing and the UI time spent publishing them. This does not measure GPU completion or touch-to-photon latency.
+
+Compare main-screen frame pacing separately using the existing Thor benchmark and the same repeatable gameplay route. Check touch response manually while the World and District maps are visible. A reduction in capture requests alone is not evidence of a gameplay FPS improvement.
+
+With the [Perfetto Trace Processor](https://perfetto.dev/docs/reference/trace-processor-cli), run `trace_processor query -f android/scripts/companion_map_trace.sql sample.pftrace` for each separate capture. The query uses the full trace window, returns section counts and p95 timings, and omits unfinished slices. The SQL calculation can be tested locally with `python android/tests/test_companion_map_trace.py`.

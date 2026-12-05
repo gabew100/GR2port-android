@@ -22,6 +22,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.os.Trace;
 import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.TextUtils;
@@ -711,7 +712,12 @@ final class CompanionPresentation extends Presentation {
         if (nativeMapLoading) return;
         if (nativeMapRequest == 0) {
             if (waitForIdleWorldCapture(now, currentMode)) return;
-            nativeMapRequest = nativeRequestMapFrame();
+            Trace.beginSection("GR2MapRequest");
+            try {
+                nativeMapRequest = nativeRequestMapFrame();
+            } finally {
+                Trace.endSection();
+            }
             nativeMapRequestTime = now;
             nativeMapRequestMode = currentMode;
             if (nativeMapRequest == 0) return;
@@ -721,9 +727,13 @@ final class CompanionPresentation extends Presentation {
         nativeMapLoading = true;
         frameWorker.execute(() -> {
             Bitmap bitmap = null;
+            Trace.beginSection("GR2MapRead");
             try {
                 bitmap = nativeMapFrame(request);
-            } catch (RuntimeException | UnsatisfiedLinkError ignored) { }
+            } catch (RuntimeException | UnsatisfiedLinkError ignored) {
+            } finally {
+                Trace.endSection();
+            }
             Bitmap result = bitmap;
             long availableAt = SystemClock.elapsedRealtime();
             handler.post(() -> publishMapFrame(request, mode, result, availableAt, SystemClock.elapsedRealtime()));
@@ -751,9 +761,14 @@ final class CompanionPresentation extends Presentation {
         boolean first = nativeMapFrameTime == 0 || nativeMapFrameMode != mode;
         nativeMapFrameMode = mode;
         nativeMapFrameTime = availableAt;
-        nativeMapView.showFrame(result);
-        updateMapInput(now);
-        if (first) updateMapHeader();
+        Trace.beginSection("GR2MapPresent");
+        try {
+            nativeMapView.showFrame(result);
+            updateMapInput(now);
+            if (first) updateMapHeader();
+        } finally {
+            Trace.endSection();
+        }
     }
 
     private static Bitmap makePreviewBitmap(int width, int height, ByteBuffer pixels) {
