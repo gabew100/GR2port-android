@@ -844,6 +844,7 @@ final class CompanionPresentation extends Presentation {
         if (index != CAMERA_TAB) {
             cameraRequest = 0;
             cameraFrameTime = 0;
+            nextCameraFrame = 0;
         }
         tab = index;
         nextJournalSample = 0;
@@ -1511,17 +1512,19 @@ final class CompanionPresentation extends Presentation {
                 bitmap = nativePreview(request);
             } catch (RuntimeException | UnsatisfiedLinkError ignored) { }
             Bitmap result = bitmap;
-            handler.post(() -> {
-                cameraLoading = false;
-                if (stopped || gameState < 0 || cameraPreview == null ||
-                        cameraRequest != request || result == null) return;
-                cameraRequest = 0;
-                cameraFrameTime = SystemClock.elapsedRealtime();
-                nextCameraFrame = cameraFrameTime + CAMERA_INTERVAL_MS;
-                cameraPreview.setImageBitmap(result);
-                cameraPreviewStatus.setVisibility(View.GONE);
-            });
+            handler.post(() -> publishCameraFrame(request, result, SystemClock.elapsedRealtime()));
         });
+    }
+
+    private void publishCameraFrame(long request, Bitmap result, long now) {
+        cameraLoading = false;
+        if (stopped || gameState < 0 || cameraPreview == null ||
+                cameraRequest != request || result == null) return;
+        cameraRequest = 0;
+        cameraFrameTime = now;
+        nextCameraFrame = now + CAMERA_INTERVAL_MS;
+        cameraPreview.setImageBitmap(result);
+        cameraPreviewStatus.setVisibility(View.GONE);
     }
 
     private void loadPageAssets(long now) {

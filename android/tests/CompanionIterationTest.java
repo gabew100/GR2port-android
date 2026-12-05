@@ -201,4 +201,43 @@ public class CompanionIterationTest {
         assertNull(preview.getDrawable());
         assertEquals("Waiting for game view", text("cameraPreviewStatus"));
     }
+
+    @Test public void reenteringCameraRequestsFreshPreviewAndRejectsOldResult() throws Exception {
+        page(3);
+        set("cameraRequest", 10L);
+        set("cameraLoading", true);
+        set("nextCameraFrame", 8_000L);
+        ImageView oldView = (ImageView) get("cameraPreview");
+        page(0);
+        page(3);
+        ImageView currentView = (ImageView) get("cameraPreview");
+        assertNotSame(oldView, currentView);
+        assertEquals(0L, get("nextCameraFrame"));
+
+        set("gameState", 0);
+        Bitmap bitmap = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888);
+        publishCamera(10L, bitmap, 5_000L);
+        assertNull(currentView.getDrawable());
+        assertEquals(false, get("cameraLoading"));
+        set("cameraRequest", 11L);
+        publishCamera(11L, bitmap, 5_100L);
+        assertNotNull(currentView.getDrawable());
+        assertEquals(5_100L, get("cameraFrameTime"));
+        assertEquals(View.GONE, ((View) get("cameraPreviewStatus")).getVisibility());
+    }
+
+    @Test public void dismissedCameraIgnoresLateFrame() throws Exception {
+        page(3);
+        set("gameState", 0);
+        set("cameraRequest", 10L);
+        ImageView preview = (ImageView) get("cameraPreview");
+        view.onStop();
+        publishCamera(10L, Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888), 5_000L);
+        assertNull(preview.getDrawable());
+    }
+
+    private void publishCamera(long request, Bitmap bitmap, long now) throws Exception {
+        call("publishCameraFrame", new Class<?>[]{long.class, Bitmap.class, long.class},
+                request, bitmap, now);
+    }
 }
