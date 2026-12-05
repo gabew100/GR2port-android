@@ -8,6 +8,7 @@ import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.hardware.display.DisplayManager;
 import android.view.MotionEvent;
+import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
@@ -22,6 +23,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
+import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 
 import static org.junit.Assert.*;
@@ -91,6 +93,55 @@ public class CompanionIterationTest {
         assertSame(map, openMap(world, 170L));
         // The old finger-up must not reach nativeMapTap, even over the new live frame.
         assertTrue(touch(map, MotionEvent.ACTION_UP, 120, 90));
+    }
+
+    @Test public void staleMapCancelsAnInFlightPinchUntilTheNextTouch() throws Exception {
+        int district = 32 | 64 | 2048;
+        View map = openMap(district, 100L);
+        assertTrue(touch(map, MotionEvent.ACTION_DOWN, 90, 100));
+        assertTrue(twoFingers(map, MotionEvent.ACTION_POINTER_DOWN |
+                (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), 90, 140, 10));
+        assertTrue(twoFingers(map, MotionEvent.ACTION_MOVE, 40, 190, 20));
+        Field detector = map.getClass().getDeclaredField("zoom");
+        detector.setAccessible(true);
+        ScaleGestureDetector zoom = (ScaleGestureDetector) detector.get(map);
+        var simulated = Shadows.shadowOf(zoom);
+        assertEquals(MotionEvent.ACTION_MOVE, simulated.getOnTouchEventMotionEvent().getActionMasked());
+        assertTrue(simulated.getListener().onScaleBegin(zoom));
+
+        call("updateMapInput", new Class<?>[]{long.class}, 600L);
+        assertEquals("The stale map must cancel the pinch detector", MotionEvent.ACTION_CANCEL,
+                simulated.getOnTouchEventMotionEvent().getActionMasked());
+        assertSame(map, openMap(district, 610L));
+        // Reset the shadow's stored MotionEvent reference before Android reuses its object.
+        simulated.reset();
+        assertTrue(twoFingers(map, MotionEvent.ACTION_MOVE, 20, 210, 30));
+        assertNull("Old fingers cannot reach the detector on the new frame",
+                simulated.getOnTouchEventMotionEvent());
+        assertTrue(touch(map, MotionEvent.ACTION_DOWN, 90, 100));
+        assertEquals("A fresh gesture still reaches the detector", MotionEvent.ACTION_DOWN,
+                simulated.getOnTouchEventMotionEvent().getActionMasked());
+    }
+
+    private static boolean twoFingers(View view, int action, float firstX, float secondX, long time) {
+        MotionEvent.PointerProperties[] props = {new MotionEvent.PointerProperties(),
+                new MotionEvent.PointerProperties()};
+        MotionEvent.PointerCoords[] points = {new MotionEvent.PointerCoords(), new MotionEvent.PointerCoords()};
+        for (int i = 0; i < props.length; i++) {
+            props[i].id = i;
+            props[i].toolType = MotionEvent.TOOL_TYPE_FINGER;
+            points[i].x = i == 0 ? firstX : secondX;
+            points[i].y = 100;
+            points[i].pressure = 1;
+            points[i].size = 1;
+        }
+        MotionEvent event = MotionEvent.obtain(1L, time, action, 2, props, points, 0, 0, 1, 1,
+                0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0);
+        try {
+            return view.onTouchEvent(event);
+        } finally {
+            event.recycle();
+        }
     }
 
     @Test public void revisitingMapRequiresFreshFrameAndDoesNotCompleteOldTap() throws Exception {

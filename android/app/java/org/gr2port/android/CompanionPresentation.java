@@ -334,7 +334,7 @@ final class CompanionPresentation extends Presentation {
 
     @Override protected void onStop() {
         stopped = true;
-        if (nativeMapView != null) nativeMapView.endDrag();
+        if (nativeMapView != null) nativeMapView.cancelGesture();
         try {
             nativeSetMapRequested(false);
             nativeSetActive(false);
@@ -597,7 +597,7 @@ final class CompanionPresentation extends Presentation {
                 nativeMapFrameMode == mapMode();
         if (ready == mapInputReady) return;
         mapInputReady = ready;
-        if (!ready) nativeMapView.endDrag();
+        if (!ready) nativeMapView.cancelGesture();
         updateMapFrameState();
     }
 
@@ -727,7 +727,7 @@ final class CompanionPresentation extends Presentation {
         private final RectF frameBounds = new RectF();
         private final Matrix placement = new Matrix();
         private float lastX, lastY, scale = 1, croppedTop;
-        private boolean singleTouch, dragging, moved, cropHeader;
+        private boolean gestureActive, singleTouch, dragging, moved, cropHeader;
 
         NativeMapView() {
             super(CompanionPresentation.this.getContext());
@@ -772,7 +772,7 @@ final class CompanionPresentation extends Presentation {
         private void fitFrame() {
             Drawable frame = getDrawable();
             if (frame == null || getWidth() == 0 || getHeight() == 0) return;
-            endDrag(); // A resize or crop change invalidates the gesture's starting transform.
+            cancelGesture(); // A resize or crop change invalidates the gesture's starting transform.
             int width = frame.getIntrinsicWidth(), height = frame.getIntrinsicHeight();
             // The Android header replaces the district title drawn in the top of the native frame.
             float trim = cropHeader ? height * .18f : 0;
@@ -796,8 +796,22 @@ final class CompanionPresentation extends Presentation {
         }
 
         void clearFrame() {
-            endDrag();
+            cancelGesture();
             setImageDrawable(null);
+        }
+
+        private void cancelGesture() {
+            endDrag();
+            if (!gestureActive) return;
+            gestureActive = false;
+            scale = 1;
+            long now = SystemClock.uptimeMillis();
+            MotionEvent cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0, 0, 0);
+            try {
+                zoom.onTouchEvent(cancel);
+            } finally {
+                cancel.recycle();
+            }
         }
 
         private void endDrag() {
@@ -808,17 +822,25 @@ final class CompanionPresentation extends Presentation {
 
         @Override public boolean onTouchEvent(MotionEvent event) {
             if (!mapInputReady) {
-                endDrag();
+                cancelGesture();
                 return false;
             }
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                cancelGesture();
+                Drawable frame = getDrawable();
+                if (frame == null) return false;
+                frameBounds.set(frame.getBounds());
+                getImageMatrix().mapRect(frameBounds);
+                if (!insideVisibleFrame(event)) return false;
+                gestureActive = true;
+            } else if (!gestureActive) {
+                // The frame may have recovered while fingers from the old gesture are still down.
+                return true;
+            }
             zoom.onTouchEvent(event);
-            switch (event.getActionMasked()) {
+            switch (action) {
                 case MotionEvent.ACTION_DOWN:
-                    Drawable frame = getDrawable();
-                    if (frame == null) return false;
-                    frameBounds.set(frame.getBounds());
-                    getImageMatrix().mapRect(frameBounds);
-                    if (!insideVisibleFrame(event)) return false;
                     lastX = event.getX();
                     lastY = event.getY();
                     singleTouch = true;
@@ -834,11 +856,15 @@ final class CompanionPresentation extends Presentation {
                         if (state(STATE_DISTRICT_READY)) startMapWaypoint(request, false);
                         if (request != 0) performClick();
                     }
+                    gestureActive = false;
                     endDrag();
                     break;
                 case MotionEvent.ACTION_POINTER_DOWN:
                 case MotionEvent.ACTION_POINTER_UP:
+                    endDrag();
+                    break;
                 case MotionEvent.ACTION_CANCEL:
+                    gestureActive = false;
                     endDrag();
                     break;
                 case MotionEvent.ACTION_MOVE:
@@ -848,9 +874,9 @@ final class CompanionPresentation extends Presentation {
                     moved = true;
                     dragging = nativeMapDrag(dx / frameBounds.width(), dy / frameBounds.width(), true);
                     if (!dragging) {
-                        int action = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? MAP_LEFT : MAP_RIGHT)
+                        int direction = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? MAP_LEFT : MAP_RIGHT)
                                                                 : (dy > 0 ? MAP_UP : MAP_DOWN);
-                        if (Math.max(Math.abs(dx), Math.abs(dy)) < dp(12) || !nativeAction(action)) break;
+                        if (Math.max(Math.abs(dx), Math.abs(dy)) < dp(12) || !nativeAction(direction)) break;
                     }
                     lastX = event.getX();
                     lastY = event.getY();

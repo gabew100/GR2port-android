@@ -11,6 +11,7 @@ The presentation suite checks the World map at 320 × 360 dp with an active wayp
 It also checks 150% and 200% text at 480 × 420 dp with a live objective. Tabs and map controls remain usable; on the most constrained layout the gauges move off the map but remain available on the other tabs.
 The presentation suite simulates a live-data disconnect and reconnect. Recorded progress stays visible, pending map actions are dropped, and mission actions remain unavailable until a fresh sample arrives.
 Camera regression checks cover busy controls, expired previews, and reconnecting without showing a previous screenshot request or frame.
+The map gesture test verifies that losing a fresh map frame cancels the pinch detector, and that remaining touches from the canceled gesture cannot zoom after a new frame arrives.
 
 Physical dual-screen checks on AYN Thor (Android 13), using a test installation and copied save:
 
