@@ -233,16 +233,58 @@ public class CompanionIterationTest {
     public static class CancelDragRecorder extends ShadowDialog {
         static int calls;
         static int normalReleases;
+        static int waypointResult;
         static final java.util.List<Integer> actions = new java.util.ArrayList<>();
         @Implementation protected static boolean nativeAction(int action) {
             actions.add(action);
             return true;
         }
         @Implementation protected static void nativeCancelMapDrag() { calls++; }
+        @Implementation protected static int nativeMapWaypointResult(long request) {
+            return waypointResult;
+        }
         @Implementation protected static boolean nativeMapDrag(float x, float y, boolean active) {
             if (!active) normalReleases++;
             return true;
         }
+    }
+
+    @Test
+    @Config(shadows = CancelDragRecorder.class)
+    public void waypointNoticeDoesNotCarryOverToAnotherMapView() throws Exception {
+        int district = 32 | 64 | 2048 | 4096;
+        int world = 32 | 64 | 256 | 4096;
+        openMap(district, 100L);
+        assertEquals(View.VISIBLE, ((View) get("clearMapWaypoint")).getVisibility());
+        call("startMapWaypoint", new Class<?>[]{long.class, boolean.class}, 42L, false);
+        assertEquals(View.VISIBLE, ((View) get("waypointConfirmation")).getVisibility());
+        assertTrue(((Button) get("worldMapButton")).performClick());
+        assertEquals(View.GONE, ((View) get("waypointConfirmation")).getVisibility());
+
+        openMap(world, 140L);
+        assertEquals(View.GONE, ((View) get("clearMapWaypoint")).getVisibility());
+        CancelDragRecorder.waypointResult = 1;
+        set("nextJournalSample", 123L);
+        call("pollMapWaypoint", new Class<?>[]{long.class}, 150L);
+        assertEquals(0L, get("mapWaypointRequest"));
+        assertEquals(0L, get("nextJournalSample"));
+        assertEquals(View.GONE, ((View) get("waypointConfirmation")).getVisibility());
+        openMap(district, 180L);
+        assertEquals(View.GONE, ((View) get("waypointConfirmation")).getVisibility());
+    }
+
+    @Test
+    @Config(shadows = CancelDragRecorder.class)
+    public void districtWaypointShowsResultUntilGameChangesMapView() throws Exception {
+        openMap(32 | 64 | 2048 | 4096, 100L);
+        call("startMapWaypoint", new Class<?>[]{long.class, boolean.class}, 42L, true);
+        CancelDragRecorder.waypointResult = 1;
+        call("pollMapWaypoint", new Class<?>[]{long.class}, 110L);
+        assertEquals("Waypoint cleared", text("waypointConfirmation"));
+        assertEquals(View.VISIBLE, ((View) get("waypointConfirmation")).getVisibility());
+        openMap(32 | 64 | 1024 | 4096, 140L, false);
+        assertEquals(View.GONE, ((View) get("clearMapWaypoint")).getVisibility());
+        assertEquals(View.GONE, ((View) get("waypointConfirmation")).getVisibility());
     }
 
     @Test
@@ -359,7 +401,7 @@ public class CompanionIterationTest {
     private ImageView openMap(int mode, long time, boolean ready) throws Exception {
         set("gameState", mode);
         set("nativeMapVisible", true);
-        set("nativeMapFrameMode", mode);
+        set("nativeMapFrameMode", mode & (32 | 64 | 256 | 1024 | 2048));
         set("nativeMapFrameTime", time);
         ImageView map = (ImageView) get("nativeMapView");
         map.layout(0, 0, 240, 180);
@@ -368,6 +410,7 @@ public class CompanionIterationTest {
         Bitmap bitmap = Bitmap.createBitmap(200, 120, Bitmap.Config.ARGB_8888);
         frame.invoke(map, bitmap);
         call("updateMapInput", new Class<?>[]{long.class}, time + 5);
+        call("updateState", new Class<?>[0]);
         assertEquals(ready, ((Button) get("zoomInButton")).isEnabled());
         return map;
     }
@@ -435,19 +478,21 @@ public class CompanionIterationTest {
     }
 
     private void assertWorldMapControlsFit(int width, int height) throws Exception {
-        int world = 32 | 64 | 256;
-        View map = openMap(world, 100L);
-        set("gameState", world | 4096); // Active waypoint; its button must not cover the others.
-        call("updateMapFrameState", new Class<?>[0]);
-        call("updateMapHeader", new Class<?>[0]);
+        View map = openMap(32 | 64 | 256, 100L);
+        assertMapControlsFit(width, height, map, "selectMapButton");
+        openMap(32 | 64 | 2048 | 4096, 140L);
+        assertMapControlsFit(width, height, map, "clearMapWaypoint");
+    }
+
+    private void assertMapControlsFit(int width, int height, View map, String viewSpecificButton)
+            throws Exception {
         View root = (View) get("root");
         root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
         root.layout(0, 0, width, height);
         View picture = (View) map.getParent();
         int previousRight = 0;
-        for (String name : new String[]{"zoomInButton", "zoomOutButton", "centerMapButton", "selectMapButton",
-                "clearMapWaypoint"}) {
+        for (String name : new String[]{"zoomInButton", "zoomOutButton", "centerMapButton", viewSpecificButton}) {
             View control = (View) get(name);
             View group = (View) control.getParent();
             assertSame(picture, group.getParent());

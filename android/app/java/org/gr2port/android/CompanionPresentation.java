@@ -152,7 +152,7 @@ final class CompanionPresentation extends Presentation {
     private int nativeMapFrameMode, nativeMapRequestMode;
     private boolean mapInputReady;
     private long mapWaypointRequest, mapWaypointUntil;
-    private boolean clearingMapWaypoint;
+    private boolean clearingMapWaypoint, mapWaypointNoticeCurrent;
     private long objectiveUntil;
     private int objectiveReturningFrom = -1;
     private long nextJournalSample;
@@ -498,7 +498,8 @@ final class CompanionPresentation extends Presentation {
         noticeSpace.setMargins(dp(10), 0, dp(10), dp(42));
         picture.addView(waypointConfirmation, noticeSpace);
         clearMapWaypoint = button(controlsAcross ? "Clear" : "Clear waypoint", () -> {
-            if (mapInputReady && mapWaypointRequest == 0) startMapWaypoint(nativeClearMapWaypoint(), true);
+            if (canClearMapWaypoint() && mapWaypointRequest == 0)
+                startMapWaypoint(nativeClearMapWaypoint(), true);
         });
         clearMapWaypoint.setContentDescription("Clear waypoint");
         if (controlsAcross) {
@@ -572,7 +573,7 @@ final class CompanionPresentation extends Presentation {
         centerMapButton.setEnabled(controls && state(STATE_COMPANION_MAP) && !inMenu);
         selectMapButton.setVisibility(world ? View.VISIBLE : View.GONE);
         selectMapButton.setEnabled(controls);
-        clearMapWaypoint.setVisibility(controls && state(STATE_ACTIVE_WAYPOINT) ? View.VISIBLE : View.GONE);
+        clearMapWaypoint.setVisibility(canClearMapWaypoint() ? View.VISIBLE : View.GONE);
         clearMapWaypoint.setEnabled(mapWaypointRequest == 0);
         if (!hasFrame || !controls) {
             setText(nativeMapStatus, mapTransitionUntil != 0 ? "Switching map view…" : hasFrame ? "Map paused" :
@@ -609,6 +610,12 @@ final class CompanionPresentation extends Presentation {
     }
 
     private void updateMapInput(long now) {
+        if (mapWaypointNoticeCurrent && (mapTransitionUntil != 0 ||
+                !state(STATE_NATIVE_MAP) || !state(STATE_DISTRICT_READY))) {
+            // Keep polling the request, but do not carry its banner to another view.
+            mapWaypointNoticeCurrent = false;
+            setMapNoticeText("");
+        }
         boolean transitionEnded = mapTransitionUntil != 0
                 && (now >= mapTransitionUntil || mapViewIdentity() != mapTransitionFrom);
         if (transitionEnded) mapTransitionUntil = 0;
@@ -649,12 +656,21 @@ final class CompanionPresentation extends Presentation {
 
     private void showMapWaypointNotice(String message, long until) {
         mapWaypointUntil = until;
-        waypointConfirmation.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
+        setMapNoticeText(message);
+    }
+
+    private void setMapNoticeText(String message) {
         setText(waypointConfirmation, message);
+        waypointConfirmation.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    private boolean canClearMapWaypoint() {
+        return mapInputReady && state(STATE_DISTRICT_READY) && state(STATE_ACTIVE_WAYPOINT);
     }
 
     private void startMapWaypoint(long request, boolean clear) {
         long now = SystemClock.elapsedRealtime();
+        mapWaypointNoticeCurrent = true;
         if (request == 0) {
             showMapWaypointNotice("Waypoint unavailable", now + WAYPOINT_NOTICE_MS);
             return;
@@ -667,7 +683,10 @@ final class CompanionPresentation extends Presentation {
 
     private void pollMapWaypoint(long now) {
         if (mapWaypointRequest == 0) {
-            if (mapWaypointUntil != 0 && now >= mapWaypointUntil) showMapWaypointNotice("", 0);
+            if (mapWaypointUntil != 0 && now >= mapWaypointUntil) {
+                mapWaypointNoticeCurrent = false;
+                showMapWaypointNotice("", 0);
+            }
             return;
         }
         int result = nativeMapWaypointResult(mapWaypointRequest);
@@ -683,7 +702,8 @@ final class CompanionPresentation extends Presentation {
         } else {
             message = clearingMapWaypoint ? "Could not clear waypoint" : "Could not set waypoint";
         }
-        showMapWaypointNotice(message, now + WAYPOINT_NOTICE_MS);
+        if (mapWaypointNoticeCurrent) showMapWaypointNotice(message, now + WAYPOINT_NOTICE_MS);
+        else showMapWaypointNotice("", 0);
     }
 
     private void showObjective() {
@@ -696,8 +716,10 @@ final class CompanionPresentation extends Presentation {
         if (objectiveUntil == 0) return;
         if (now >= objectiveUntil) {
             objectiveUntil = 0;
-            if (mapWaypointRequest == 0)
+            if (mapWaypointRequest == 0) {
+                mapWaypointNoticeCurrent = false;
                 showMapWaypointNotice("Objective map unavailable here", now + WAYPOINT_NOTICE_MS);
+            }
         } else if (state(STATE_DISTRICT_READY) && mapAction(MAP_FIND_OBJECTIVE, now)) {
             objectiveUntil = 0;
         } else if (state(STATE_MAP_WORLD) || state(STATE_MAP_MENU)) {
@@ -990,6 +1012,7 @@ final class CompanionPresentation extends Presentation {
         if (index != MAP_TAB) {
             objectiveUntil = 0;
             mapWaypointRequest = 0;
+            mapWaypointNoticeCurrent = false;
             showMapWaypointNotice("", 0);
             setNativeMapVisible(false);
         }
