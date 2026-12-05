@@ -69,7 +69,9 @@ struct Draw {
     u32 flags = 0;
     /// The draw stays while the screen drawing over the picture is hidden.
     bool kept = false;
-    bool companion_map = false;
+#ifdef __ANDROID__
+    Scene::CompanionMapFrameStamp companion_map{};
+#endif
     /// The item's virtual table, for the logs; 0 for ScreenDraw's own draws.
     VAddr item = 0;
 };

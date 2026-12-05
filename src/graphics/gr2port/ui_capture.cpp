@@ -573,7 +573,7 @@ void Writer::Draw(const UiItems::Draw& item) {
     const auto [scale_x, offset_x, scale_y, offset_y] = item.viewport;
     u32 target = item.target != 0 ? ObjectTarget(item.target) : Scene::MaxUiTargets;
 #ifdef __ANDROID__
-    if (item.companion_map) {
+    if (item.companion_map.page_generation) {
         // The companion has its own picture. Its map decorations also enter the game's
         // shared HUD glow layer, which is composited over the main display.
         if (target != ui.picture || target >= g_target_count) {
@@ -582,9 +582,6 @@ void Writer::Draw(const UiItems::Draw& item) {
         constexpr u64 CompanionMapTarget = ~u64{0};
         const Scene::UiTarget picture = g_targets[target];
         target = FindTarget(CompanionMapTarget, picture.width, picture.height);
-        if (target < Scene::MaxUiTargets) {
-            ui.companion_map = target + 1;
-        }
     }
 #endif
     if (target == Scene::MaxUiTargets) {
@@ -749,6 +746,17 @@ void Writer::Draw(const UiItems::Draw& item) {
         .first_instance = ui.draws,
     };
     std::memcpy(packet + Scene::UiDrawsOffset + u64{ui.draws} * sizeof(draw), &draw, sizeof(draw));
+#ifdef __ANDROID__
+    if (item.companion_map.page_generation) {
+        if (ui.companion_map == 0) {
+            ui.companion_map_stamp = item.companion_map;
+        } else if (ui.companion_map_stamp != item.companion_map) {
+            // Mixed draw intervals cannot safely identify the resulting map image.
+            ui.companion_map_stamp = {};
+        }
+        ui.companion_map = target + 1;
+    }
+#endif
     ui.draws++;
 }
 

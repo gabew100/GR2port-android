@@ -352,6 +352,18 @@ enum class UiPixelProgram : u32 {
 };
 
 /// The numbers of a packet's screen drawing.
+#ifdef __ANDROID__
+/// Identity of the native Companion map draws carried by this packet.
+struct CompanionMapFrameStamp {
+    u64 page_generation = 0;
+    u64 view_generation = 0;
+    u64 produced_at_ms = 0; // CLOCK_BOOTTIME, like Android SystemClock.elapsedRealtime().
+    u32 view_state = 0;     // Unshifted PlayerControl::MapDisplay flags.
+
+    bool operator==(const CompanionMapFrameStamp&) const = default;
+};
+#endif
+
 struct UiHeader {
     /// 1 when the frame graph did not run: the packet holds the screen drawing alone.
     u32 only;
@@ -380,6 +392,9 @@ struct UiHeader {
     u32 copy;
     /// The native map's offscreen target plus one, or 0 when no map was drawn.
     u32 companion_map;
+#ifdef __ANDROID__
+    CompanionMapFrameStamp companion_map_stamp;
+#endif
 };
 
 struct EffectHeader {

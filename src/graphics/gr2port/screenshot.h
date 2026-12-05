@@ -28,6 +28,8 @@ struct Preview {
     u32 width;
     u32 height;
     std::vector<u8> rgba;
+    // Dedicated map identity from the exact scene packet copied by the GPU.
+    std::optional<Scene::CompanionMapFrameStamp> companion_map_stamp;
 };
 
 // Requests a single readback without saving a screenshot or playing a sound.

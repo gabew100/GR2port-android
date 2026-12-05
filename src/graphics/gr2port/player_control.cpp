@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <mutex>
 #include <optional>
 #include <string_view>
@@ -25,6 +26,7 @@
 #include "graphics/gr2port/hooks.h"
 #include "graphics/gr2port/menu_kit.h"
 #include "graphics/gr2port/player_control.h"
+#include "graphics/gr2port/scene.h"
 #include "graphics/gr2port/settings.h"
 
 namespace Gr2Port::PlayerControl {
@@ -184,6 +186,39 @@ constexpr u64 MapMarkerPosition = 0x50;
 constexpr u64 MapMarkerReady = 0x78;
 constexpr size_t MapPoolCount = 3;
 std::array<std::atomic<u64>, MapPoolCount> companion_map_items{};
+// Keep each published range and its stamp coherent. Non-map items use the atomic
+// range as a fast filter instead of locking for every draw in the game's main UI.
+std::mutex companion_map_stamp_mutex;
+std::array<Scene::CompanionMapFrameStamp, MapPoolCount> companion_map_stamps{};
+Scene::CompanionMapFrameStamp companion_map_current_stamp{};
+u64 companion_map_page_generation = 0;
+u64 companion_map_view_generation = 0;
+constexpr u32 MapViewStateMask = std::to_underlying(MapDisplay::World) |
+                                 std::to_underlying(MapDisplay::Menu) |
+                                 std::to_underlying(MapDisplay::DistrictReady);
+
+u64 MapBootMilliseconds() {
+    timespec value{};
+    if (clock_gettime(CLOCK_BOOTTIME, &value) != 0) return 0;
+    return static_cast<u64>(value.tv_sec) * 1000 + static_cast<u64>(value.tv_nsec) / 1000000;
+}
+
+void InvalidateCompanionMapStamp() {
+    std::lock_guard lock(companion_map_stamp_mutex);
+    companion_map_current_stamp = {};
+}
+
+void PublishCompanionMapStamp(u32 pool, u64 item_range, u32 display) {
+    std::lock_guard lock(companion_map_stamp_mutex);
+    if (companion_map_current_stamp.page_generation != companion_map_page_generation ||
+        (companion_map_current_stamp.view_state & MapViewStateMask) != (display & MapViewStateMask)) {
+        ++companion_map_view_generation;
+    }
+    companion_map_current_stamp = {companion_map_page_generation, companion_map_view_generation,
+                                   MapBootMilliseconds(), display};
+    companion_map_stamps[pool] = companion_map_current_stamp;
+    companion_map_items[pool].store(item_range, std::memory_order_release);
+}
 
 using MapPageRoutine = void PS4_SYSV_ABI (*)(VAddr);
 using PausePageFactory = VAddr PS4_SYSV_ABI (*)(VAddr, s32);
@@ -232,6 +267,7 @@ std::optional<VAddr> NavigationTarget() {
 
 void DestroyCompanionMap() {
     companion_map_seen.store(0, std::memory_order_relaxed);
+    InvalidateCompanionMapStamp();
     companion_map_display.store(0, std::memory_order_relaxed);
     companion_map_action.store(MapAction::None, std::memory_order_relaxed);
     companion_map_can_drag.store(false, std::memory_order_relaxed);
@@ -595,6 +631,7 @@ void UpdateCompanionMap(VAddr controls) {
         companion_map_area = area;
         companion_marker_revision = marker_revision;
         if (!companion_map_page) return;
+        ++companion_map_page_generation;
     }
 
     // The page uses the pause menu's input object. Restore it before returning to gameplay.
@@ -627,8 +664,7 @@ void UpdateCompanionMap(VAddr controls) {
     const VAddr taken = Game(ItemPoolTaken) + u64{pool} * sizeof(u32);
     const u32 first = Read<u32>(taken);
     DrawCompanionMap(companion_map_page);
-    companion_map_items[pool].store(u64{first} << 32 | Read<u32>(taken),
-                                    std::memory_order_release);
+    const u64 item_range = u64{first} << 32 | Read<u32>(taken);
     Write(input, input_data);
     const bool world = Read<u32>(companion_map_page + MapPageFlags) & MapPageWorld;
     const bool menu_open = MapMenuOpen(companion_map_page);
@@ -636,13 +672,14 @@ void UpdateCompanionMap(VAddr controls) {
     const VAddr player = Read<VAddr>(companion_map_page + MapPagePlayerMarker);
     const bool following = district_ready && player && Read<u8>(player + MapMarkerReady) &&
                            now >= companion_follow_after;
-    companion_map_display.store(
+    const u32 display =
         (world ? std::to_underlying(MapDisplay::World) : 0) |
         (following ? std::to_underlying(MapDisplay::Following) : 0) |
         (menu_open ? std::to_underlying(MapDisplay::Menu) : 0) |
         (district_ready ? std::to_underlying(MapDisplay::DistrictReady) : 0) |
-        (district_ready && NavigationTarget().value_or(0) ? std::to_underlying(MapDisplay::Waypoint) : 0),
-        std::memory_order_relaxed);
+        (district_ready && NavigationTarget().value_or(0) ? std::to_underlying(MapDisplay::Waypoint) : 0);
+    PublishCompanionMapStamp(pool, item_range, display);
+    companion_map_display.store(display, std::memory_order_relaxed);
     companion_map_seen.store(now.time_since_epoch().count(), std::memory_order_relaxed);
 }
 
@@ -1349,6 +1386,7 @@ void SetCompanionMapRequested(bool requested) {
     companion_map_requested.store(requested, std::memory_order_relaxed);
     if (!requested) {
         companion_map_seen.store(0, std::memory_order_relaxed);
+        InvalidateCompanionMapStamp();
         companion_map_action.store(MapAction::None, std::memory_order_relaxed);
         std::lock_guard lock(companion_drag_mutex);
         companion_drag = {};
@@ -1485,15 +1523,31 @@ bool DrawCompanionMapClip(VAddr handle, VAddr context, void PS4_SYSV_ABI (*draw)
     return true;
 }
 
-bool IsCompanionMapItem(u32 pool, VAddr item) {
+Scene::CompanionMapFrameStamp CompanionMapItemStamp(u32 pool, VAddr item) {
+    if (pool >= MapPoolCount) return {};
     const u64 range = companion_map_items[pool].load(std::memory_order_acquire);
-    if (!range) return false;
+    if (!range) return {};
     const VAddr base = MenuKit::Read<VAddr>(MenuKit::Game(ItemPools) + u64{pool} * sizeof(VAddr));
-    return item >= base + (range >> 32) && item < base + static_cast<u32>(range);
+    const auto contains = [base, item](u64 candidate) {
+        return item >= base + (candidate >> 32) && item < base + static_cast<u32>(candidate);
+    };
+    if (!contains(range)) return {};
+    std::lock_guard lock(companion_map_stamp_mutex);
+    return contains(companion_map_items[pool].load(std::memory_order_relaxed))
+               ? companion_map_stamps[pool]
+               : Scene::CompanionMapFrameStamp{};
+}
+
+Scene::CompanionMapFrameStamp CurrentCompanionMapFrameStamp() {
+    std::lock_guard lock(companion_map_stamp_mutex);
+    return CompanionMapOpen() ? companion_map_current_stamp : Scene::CompanionMapFrameStamp{};
 }
 
 void ForgetCompanionMapItems(u32 pool) {
+    if (pool >= MapPoolCount) return;
+    std::lock_guard lock(companion_map_stamp_mutex);
     companion_map_items[pool].store(0, std::memory_order_relaxed);
+    companion_map_stamps[pool] = {};
 }
 
 bool NativeMapOpen() {

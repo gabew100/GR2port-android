@@ -166,8 +166,13 @@ public class CompanionIterationTest {
     }
 
     private void publishMap(long request, int mode, Bitmap bitmap, long availableAt, long now) throws Exception {
-        call("publishMapFrame", new Class<?>[]{long.class, int.class, Bitmap.class, long.class, long.class},
-                request, mode, bitmap, availableAt, now);
+        publishStampedMap(request, mode, bitmap, availableAt, 0L, 0L, now);
+    }
+
+    private void publishStampedMap(long request, int mode, Bitmap bitmap, long producedAt, long page,
+                                   long view, long now) throws Exception {
+        call("publishMapFrame", new Class<?>[]{long.class, int.class, Bitmap.class, long.class,
+                long.class, long.class, long.class}, request, mode, bitmap, producedAt, page, view, now);
     }
 
     @Test public void idleWorldMapSkipsCaptureWithoutThrottlingDistrictOrInteraction() throws Exception {
@@ -234,6 +239,7 @@ public class CompanionIterationTest {
         static int calls;
         static int normalReleases;
         static int waypointResult;
+        static long mapPage, mapView;
         static boolean dragAccepted = true;
         static final java.util.List<Integer> actions = new java.util.ArrayList<>();
         @Implementation protected static boolean nativeAction(int action) {
@@ -243,6 +249,9 @@ public class CompanionIterationTest {
         @Implementation protected static void nativeCancelMapDrag() { calls++; }
         @Implementation protected static int nativeMapWaypointResult(long request) {
             return waypointResult;
+        }
+        @Implementation protected static boolean nativeMapFrameIsCurrent(long page, long view) {
+            return page == mapPage && view == mapView;
         }
         @Implementation protected static long nativeRequestMissionWaypoint(String mission, boolean clear) {
             return 77L;
@@ -254,6 +263,35 @@ public class CompanionIterationTest {
             if (!active) normalReleases++;
             return dragAccepted;
         }
+    }
+
+    @Test
+    @Config(shadows = CancelDragRecorder.class)
+    public void sameModeMapFrameCannotSurviveANewPageOrView() throws Exception {
+        int district = 32 | 64 | 2048;
+        ImageView map = openMap(district, 100L);
+        Bitmap bitmap = Bitmap.createBitmap(200, 120, Bitmap.Config.ARGB_8888);
+        CancelDragRecorder.mapPage = 1;
+        CancelDragRecorder.mapView = 5;
+        set("nativeMapRequest", 61L);
+        publishStampedMap(61L, district, bitmap, 120L, 1L, 5L, 140L);
+        assertTrue((boolean) get("mapInputReady"));
+        var accepted = map.getDrawable();
+
+        CancelDragRecorder.mapView = 7; // World and back during a pending Android callback.
+        set("nativeMapRequest", 62L);
+        publishStampedMap(62L, district, bitmap, 150L, 1L, 5L, 155L);
+        assertSame(accepted, map.getDrawable());
+        assertFalse((boolean) get("mapInputReady"));
+
+        CancelDragRecorder.mapPage = 2; // The district was rebuilt without a Java mode change.
+        set("nativeMapRequest", 63L);
+        publishStampedMap(63L, district, bitmap, 160L, 1L, 7L, 165L);
+        assertSame(accepted, map.getDrawable());
+        set("nativeMapRequest", 64L);
+        publishStampedMap(64L, district, bitmap, 170L, 2L, 7L, 175L);
+        assertNotSame(accepted, map.getDrawable());
+        assertTrue((boolean) get("mapInputReady"));
     }
 
     @Test

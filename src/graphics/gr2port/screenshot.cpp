@@ -80,6 +80,7 @@ u64 g_preview_ready = 0;
 u64 g_preview_inflight = 0;
 bool g_save_inflight = false;
 bool g_map_inflight = false;
+std::optional<Scene::CompanionMapFrameStamp> g_map_stamp_inflight;
 Image g_map_preview;
 #endif
 
@@ -268,6 +269,7 @@ void Record(Memory& memory, vk::CommandBuffer cmd, const Scene::Header& header, 
     g_save_inflight = save;
     g_preview_inflight = preview;
     g_map_inflight = map;
+    g_map_stamp_inflight = map ? std::optional{header.ui.companion_map_stamp} : std::nullopt;
 #endif
 }
 
@@ -280,7 +282,8 @@ void Collect(u32 slot) {
 #ifdef __ANDROID__
     g_map_inflight = false;
     if (g_preview_inflight != 0) {
-        Preview frame{g_extent.width, g_extent.height, std::vector<u8>(g_buffer.mapped, end)};
+        Preview frame{g_extent.width, g_extent.height, std::vector<u8>(g_buffer.mapped, end),
+                      std::exchange(g_map_stamp_inflight, std::nullopt)};
         std::scoped_lock lock(g_preview_mutex);
         g_preview = std::move(frame);
         g_preview_ready = g_preview_inflight;

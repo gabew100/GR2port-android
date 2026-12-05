@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <memory>
 #include <vector>
+#include <time.h>
 #include <SDL3/SDL_timer.h>
 #include "core/libraries/pad/pad.h"
 #include "graphics/gr2port/photo_ui.h"
@@ -602,15 +603,49 @@ jobject PreviewBitmap(JNIEnv* env, jclass presentation, Gr2Port::Screenshot::Pre
                   : nullptr;
 }
 
+bool IsCurrentMapPreview(const Gr2Port::Screenshot::Preview& frame) {
+    using namespace Gr2Port;
+    if (!frame.companion_map_stamp) {
+        // The ordinary pause map still uses the general picture until it has its own stamped path.
+        return !PlayerControl::CompanionMapOpen() && PlayerControl::NativeMapOpen();
+    }
+    const auto& captured = *frame.companion_map_stamp;
+    const auto current = PlayerControl::CurrentCompanionMapFrameStamp();
+    timespec now{};
+    if (clock_gettime(CLOCK_BOOTTIME, &now) != 0) return false;
+    const u64 now_ms = static_cast<u64>(now.tv_sec) * 1000 + now.tv_nsec / 1000000;
+    constexpr u64 MaxAgeMs = 500; // Keep in step with CompanionUiState.MAP_INPUT_MS.
+    return captured.page_generation != 0 && captured.view_generation != 0 &&
+           captured.page_generation == current.page_generation &&
+           captured.view_generation == current.view_generation && captured.produced_at_ms != 0 &&
+           now_ms >= captured.produced_at_ms && now_ms - captured.produced_at_ms < MaxAgeMs;
+}
+
 } // namespace
 
 extern "C" JNIEXPORT jobject JNICALL
 Java_org_gr2port_android_CompanionPresentation_nativeMapFrame(JNIEnv* env, jclass presentation,
-                                                               jlong request) {
+                                                               jlong request, jlongArray stamp) {
     auto frame = Gr2Port::Screenshot::TakePreview(static_cast<u64>(request));
-    if (!frame || (!Gr2Port::PlayerControl::CompanionMapOpen() &&
-                   !Gr2Port::PlayerControl::NativeMapOpen())) return nullptr;
+    if (!frame || !IsCurrentMapPreview(*frame)) return nullptr;
+    if (frame->companion_map_stamp) {
+        if (!stamp || env->GetArrayLength(stamp) != 3) return nullptr;
+        const auto& captured = *frame->companion_map_stamp;
+        const jlong values[]{static_cast<jlong>(captured.produced_at_ms),
+                             static_cast<jlong>(captured.page_generation),
+                             static_cast<jlong>(captured.view_generation)};
+        env->SetLongArrayRegion(stamp, 0, 3, values);
+        if (env->ExceptionCheck()) return nullptr;
+    }
     return PreviewBitmap(env, presentation, *frame);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_gr2port_android_CompanionPresentation_nativeMapFrameIsCurrent(JNIEnv*, jclass,
+                                                                       jlong page, jlong view) {
+    const auto current = Gr2Port::PlayerControl::CurrentCompanionMapFrameStamp();
+    return current.page_generation != 0 && current.page_generation == static_cast<u64>(page) &&
+           current.view_generation == static_cast<u64>(view);
 }
 
 extern "C" JNIEXPORT jobject JNICALL

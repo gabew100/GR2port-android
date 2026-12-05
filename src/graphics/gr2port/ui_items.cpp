@@ -63,7 +63,7 @@ bool g_started = false;
 VAddr g_target = 0;
 bool g_kept = false;
 #ifdef __ANDROID__
-bool g_companion_map = false;
+Scene::CompanionMapFrameStamp g_companion_map{};
 u32 g_companion_map_pools = 0;
 #endif
 VAddr g_vtable = 0;
@@ -219,8 +219,8 @@ void RunItem(VAddr item, bool kept) {
     const u32 pool = PoolOf(item);
     Begin(pool);
 #ifdef __ANDROID__
-    g_companion_map = PlayerControl::IsCompanionMapItem(pool, item);
-    if (g_companion_map) g_companion_map_pools |= 1u << pool;
+    g_companion_map = PlayerControl::CompanionMapItemStamp(pool, item);
+    if (g_companion_map.page_generation) g_companion_map_pools |= 1u << pool;
 #endif
     const VAddr vtable = Load<VAddr>(item);
     g_kept = kept;
@@ -241,7 +241,7 @@ void RunItem(VAddr item, bool kept) {
         kind->after(item);
     }
 #ifdef __ANDROID__
-    g_companion_map = false;
+    g_companion_map = {};
 #endif
     Settle(first);
     g_kept = false;

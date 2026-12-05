@@ -10,6 +10,12 @@
 
 #include "common/types.h"
 
+#ifdef __ANDROID__
+namespace Gr2Port::Scene {
+struct CompanionMapFrameStamp;
+}
+#endif
+
 namespace Xbyak {
 class CodeGenerator;
 }
@@ -81,7 +87,8 @@ int MapWaypointResult(u64 request);
 u64 RequestMissionWaypoint(std::string mission, bool clear);
 int MissionWaypointResult(u64 request);
 bool DrawCompanionMapClip(VAddr handle, VAddr context, void PS4_SYSV_ABI (*draw)(u64, u64));
-bool IsCompanionMapItem(u32 pool, VAddr item);
+Scene::CompanionMapFrameStamp CompanionMapItemStamp(u32 pool, VAddr item);
+Scene::CompanionMapFrameStamp CurrentCompanionMapFrameStamp();
 void ForgetCompanionMapItems(u32 pool);
 bool NativeMapOpen();
 #endif

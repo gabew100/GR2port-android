@@ -114,7 +114,8 @@ final class CompanionPresentation extends Presentation {
     private static native Bitmap nativePreview(long request);
     private static native void nativeSetMapRequested(boolean requested);
     private static native long nativeRequestMapFrame();
-    private static native Bitmap nativeMapFrame(long request);
+    private static native Bitmap nativeMapFrame(long request, long[] stamp);
+    private static native boolean nativeMapFrameIsCurrent(long page, long view);
     private static native boolean nativeMapDrag(float x, float y, boolean active);
     private static native void nativeCancelMapDrag();
     private static native long nativeMapTap(float x, float y, float radius);
@@ -151,6 +152,7 @@ final class CompanionPresentation extends Presentation {
     private long mapTransitionUntil;
     private int mapTransitionFrom;
     private int nativeMapFrameMode, nativeMapRequestMode;
+    private long nativeMapFramePage, nativeMapFrameView;
     private boolean mapInputReady;
     private long mapWaypointRequest, mapWaypointUntil;
     private boolean clearingMapWaypoint, mapWaypointNoticeCurrent;
@@ -621,7 +623,7 @@ final class CompanionPresentation extends Presentation {
         if (transitionEnded) mapTransitionUntil = 0;
         boolean ready = mapTransitionUntil == 0 && tab == MAP_TAB && nativeMapVisible && state(STATE_NATIVE_MAP) &&
                 CompanionUiState.freshFrame(nativeMapFrameTime, now, CompanionUiState.MAP_INPUT_MS) &&
-                nativeMapFrameMode == mapMode();
+                nativeMapFrameMode == mapMode() && isMapFrameCurrent(nativeMapFramePage, nativeMapFrameView);
         if (ready == mapInputReady && !transitionEnded) return;
         if (mapInputReady && !ready) nativeMapView.cancelGesture();
         mapInputReady = ready;
@@ -637,6 +639,7 @@ final class CompanionPresentation extends Presentation {
     }
 
     private boolean mapAction(int action, long now) {
+        if (nativeMapFramePage != 0) updateMapInput(now);
         if (!mapInputReady) return false;
         mapInteractionUntil = now + MAP_INTERACTION_TAIL_MS;
         if (!nativeAction(action)) return false;
@@ -735,6 +738,7 @@ final class CompanionPresentation extends Presentation {
         nativeMapVisible = visible;
         nativeMapRequest = 0;
         nativeMapFrameTime = 0;
+        nativeMapFramePage = nativeMapFrameView = 0;
         mapInteractionUntil = 0;
         mapTransitionUntil = 0;
         mapInputReady = false;
@@ -775,16 +779,20 @@ final class CompanionPresentation extends Presentation {
         nativeMapLoading = true;
         frameWorker.execute(() -> {
             Bitmap bitmap = null;
+            long[] stamp = new long[3];
             Trace.beginSection("GR2MapRead");
             try {
-                bitmap = nativeMapFrame(request);
+                bitmap = nativeMapFrame(request, stamp);
             } catch (RuntimeException | UnsatisfiedLinkError ignored) {
             } finally {
                 Trace.endSection();
             }
             Bitmap result = bitmap;
-            long availableAt = SystemClock.elapsedRealtime();
-            handler.post(() -> publishMapFrame(request, mode, result, availableAt, SystemClock.elapsedRealtime()));
+            // Dedicated map uses CLOCK_BOOTTIME from the guest draw. The ordinary pause-map
+            // fallback does not yet carry production metadata.
+            long frameTime = stamp[0] != 0 ? stamp[0] : SystemClock.elapsedRealtime();
+            handler.post(() -> publishMapFrame(request, mode, result, frameTime, stamp[1], stamp[2],
+                    SystemClock.elapsedRealtime()));
         });
     }
 
@@ -796,19 +804,27 @@ final class CompanionPresentation extends Presentation {
                 && CompanionUiState.freshFrame(nativeMapFrameTime, now, WORLD_MAP_IDLE_CAPTURE_MS);
     }
 
-    private void publishMapFrame(long request, int mode, Bitmap result, long availableAt, long now) {
+    private static boolean isMapFrameCurrent(long page, long view) {
+        return page == 0 || nativeMapFrameIsCurrent(page, view);
+    }
+
+    private void publishMapFrame(long request, int mode, Bitmap result, long frameTime, long page,
+                                 long view, long now) {
         nativeMapLoading = false;
         if (stopped || !nativeMapVisible || nativeMapRequest != request || result == null) return;
         nativeMapRequest = 0;
         if (mode != mapMode()) return;
         // Time spent waiting for the UI thread must not extend the life of a frame.
-        if (!CompanionUiState.freshFrame(availableAt, now, CompanionUiState.MAP_INPUT_MS)) {
+        if (!CompanionUiState.freshFrame(frameTime, now, CompanionUiState.MAP_INPUT_MS) ||
+                !isMapFrameCurrent(page, view)) {
             updateMapInput(now);
             return;
         }
         boolean first = nativeMapFrameTime == 0 || nativeMapFrameMode != mode;
         nativeMapFrameMode = mode;
-        nativeMapFrameTime = availableAt;
+        nativeMapFrameTime = frameTime;
+        nativeMapFramePage = page;
+        nativeMapFrameView = view;
         Trace.beginSection("GR2MapPresent");
         try {
             nativeMapView.showFrame(result);
@@ -931,6 +947,7 @@ final class CompanionPresentation extends Presentation {
         }
 
         @Override public boolean onTouchEvent(MotionEvent event) {
+            if (nativeMapFramePage != 0) updateMapInput(SystemClock.elapsedRealtime());
             if (!mapInputReady) {
                 cancelGesture();
                 return false;
