@@ -27,12 +27,14 @@ An unchecked item may have verified partial work; complete it only when its orig
 | B13 | Verified locally | `f95f43398`: exact native waypoint IDs; story aliases normalize only in journal fields. `eps` stays distinct, with `ep` used only for a title fallback. 43 new pure checks. | Verify aliases with supported save fixtures as part of device QA. |
 | B07 / C02 | Partial | `f95f43398`: Activity pause disarms viewfinder commands before Presentation stop, and resume re-arms only the active Camera tab. | Other Camera commands, system lifecycle and physical inputs. |
 | H06 | Hosted preflight passed | [Android run](https://github.com/gabew100/GR2port-android/actions/runs/47584065456) passed both Companion test steps including cold dependency resolution. Latest patch adds the native queue test. [Desktop CI](https://github.com/gabew100/GR2port-android/actions/runs/47584065476) passed Linux, but its repository-wide formatter flags pre-existing files and a few touched blocks. | Confirm full ARM64/APK and Windows CI; fix touched style blocks without formatting unrelated code. |
+| B04 | Partial | `a8a573a09`: Set/Clear reports the observed guest selection and a revision shared with journal observations. Android updates existing buttons before re-enabling them; old journal samples cannot roll back a newer outcome. Extended Robolectric coverage includes rapid reversal, late journal data, newer external changes, and acknowledgements while off-tab. 70 logic, 38 Robolectric, 2 SQL tests, Android/D8/aapt2, and Android/Windows native syntax checks passed. | Verify actual HUD acknowledgement on Thor, and test a failed guest read. B05 active-mission Clear and B06 command cancellation remain open. |
+| A03 / H07 | Test matrix prepared | [Companion QA](companion-qa.md) has six mapped fixture scenarios and the evidence to collect. No device or save was used. | Run the scenarios in an isolated install with copied v1.11 saves. |
 
 Latest verification: 70 logic checks, 38 Robolectric tests, two SQL trace-query
 tests and four native queue cases passed, plus Java/D8/aapt2, six ARM64 and
 five Windows syntax checks. Device and full APK results are separate.
-Next: implement B03/B04 acknowledgements using the actual guest result,
-and carry a revision across waypoint acknowledgements and journal samples.
+Next: make B03 Show objective report its own outcome, keep active-mission Clear
+reachable (B05), and define the native cancellation boundary for B06.
 
 ## Checklist index
 

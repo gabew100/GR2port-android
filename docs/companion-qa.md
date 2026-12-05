@@ -30,6 +30,34 @@ Physical dual-screen checks on AYN Thor (Android 13), using a test installation 
 4. Switch to Camera and check the live preview, controls, and screenshot action. Suspend/resume or disconnect the lower screen; the last tab should reopen, and a missing live view should not leave behind an apparently usable old picture.
 5. Compare equivalent gameplay with the Companion enabled and disabled before drawing any FPS or battery conclusions.
 
+## Isolated Thor acceptance matrix
+
+Do not use or replace the player's normal installation. Use a separately identified QA build,
+its own game/config directories, and a disposable copy of a matching v1.11 save. Before writing
+anything, verify the target device, APK application ID, and QA save destination, and make sure
+no one is using the device. If isolation or a matching fixture cannot be verified, leave the
+row unrun. Never attach APK signing material, game dumps, or saves to the report.
+
+The locations below are fixture suggestions from the port plan and checked-in benchmark routes.
+They're not claims that these checks have passed on Thor. Record the verified scene at run time
+and choose an equivalent fixture if a marker, activity, or camera mode is unavailable.
+
+| Scene / fixture | Exercise and expected result | Run / evidence |
+|---|---|---|
+| Title → Episode 4 checkpoint, with a confirmed live objective | Cold start, start gameplay, locate its objective from Missions, return to title, and load again. Title/loading must not leave an actionable stale map or camera. Record the active objective before and after loading. | Not run |
+| Auldnoir, with two revealed markers visible together and one identified by name (e.g. Supply Depot) | Move Kat with Follow active; pan or pinch, then tap the intended visible marker. Compare the gameplay HUD to the selected marker; tapping blank space or a now-hidden marker must not replace an existing waypoint. | Not run |
+| Auldnoir World/District route | From District, open Quick Menu, go to World, then select a district. Double-tap during the switch, then test ordinary pause-map takeover and return. Confirm original controller navigation, caption/tutorial and subtitles are unaffected. | Not run |
+| Bungua after Episode 3, with **Fly Me to the Storm** or another confirmed ready mission | Track the ready mission, immediately clear/retrack, then start it. Check that the HUD agrees, selection is not replayed after a page switch, and Clear stays reachable if the guest preserves it. | Not run |
+| Camera-capable free roam and a copied save with equipped talismans and a large inventory | Open/close the viewfinder while holding and releasing a controller input. Capture a companion PNG, reopen it, and compare it with the guest Picture Roll separately. Inspect Gear with large text and ensure camera shutdown does not leave a stale image or held input. | Not run |
+| Repeatable gameplay route, e.g. the [Episode 4 benchmark](../android/benchmarks/thor-episode-04.json) | Switch tabs mid-gesture; sleep/wake the lower display; background/resume and test controller hotplug. Repeat the same route with Companion off, idle World, active World, District follow and active Camera. Record both screens and timing/thermal samples for each mode. | Not run |
+
+For each run, record the commit SHA, APK SHA-256, model/Android version, display mode, graphics
+profile, fixture identifier (no save contents), exact command or actions, and result with a
+trace/log/screenshot reference. Label each result as compile, mocked UI, native integration,
+or on-device. For timing samples include the mode, route, run order, sample window length,
+starting/ending temperatures, FPS, p95/p99 frame intervals, and companion preview age/delivery
+rate where measured. Report missing metrics as not measured, not zero.
+
 ## Map performance comparison
 
 Capture Android system traces from debuggable builds using the same graphics profile, save, device power settings, and starting temperature. Use an instrumented baseline with only the idle pacing change disabled, so both captures have the same trace sections. Once warmed up, record equal windows for an idle World map, World panning/zooming, and live District tracking. Repeat in alternating order.
