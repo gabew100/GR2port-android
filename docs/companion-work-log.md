@@ -23,10 +23,14 @@ An unchecked item may have verified partial work; complete it only when its orig
 | B01 / B09 | Partial | `85cb6ae44`: dedicated map frames carry native page/view generations and boot-clock production time. Native and Android reject stale frames, including a round trip and a rebuild with unchanged mode bits. 27 logic checks, 33 Robolectric tests, 2 trace-query tests, Java/D8/aapt2, and Android ARM64 and Windows syntax checks for affected units passed. | Projection revision, distinct ordinary pause-map ownership, full hosted links and device reproduction. |
 | H06 | Partial | `b05696395`: Android CI now runs all three synthetic suites. The Maven/Robolectric wrapper passed offline using the pinned versions. | Confirm cold dependency resolution and ARM64/APK checks in hosted CI. |
 
-Next: B02 needs a projection revision or stable marker record belonging to the
-published frame. Separate B09 pause-map ownership from generic picture previews.
-For B07, start with a lifecycle-scoped, acknowledged Hide/Show result; wait
-for authoritative guest state before claiming that Camera or Picture Roll opened.
+| B02 | Partial | `095772cd0`: a tap uses the marker projection shown at finger-down. Native revalidates that marker before changing the waypoint and does not retarget a stale or disappeared marker. Robolectric verifies tap binding across two draws; a native helper harness passed ten timing and marker cases. | Verify a crowded moving district and guest waypoint mutation on Thor. |
+| B07 | Partial | `095772cd0`: Hide/Show Viewfinder now waits for a native result, expires across suspend, and retires on tab exit or presentation stop. Two Robolectric cases cover acknowledgement and late-result retirement. | Activity pause-before-stop; authoritative Camera open/close, Picture Roll, and PNG save results; physical controls. |
+
+The two fixes passed 27 logic checks, 36 Robolectric tests, two SQL trace-query
+tests, Java/D8/aapt2, six ARM64 and five Windows syntax checks. Device and
+full APK results are separate. Next: separate B09 preview owners and keep
+native camera commands tied to active foreground lifecycle. Continue B03/B04
+acknowledgements alongside those changes.
 
 ## Checklist index
 
