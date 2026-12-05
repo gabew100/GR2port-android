@@ -61,6 +61,8 @@ Clock::time_point journal_sampled_at;
 bool journal_refresh_requested = false;
 Clock::time_point map_sampled_at;
 std::string journal;
+// Journal samples and acknowledged waypoint changes share this event order under metrics_mutex.
+u64 waypoint_revision = 0;
 std::atomic<bool> companion_active{false};
 std::atomic<bool> companion_map_requested{false};
 std::atomic<Clock::duration::rep> companion_map_seen{0};
@@ -113,7 +115,7 @@ struct MissionWaypointRequest {
 std::mutex mission_waypoint_mutex;
 std::optional<MissionWaypointRequest> mission_waypoint_request;
 u64 last_mission_waypoint_request = 0;
-int mission_waypoint_result = 0;
+MissionWaypointReply mission_waypoint_result;
 struct DistrictView {
     std::optional<MapPoint> pan;
     float zoom;
@@ -924,13 +926,20 @@ std::string RegisteredMission(VAddr node) {
     return std::string(MarkerMission(MarkerKey(node + 0x11c)));
 }
 
-std::string SelectedMission(VAddr hud, VAddr hud_state) {
+std::optional<std::string> SelectedMission(VAddr hud, VAddr hud_state) {
     VAddr target = 0, head = 0;
     u32 key = 0;
-    if (!ReadGuest(hud_state + HudNavigationTarget, target) || !target ||
-        !ReadGuest(target + SceneObjectKey, key) || !ReadGuest(hud + 0x28, head) || !head) return {};
+    if (!ReadGuest(hud_state + HudNavigationTarget, target)) {
+        return std::nullopt;
+    }
+    if (!target) {
+        return std::string{};
+    }
+    if (!ReadGuest(target + SceneObjectKey, key) || !ReadGuest(hud + 0x28, head) || !head) {
+        return std::nullopt;
+    }
     const VAddr node = FindKeyNode(head, key);
-    return node ? RegisteredMission(node) : std::string{};
+    return node ? std::optional{RegisteredMission(node)} : std::nullopt;
 }
 
 VAddr ReadHudState() {
@@ -1155,7 +1164,10 @@ std::string SampleJournal(std::string objective) {
     }
     VAddr hud = 0;
     if (const VAddr state = ReadHudState(); state && ReadGlobal(HudMap, hud) && hud) {
-        result["selectedMission"] = SelectedMission(hud, state);
+        if (auto selected = SelectedMission(hud, state)) {
+            result["selectedMission"] = std::move(*selected);
+            result["waypointRevision"] = ++waypoint_revision;
+        }
     }
     const VAddr clears = DatabaseValue(saved, "EventClearFlags");
     if (HasTag(clears, 0)) {
@@ -1390,6 +1402,14 @@ int ApplyMissionWaypoint(const MissionWaypointRequest& request) {
         if (SelectedMission(hud, hud_state) != request.mission) return -1;
         return SetMapWaypoint(hud, EmptyMarkerKey) && NavigationTarget() == VAddr{0} ? 1 : -1;
     }
+    if (SelectedMission(hud, hud_state) == request.mission) {
+        return 1;
+    }
+    const auto set_and_confirm = [&](u32 key) {
+        return SetMapWaypoint(hud, key) && SelectedMission(hud, hud_state) == request.mission
+                   ? 1
+                   : -1;
+    };
     u32 key = EmptyMarkerKey;
     {
         std::lock_guard lock(metrics_mutex);
@@ -1400,7 +1420,7 @@ int ApplyMissionWaypoint(const MissionWaypointRequest& request) {
     using NavigationNameRoutine = VAddr PS4_SYSV_ABI (*)(VAddr, u32);
     const auto name = Read<NavigationNameRoutine>(Read<VAddr>(hud) + HudNavigationNameMethod);
     if (key != EmptyMarkerKey && Core::Recompiled::Call(name, hud, key)) {
-        return SetMapWaypoint(hud, key) ? 1 : -1;
+        return set_and_confirm(key);
     }
     VAddr head = 0;
     if (!ReadGuest(hud + 0x28, head) || !head) return 0;
@@ -1411,7 +1431,7 @@ int ApplyMissionWaypoint(const MissionWaypointRequest& request) {
         key = node.key;
         return false;
     }, 512);
-    return key == EmptyMarkerKey ? 0 : SetMapWaypoint(hud, key) ? 1 : -1;
+    return key == EmptyMarkerKey ? 0 : set_and_confirm(key);
 }
 
 void UpdateMissionWaypoint() {
@@ -1423,14 +1443,22 @@ void UpdateMissionWaypoint() {
     }
     const int result = Clock::now() >= request->expires ? -1 : ApplyMissionWaypoint(*request);
     if (result == 0) return;
+    MissionWaypointReply reply{.status = result};
+    if (result > 0) {
+        std::lock_guard lock(metrics_mutex);
+        reply.revision = ++waypoint_revision;
+        if (!request->clear) {
+            reply.selected = request->mission;
+        }
+        journal_refresh_requested = true;
+    }
     {
         std::lock_guard lock(mission_waypoint_mutex);
         if (mission_waypoint_request && mission_waypoint_request->id == request->id) {
             mission_waypoint_request.reset();
-            mission_waypoint_result = result;
+            mission_waypoint_result = std::move(reply);
         }
     }
-    if (result > 0) RefreshJournal();
 }
 #endif
 
@@ -1475,7 +1503,7 @@ void SetCompanionActive(bool active) {
     if (!active) {
         std::lock_guard lock(mission_waypoint_mutex);
         mission_waypoint_request.reset();
-        mission_waypoint_result = -1;
+        mission_waypoint_result = {.status = -1};
     }
 }
 
@@ -1560,13 +1588,15 @@ u64 RequestMissionWaypoint(std::string mission, bool clear) {
     if (mission_waypoint_request && now < mission_waypoint_request->expires) return 0;
     const u64 id = ++last_mission_waypoint_request;
     mission_waypoint_request = MissionWaypointRequest{id, std::move(mission), clear, now + std::chrono::seconds(3)};
-    mission_waypoint_result = 0;
+    mission_waypoint_result = {};
     return id;
 }
 
-int MissionWaypointResult(u64 request) {
+MissionWaypointReply MissionWaypointResult(u64 request) {
     std::lock_guard lock(mission_waypoint_mutex);
-    return request && request == last_mission_waypoint_request ? mission_waypoint_result : -1;
+    return request && request == last_mission_waypoint_request
+               ? mission_waypoint_result
+               : MissionWaypointReply{.status = -1};
 }
 
 bool DrawCompanionMapClip(VAddr handle, VAddr context, void PS4_SYSV_ABI (*draw)(u64, u64)) {

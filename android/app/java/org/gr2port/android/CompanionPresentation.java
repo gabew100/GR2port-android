@@ -124,7 +124,7 @@ final class CompanionPresentation extends Presentation {
     private static native long nativeClearMapWaypoint();
     private static native int nativeMapWaypointResult(long request);
     private static native long nativeRequestMissionWaypoint(String mission, boolean clear);
-    private static native int nativeMissionWaypointResult(long request);
+    private static native String nativeMissionWaypointResult(long request);
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -173,9 +173,21 @@ final class CompanionPresentation extends Presentation {
     private int gameDataGeneration;
     private CompanionUiState.MissionFilter missionFilter = CompanionUiState.MissionFilter.ALL;
     private String trackedMission = "";
+    private long waypointRevision;
     private String missionWaypointMessage = "";
     private TextView missionWaypointNotice;
-    private final ArrayList<Button> missionWaypointButtons = new ArrayList<>();
+    private final ArrayList<MissionWaypointButton> missionWaypointButtons = new ArrayList<>();
+
+    private static final class MissionWaypointButton {
+        final String id, name;
+        final Button button;
+
+        MissionWaypointButton(String id, String name, Button button) {
+            this.id = id;
+            this.name = name;
+            this.button = button;
+        }
+    }
     private long missionWaypointRequest, missionWaypointUntil, missionWaypointNoticeUntil;
     private boolean clearingMissionWaypoint;
     private boolean powerUp;
@@ -385,7 +397,7 @@ final class CompanionPresentation extends Presentation {
                     pollMapWaypoint(now);
                     pollMapObjective(now);
                 }
-                pollMissionWaypoint(now);
+                if (gameState >= 0) pollMissionWaypoint(now);
                 pollCompanionData(now);
                 if (tab == CAMERA_TAB) {
                     updateCameraPreview(now);
@@ -1219,19 +1231,27 @@ final class CompanionPresentation extends Presentation {
             return;
         }
         JSONObject previous = journal;
+        String oldTrackedSection = tab == MISSIONS_TAB ? trackedMissionOutsideReadyList() : "";
         journal = sample;
         journalPayload = data;
-        trackedMission = CompanionUiState.canonicalMissionId(journal.optString("selectedMission"));
+        if (!journal.has("waypointRevision") && waypointRevision == 0) {
+            // Older samples had no revision; never trust one after a versioned observation.
+            if (journal.opt("selectedMission") instanceof String)
+                trackedMission = CompanionUiState.canonicalMissionId(journal.optString("selectedMission"));
+        } else {
+            applyWaypointObservation(journal, "waypointRevision");
+        }
         updateJournalStatus();
         updateMapMission();
         updateHeaderGems();
         if (tab == MISSIONS_TAB) {
             if (freshnessChanged || journalChanged(previous, "CurrentMissionName", "ReadyMissionName",
-                    "MissionReplay", "EventCheckPoint", "availableMissions", "selectedMission")) {
+                    "MissionReplay", "EventCheckPoint", "availableMissions") ||
+                    !oldTrackedSection.equals(trackedMissionOutsideReadyList())) {
                 renderLiveJournal();
-            } else if (journalChanged(previous, "missionObjective")) {
-                // Objective text can change while someone is using the list. Keep its controls attached.
-                updateMissionObjectiveText();
+            } else {
+                if (journalChanged(previous, "missionObjective")) updateMissionObjectiveText();
+                updateMissionWaypointUi();
             }
         }
         if (tab == GEAR_TAB && journalChanged(previous, "Level", "upgrades", "equipped", "talismans"))
@@ -1255,6 +1275,17 @@ final class CompanionPresentation extends Presentation {
         ready.remove("");
         ready.remove(CompanionUiState.journalMissionId(journal.optString("CurrentMissionName")));
         return ready;
+    }
+
+    private String trackedMissionOutsideReadyList() {
+        if (trackedMission.isEmpty()) return "";
+        String current = CompanionUiState.journalMissionId(journal.optString("CurrentMissionName"));
+        return trackedMissionOutsideReadyList(current, readyMissions());
+    }
+
+    private String trackedMissionOutsideReadyList(String current, Set<String> ready) {
+        return !trackedMission.isEmpty() && !trackedMission.equals(current) &&
+                (!ready.contains(trackedMission) || !missionFilter.includes(trackedMission)) ? trackedMission : "";
     }
 
     private String missionKind(String code) {
@@ -1361,8 +1392,7 @@ final class CompanionPresentation extends Presentation {
             card.addView(objective, space);
             append(liveJournal, card, 14);
         }
-        boolean selectedOutsideList = !trackedMission.isEmpty() && !trackedMission.equals(current) &&
-                (!ready.contains(trackedMission) || !missionFilter.includes(trackedMission));
+        boolean selectedOutsideList = !trackedMissionOutsideReadyList(current, ready).isEmpty();
         if (selectedOutsideList) {
             TextView title = label("Tracked mission", 13, GOLD);
             title.setTypeface(MEDIUM);
@@ -1430,13 +1460,10 @@ final class CompanionPresentation extends Presentation {
         info.addView(heading(name, 18));
         if (!name.equals(kind)) info.addView(label(kind, 13, MUTED));
         row.addView(info, weight());
-        boolean tracked = id.equals(trackedMission);
-        String action = tracked ? "Clear waypoint" : "Set waypoint";
-        Button track = button(action, () -> requestMissionWaypoint(id, tracked));
-        track.setContentDescription(action + " " + name);
-        track.setSelected(tracked);
-        track.setEnabled(canRequestMissionWaypoint());
-        missionWaypointButtons.add(track);
+        Button track = button("", () -> requestMissionWaypoint(id, id.equals(trackedMission)));
+        MissionWaypointButton control = new MissionWaypointButton(id, name, track);
+        updateMissionWaypointButton(control, canRequestMissionWaypoint());
+        missionWaypointButtons.add(control);
         row.addView(track, spacedButton());
         append(liveJournal, row, 3);
         rule(liveJournal);
@@ -1451,7 +1478,35 @@ final class CompanionPresentation extends Presentation {
         missionWaypointNotice.setVisibility(missionWaypointMessage.isEmpty() ? View.GONE : View.VISIBLE);
         setText(missionWaypointNotice, missionWaypointMessage);
         boolean enabled = canRequestMissionWaypoint();
-        for (Button button : missionWaypointButtons) button.setEnabled(enabled);
+        for (MissionWaypointButton button : missionWaypointButtons) updateMissionWaypointButton(button, enabled);
+    }
+
+    private void updateMissionWaypointButton(MissionWaypointButton control, boolean enabled) {
+        boolean tracked = control.id.equals(trackedMission);
+        String action = tracked ? "Clear waypoint" : "Set waypoint";
+        setText(control.button, action);
+        String description = action + " " + control.name;
+        if (!TextUtils.equals(control.button.getContentDescription(), description))
+            control.button.setContentDescription(description);
+        control.button.setSelected(tracked);
+        control.button.setEnabled(enabled);
+    }
+
+    // Acknowledgements and journal samples share a monotonic sequence generated on the guest thread.
+    private boolean applyWaypointObservation(JSONObject sample, String revisionKey) {
+        Object revisionValue = sample.opt(revisionKey);
+        Object selectedValue = sample.opt("selectedMission");
+        if (!(revisionValue instanceof Integer || revisionValue instanceof Long) ||
+                !(selectedValue instanceof String)) return false;
+        long revision = ((Number) revisionValue).longValue();
+        String selected = (String) selectedValue;
+        if (revision <= 0 || (!selected.isEmpty() &&
+                CompanionUiState.canonicalMissionId(selected).isEmpty())) return false;
+        if (revision > waypointRevision) {
+            waypointRevision = revision;
+            trackedMission = selected;
+        }
+        return true;
     }
 
     private void requestMissionWaypoint(String mission, boolean clear) {
@@ -1484,18 +1539,29 @@ final class CompanionPresentation extends Presentation {
             }
             return;
         }
-        int result = nativeMissionWaypointResult(missionWaypointRequest);
-        if (result == 0 && now < missionWaypointUntil) return;
+        String result = nativeMissionWaypointResult(missionWaypointRequest);
+        if (result == null && now < missionWaypointUntil) return;
+        String oldTrackedSection = tab == MISSIONS_TAB ? trackedMissionOutsideReadyList() : "";
+        boolean confirmed = false;
+        if (result != null && !result.isEmpty()) {
+            try {
+                confirmed = applyWaypointObservation(new JSONObject(result), "revision");
+            } catch (JSONException ignored) { }
+        }
         missionWaypointRequest = 0;
         missionWaypointNoticeUntil = now + WAYPOINT_NOTICE_MS;
-        if (result > 0) {
+        if (confirmed) {
             missionWaypointMessage = clearingMissionWaypoint ? "Waypoint cleared" : "Waypoint set";
             nextJournalSample = 0;
+            updateMapMission();
         } else {
             missionWaypointMessage = clearingMissionWaypoint ? "Could not clear the waypoint" :
                     "Mission waypoint unavailable here";
         }
-        updateMissionWaypointUi();
+        if (confirmed && tab == MISSIONS_TAB && !oldTrackedSection.equals(trackedMissionOutsideReadyList()))
+            renderLiveJournal();
+        else
+            updateMissionWaypointUi();
     }
 
     private void renderGear() {

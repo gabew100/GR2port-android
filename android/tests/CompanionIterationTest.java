@@ -241,6 +241,8 @@ public class CompanionIterationTest {
         static int normalReleases;
         static int mapPreviewCancellations, cameraPreviewCancellations;
         static int waypointResult;
+        static String missionWaypointResult;
+        static final java.util.List<String> missionWaypointActions = new java.util.ArrayList<>();
         static long mapPage, mapView, tappedProjection;
         static boolean dragAccepted = true;
         static final java.util.List<Integer> actions = new java.util.ArrayList<>();
@@ -262,10 +264,11 @@ public class CompanionIterationTest {
             return 90L;
         }
         @Implementation protected static long nativeRequestMissionWaypoint(String mission, boolean clear) {
+            missionWaypointActions.add((clear ? "clear:" : "set:") + mission);
             return 77L;
         }
-        @Implementation protected static int nativeMissionWaypointResult(long request) {
-            return waypointResult;
+        @Implementation protected static String nativeMissionWaypointResult(long request) {
+            return missionWaypointResult;
         }
         @Implementation protected static boolean nativeMapDrag(float x, float y, boolean active) {
             if (!active) normalReleases++;
@@ -764,6 +767,8 @@ public class CompanionIterationTest {
     public void pendingWaypointAndNoticeExpiryKeepMissionControlsInPlace() throws Exception {
         set("gameState", 0);
         page(1);
+        CancelDragRecorder.missionWaypointActions.clear();
+        CancelDragRecorder.missionWaypointResult = null;
         journal("1{\"availableMissions\":[\"sm01\",\"cm03\"]}");
         View body = (View) get("body");
         View filter = labeled(body, "Filter ready missions: All");
@@ -776,14 +781,40 @@ public class CompanionIterationTest {
         assertFalse(labeled(body, "Set waypoint Challenge mission 03").isEnabled());
         assertEquals(77L, get("missionWaypointRequest"));
 
-        CancelDragRecorder.waypointResult = 1;
+        call("pollMissionWaypoint", new Class<?>[]{long.class}, 99L);
+        assertFalse(track.isEnabled());
+        CancelDragRecorder.missionWaypointResult = "{\"revision\":8,\"selectedMission\":\"sm01\"}";
         call("pollMissionWaypoint", new Class<?>[]{long.class}, 100L);
         assertEquals("Waypoint set", text("missionWaypointNotice"));
         assertTrue(track.isEnabled());
+        assertSame(track, labeled(body, "Clear waypoint Side mission 01"));
         call("pollMissionWaypoint", new Class<?>[]{long.class}, get("missionWaypointNoticeUntil"));
         assertEquals(View.GONE, ((View) get("missionWaypointNotice")).getVisibility());
         assertSame(filter, labeled(body, "Filter ready missions: All"));
+        assertSame(track, labeled(body, "Clear waypoint Side mission 01"));
+
+        // A worker holding the previous empty selection must not revert the confirmed Set.
+        journal("1{\"availableMissions\":[\"sm01\",\"cm03\"],\"waypointRevision\":7,\"selectedMission\":\"\"}");
+        assertSame(track, labeled(body, "Clear waypoint Side mission 01"));
+        track.performClick();
+        CancelDragRecorder.missionWaypointResult = "{\"revision\":9,\"selectedMission\":\"\"}";
+        call("pollMissionWaypoint", new Class<?>[]{long.class}, 102L);
         assertSame(track, labeled(body, "Set waypoint Side mission 01"));
+        journal("1{\"availableMissions\":[\"sm01\",\"cm03\"],\"waypointRevision\":8,\"selectedMission\":\"sm01\"}");
+        track.performClick();
+        assertEquals(java.util.List.of("set:sm01", "clear:sm01", "set:sm01"),
+                CancelDragRecorder.missionWaypointActions);
+
+        page(0);
+        CancelDragRecorder.missionWaypointResult = "{\"revision\":10,\"selectedMission\":\"sm01\"}";
+        call("pollMissionWaypoint", new Class<?>[]{long.class}, 103L);
+        page(1);
+        assertNotNull(labeled(body, "Clear waypoint Side mission 01"));
+        journal("1{\"availableMissions\":[\"sm01\",\"cm03\"],\"selectedMission\":\"cm03\"}");
+        assertNotNull(labeled(body, "Clear waypoint Side mission 01"));
+        journal("1{\"availableMissions\":[\"sm01\",\"cm03\"],\"waypointRevision\":11,\"selectedMission\":\"cm03\"}");
+        assertNotNull(labeled(body, "Clear waypoint Challenge mission 03"));
+        assertNotNull(labeled(body, "Set waypoint Side mission 01"));
     }
 
     @Test public void unknownAreaDoesNotReuseOldLocation() throws Exception {

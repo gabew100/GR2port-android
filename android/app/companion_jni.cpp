@@ -642,9 +642,15 @@ Java_org_gr2port_android_CompanionPresentation_nativeRequestMissionWaypoint(JNIE
     return static_cast<jlong>(Gr2Port::PlayerControl::RequestMissionWaypoint(std::move(id), clear));
 }
 
-extern "C" JNIEXPORT jint JNICALL
-Java_org_gr2port_android_CompanionPresentation_nativeMissionWaypointResult(JNIEnv*, jclass, jlong request) {
-    return Gr2Port::PlayerControl::MissionWaypointResult(static_cast<u64>(request));
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_gr2port_android_CompanionPresentation_nativeMissionWaypointResult(JNIEnv* env, jclass, jlong request) {
+    const auto reply = Gr2Port::PlayerControl::MissionWaypointResult(static_cast<u64>(request));
+    if (reply.status == 0) return nullptr;
+    if (reply.status < 0) return env->NewStringUTF("");
+    const auto json = nlohmann::json{
+        {"revision", reply.revision}, {"selectedMission", reply.selected},
+    }.dump();
+    return env->NewStringUTF(json.c_str());
 }
 
 extern "C" JNIEXPORT jlong JNICALL

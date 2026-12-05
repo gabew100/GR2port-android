@@ -85,7 +85,12 @@ u64 TapCompanionMap(u64 projection_revision, float x, float y, float radius);
 u64 ClearCompanionMapWaypoint();
 int MapWaypointResult(u64 request);
 u64 RequestMissionWaypoint(std::string mission, bool clear);
-int MissionWaypointResult(u64 request);
+struct MissionWaypointReply {
+    int status = 0;
+    u64 revision = 0;
+    std::string selected;
+};
+MissionWaypointReply MissionWaypointResult(u64 request);
 bool DrawCompanionMapClip(VAddr handle, VAddr context, void PS4_SYSV_ABI (*draw)(u64, u64));
 Scene::CompanionMapFrameStamp CompanionMapItemStamp(u32 pool, VAddr item);
 Scene::CompanionMapFrameStamp CurrentCompanionMapFrameStamp();
