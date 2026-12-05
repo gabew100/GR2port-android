@@ -233,12 +233,42 @@ public class CompanionIterationTest {
     public static class CancelDragRecorder extends ShadowDialog {
         static int calls;
         static int normalReleases;
-        @Implementation protected static boolean nativeAction(int action) { return true; }
+        static final java.util.List<Integer> actions = new java.util.ArrayList<>();
+        @Implementation protected static boolean nativeAction(int action) {
+            actions.add(action);
+            return true;
+        }
         @Implementation protected static void nativeCancelMapDrag() { calls++; }
         @Implementation protected static boolean nativeMapDrag(float x, float y, boolean active) {
             if (!active) normalReleases++;
             return true;
         }
+    }
+
+    @Test
+    @Config(shadows = CancelDragRecorder.class)
+    public void objectiveShortcutWaitsForDistrictAfterClosingWorldAndItsMenu() throws Exception {
+        int world = 32 | 64 | 256;
+        int menuOverWorld = world | 1024;
+        int district = 32 | 64 | 2048;
+        CancelDragRecorder.actions.clear();
+        openMap(menuOverWorld, 100L, false);
+        call("showObjective", new Class<?>[0]);
+        set("objectiveUntil", 3_000L);
+        call("pollMapObjective", new Class<?>[]{long.class}, 110L);
+        assertEquals(java.util.List.of(17), CancelDragRecorder.actions);
+        assertFalse((boolean) get("mapInputReady"));
+        assertEquals("Switching map view…", text("nativeMapStatus"));
+
+        openMap(world, 140L);
+        call("pollMapObjective", new Class<?>[]{long.class}, 150L);
+        assertEquals(java.util.List.of(17, 17), CancelDragRecorder.actions);
+        assertFalse((boolean) get("mapInputReady"));
+
+        openMap(district, 180L);
+        call("pollMapObjective", new Class<?>[]{long.class}, 190L);
+        assertEquals(java.util.List.of(17, 17, 21), CancelDragRecorder.actions);
+        assertEquals(0L, get("objectiveUntil"));
     }
 
     @Test

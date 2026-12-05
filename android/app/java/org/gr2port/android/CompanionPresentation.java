@@ -154,7 +154,7 @@ final class CompanionPresentation extends Presentation {
     private long mapWaypointRequest, mapWaypointUntil;
     private boolean clearingMapWaypoint;
     private long objectiveUntil;
-    private boolean objectiveReturning;
+    private int objectiveReturningFrom = -1;
     private long nextJournalSample;
     private boolean journalLoading;
     private long cameraRequest, cameraRequestTime, nextCameraFrame, cameraFrameTime;
@@ -626,16 +626,21 @@ final class CompanionPresentation extends Presentation {
     }
 
     private void mapAction(int action) {
-        if (!mapInputReady) return;
-        noteMapInteraction();
-        if (nativeAction(action) && state(STATE_COMPANION_MAP)
+        mapAction(action, SystemClock.elapsedRealtime());
+    }
+
+    private boolean mapAction(int action, long now) {
+        if (!mapInputReady) return false;
+        mapInteractionUntil = now + MAP_INTERACTION_TAIL_MS;
+        if (!nativeAction(action)) return false;
+        if (state(STATE_COMPANION_MAP)
                 && (action == MAP_WORLD || action == MAP_MENU || action == MAP_BACK || action == MAP_SELECT)) {
             // Fresh captures for the old view are still possible until the game handles the action.
-            long now = SystemClock.elapsedRealtime();
             mapTransitionFrom = mapViewIdentity();
             mapTransitionUntil = now + MAP_SWITCH_TIMEOUT_MS;
             updateMapInput(now);
         }
+        return true;
     }
 
     private void noteMapInteraction() {
@@ -684,7 +689,7 @@ final class CompanionPresentation extends Presentation {
     private void showObjective() {
         showPage(MAP_TAB);
         objectiveUntil = SystemClock.elapsedRealtime() + MAP_TIMEOUT_MS;
-        objectiveReturning = false;
+        objectiveReturningFrom = -1;
     }
 
     private void pollMapObjective(long now) {
@@ -693,10 +698,13 @@ final class CompanionPresentation extends Presentation {
             objectiveUntil = 0;
             if (mapWaypointRequest == 0)
                 showMapWaypointNotice("Objective map unavailable here", now + WAYPOINT_NOTICE_MS);
-        } else if (mapInputReady && state(STATE_DISTRICT_READY) && nativeAction(MAP_FIND_OBJECTIVE)) {
+        } else if (state(STATE_DISTRICT_READY) && mapAction(MAP_FIND_OBJECTIVE, now)) {
             objectiveUntil = 0;
-        } else if (mapInputReady && !objectiveReturning && (state(STATE_MAP_WORLD) || state(STATE_MAP_MENU))) {
-            objectiveReturning = nativeAction(MAP_BACK);
+        } else if (state(STATE_MAP_WORLD) || state(STATE_MAP_MENU)) {
+            int sourceView = mapViewIdentity();
+            // Closing the quick menu may expose World before a second Back can return to District.
+            if (sourceView != objectiveReturningFrom && mapAction(MAP_BACK, now))
+                objectiveReturningFrom = sourceView;
         }
     }
 
