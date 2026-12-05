@@ -555,8 +555,31 @@ public class CompanionIterationTest {
         assertEquals("Show viewfinder", text("hideButton"));
     }
 
+    @Test public void delayedCameraFrameExpiresInTheUiQueueAndDoesNotSlowTheRetry() throws Exception {
+        page(3);
+        set("gameState", 4);
+        Bitmap bitmap = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888);
+        ImageView preview = (ImageView) get("cameraPreview");
+        set("cameraRequest", 11L);
+        publishCamera(11L, bitmap, 1_000L);
+        assertNotNull(preview.getDrawable());
+        set("cameraRequest", 12L);
+        publishCamera(12L, bitmap, 2_000L, 5_000L);
+        assertNull(preview.getDrawable());
+        assertEquals("Waiting for game view", text("cameraPreviewStatus"));
+        assertEquals(0L, get("nextCameraFrame"));
+        set("cameraRequest", 13L);
+        publishCamera(13L, bitmap, 5_010L, 5_025L);
+        assertNotNull(preview.getDrawable());
+        assertEquals(5_010L, get("cameraFrameTime"));
+    }
+
     private void publishCamera(long request, Bitmap bitmap, long now) throws Exception {
-        call("publishCameraFrame", new Class<?>[]{long.class, Bitmap.class, long.class},
-                request, bitmap, now);
+        publishCamera(request, bitmap, now, now);
+    }
+
+    private void publishCamera(long request, Bitmap bitmap, long availableAt, long now) throws Exception {
+        call("publishCameraFrame", new Class<?>[]{long.class, Bitmap.class, long.class, long.class},
+                request, bitmap, availableAt, now);
     }
 }

@@ -1625,16 +1625,22 @@ final class CompanionPresentation extends Presentation {
                 bitmap = nativePreview(request);
             } catch (RuntimeException | UnsatisfiedLinkError ignored) { }
             Bitmap result = bitmap;
-            handler.post(() -> publishCameraFrame(request, result, SystemClock.elapsedRealtime()));
+            long availableAt = SystemClock.elapsedRealtime();
+            handler.post(() -> publishCameraFrame(request, result, availableAt, SystemClock.elapsedRealtime()));
         });
     }
 
-    private void publishCameraFrame(long request, Bitmap result, long now) {
+    private void publishCameraFrame(long request, Bitmap result, long availableAt, long now) {
         cameraLoading = false;
         if (stopped || gameState < 0 || cameraPreview == null ||
                 cameraRequest != request || result == null) return;
         cameraRequest = 0;
-        cameraFrameTime = now;
+        if (!CompanionUiState.freshFrame(availableAt, now, MAP_TIMEOUT_MS)) {
+            nextCameraFrame = 0;
+            updateCameraPreview(now);
+            return;
+        }
+        cameraFrameTime = availableAt;
         nextCameraFrame = now + CAMERA_INTERVAL_MS;
         cameraPreview.setImageBitmap(result);
         cameraPreviewStatus.setVisibility(View.GONE);

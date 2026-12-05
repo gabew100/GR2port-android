@@ -15,6 +15,7 @@ The map gesture test verifies that losing a fresh map frame cancels the pinch de
 The accessibility check verifies that a paused frame is hidden from screen readers, the status can announce the pause, and fresh District and World frames expose different descriptions.
 The map capture test verifies that switching views retires an outstanding capture immediately. Its late callback is discarded, and only a new frame for the active view restores controls.
 Time spent waiting for the Android UI thread counts toward a map frame's freshness; a delayed callback cannot make an expired frame interactive again.
+A Camera preview that expires in the Android UI queue is also dropped, without delaying the next capture.
 Idle World view skips a new capture for 80 ms after a fresh frame. District tracking, capturing the first frame of a new view, and visible navigation interactions retain the normal cadence. Measure actual rendering cost on hardware before claiming an FPS improvement.
 
 Physical dual-screen checks on AYN Thor (Android 13), using a test installation and copied save:
