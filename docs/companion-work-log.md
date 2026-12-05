@@ -18,19 +18,21 @@ An unchecked item may have verified partial work; complete it only when its orig
 | A03 / H07 | Open | No physical run for this baseline. No regular installation or saves altered. | Use an isolated package and copied v1.11 fixtures; follow the existing [physical checks](companion-qa.md). |
 | B03 / B04 / B09 / B10 / B11 / C03 | Partial at baseline | Local tests cover the District objective transition, stable waypoint controls while pending, companion-only capture retirement, button transition guards, interrupted pan/pinch, and notice dismissal. | Native acknowledgements, full capture identity, gesture routing and physical checks remain open. |
 | B11 | Gesture fallback verified locally | [00e6c83a4](https://github.com/gabew100/GR2port-android/commit/00e6c83a4287d02cfd85e721bf711ba219dee1b9): new Robolectric regression failed before the change and passed after it. District, World, and Quick Menu reject unintended directional input; ordinary pause-map navigation still works in the fixture. 27 logic checks, 31 presentation tests, 2 trace-query tests, Java compilation, D8 and aapt2 passed. | Test the actual native pause-map takeover and interrupted gestures on Thor; no device claims yet. |
-
 | B12 | Partial | `46b2378b8`: malformed, absent and ambiguous empty native payloads preserve recorded progress and disable live actions. Robolectric covers failure, valid empty lists and recovery. | Authoritative save/session identity, partial-snapshot signaling and localized JNI encoding. |
 | B01 / B09 | Partial | `85cb6ae44`: dedicated map frames carry native page/view generations and boot-clock production time. Native and Android reject stale frames, including a round trip and a rebuild with unchanged mode bits. 27 logic checks, 33 Robolectric tests, 2 trace-query tests, Java/D8/aapt2, and Android ARM64 and Windows syntax checks for affected units passed. | Projection revision, distinct ordinary pause-map ownership, full hosted links and device reproduction. |
 | H06 | Partial | `b05696395`: Android CI now runs all three synthetic suites. The Maven/Robolectric wrapper passed offline using the pinned versions. | Confirm cold dependency resolution and ARM64/APK checks in hosted CI. |
-
 | B02 | Partial | `095772cd0`: a tap uses the marker projection shown at finger-down. Native revalidates that marker before changing the waypoint and does not retarget a stale or disappeared marker. Robolectric verifies tap binding across two draws; a native helper harness passed ten timing and marker cases. | Verify a crowded moving district and guest waypoint mutation on Thor. |
 | B07 | Partial | `095772cd0`: Hide/Show Viewfinder now waits for a native result, expires across suspend, and retires on tab exit or presentation stop. Two Robolectric cases cover acknowledgement and late-result retirement. | Activity pause-before-stop; authoritative Camera open/close, Picture Roll, and PNG save results; physical controls. |
+| B09 | Partial | `f95f43398`: separate Camera, pause-map, and Companion-map preview queues, with cancellation on tab exit, view change, timeout or disconnect. Four C++ queue tests cover owner isolation, cancellation, supersession, and fairness alongside deliberate saves. | Positively tag ordinary pause-map pixels at production; validate screenshot and preview collisions on Thor. |
+| B13 | Verified locally | `f95f43398`: exact native waypoint IDs; story aliases normalize only in journal fields. `eps` stays distinct, with `ep` used only for a title fallback. 43 new pure checks. | Verify aliases with supported save fixtures as part of device QA. |
+| B07 / C02 | Partial | `f95f43398`: Activity pause disarms viewfinder commands before Presentation stop, and resume re-arms only the active Camera tab. | Other Camera commands, system lifecycle and physical inputs. |
+| H06 | Hosted preflight passed | [Android run](https://github.com/gabew100/GR2port-android/actions/runs/47584065456) passed both Companion test steps including cold dependency resolution. Latest patch adds the native queue test. [Desktop CI](https://github.com/gabew100/GR2port-android/actions/runs/47584065476) passed Linux, but its repository-wide formatter flags pre-existing files and a few touched blocks. | Confirm full ARM64/APK and Windows CI; fix touched style blocks without formatting unrelated code. |
 
-The two fixes passed 27 logic checks, 36 Robolectric tests, two SQL trace-query
-tests, Java/D8/aapt2, six ARM64 and five Windows syntax checks. Device and
-full APK results are separate. Next: separate B09 preview owners and keep
-native camera commands tied to active foreground lifecycle. Continue B03/B04
-acknowledgements alongside those changes.
+Latest verification: 70 logic checks, 38 Robolectric tests, two SQL trace-query
+tests and four native queue cases passed, plus Java/D8/aapt2, six ARM64 and
+five Windows syntax checks. Device and full APK results are separate.
+Next: implement B03/B04 acknowledgements using the actual guest result,
+and carry a revision across waypoint acknowledgements and journal samples.
 
 ## Checklist index
 
