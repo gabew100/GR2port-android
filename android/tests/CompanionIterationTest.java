@@ -243,6 +243,12 @@ public class CompanionIterationTest {
         @Implementation protected static int nativeMapWaypointResult(long request) {
             return waypointResult;
         }
+        @Implementation protected static long nativeRequestMissionWaypoint(String mission, boolean clear) {
+            return 77L;
+        }
+        @Implementation protected static int nativeMissionWaypointResult(long request) {
+            return waypointResult;
+        }
         @Implementation protected static boolean nativeMapDrag(float x, float y, boolean active) {
             if (!active) normalReleases++;
             return true;
@@ -614,6 +620,33 @@ public class CompanionIterationTest {
         assertEquals("Head to the plaza", text("missionObjectiveText"));
         assertEquals(View.VISIBLE, ((View) get("missionObjectiveText")).getVisibility());
         assertSame(shortcut, get("missionObjectiveButton"));
+    }
+
+    @Test
+    @Config(shadows = CancelDragRecorder.class)
+    public void pendingWaypointAndNoticeExpiryKeepMissionControlsInPlace() throws Exception {
+        set("gameState", 0);
+        page(1);
+        journal("1{\"availableMissions\":[\"sm01\",\"cm03\"]}");
+        View body = (View) get("body");
+        View filter = labeled(body, "Filter ready missions: All");
+        View track = labeled(body, "Set waypoint Side mission 01");
+        assertTrue(track.isEnabled());
+        assertTrue(track.performClick());
+        assertSame(filter, labeled(body, "Filter ready missions: All"));
+        assertSame(track, labeled(body, "Set waypoint Side mission 01"));
+        assertFalse(track.isEnabled());
+        assertFalse(labeled(body, "Set waypoint Challenge mission 03").isEnabled());
+        assertEquals(77L, get("missionWaypointRequest"));
+
+        CancelDragRecorder.waypointResult = 1;
+        call("pollMissionWaypoint", new Class<?>[]{long.class}, 100L);
+        assertEquals("Waypoint set", text("missionWaypointNotice"));
+        assertTrue(track.isEnabled());
+        call("pollMissionWaypoint", new Class<?>[]{long.class}, get("missionWaypointNoticeUntil"));
+        assertEquals(View.GONE, ((View) get("missionWaypointNotice")).getVisibility());
+        assertSame(filter, labeled(body, "Filter ready missions: All"));
+        assertSame(track, labeled(body, "Set waypoint Side mission 01"));
     }
 
     @Test public void unknownAreaDoesNotReuseOldLocation() throws Exception {

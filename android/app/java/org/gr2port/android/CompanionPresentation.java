@@ -46,6 +46,7 @@ import android.widget.TextView;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.LinkedHashSet;
 import java.util.Locale;
@@ -167,6 +168,8 @@ final class CompanionPresentation extends Presentation {
     private CompanionUiState.MissionFilter missionFilter = CompanionUiState.MissionFilter.ALL;
     private String trackedMission = "";
     private String missionWaypointMessage = "";
+    private TextView missionWaypointNotice;
+    private final ArrayList<Button> missionWaypointButtons = new ArrayList<>();
     private long missionWaypointRequest, missionWaypointUntil, missionWaypointNoticeUntil;
     private boolean clearingMissionWaypoint;
     private boolean powerUp;
@@ -1035,6 +1038,9 @@ final class CompanionPresentation extends Presentation {
         body.removeAllViews();
         liveJournal = null;
         missionObjectiveButton = null;
+        missionObjectiveText = null;
+        missionWaypointNotice = null;
+        missionWaypointButtons.clear();
         journalStatus = null;
         cameraPreview = null;
         cameraStatus = null;
@@ -1044,6 +1050,12 @@ final class CompanionPresentation extends Presentation {
             rule(body);
             journalStatus = label("", 13, MUTED);
             body.addView(journalStatus);
+            if (tab == MISSIONS_TAB) {
+                missionWaypointNotice = label("", 14, GOLD);
+                missionWaypointNotice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+                append(body, missionWaypointNotice, 6);
+                updateMissionWaypointUi();
+            }
             liveJournal = column();
             body.addView(liveJournal);
             renderLiveJournal();
@@ -1259,6 +1271,8 @@ final class CompanionPresentation extends Presentation {
         liveJournal.removeAllViews();
         missionObjectiveButton = null;
         missionObjectiveText = null;
+        missionWaypointButtons.clear();
+        updateMissionWaypointUi();
         updateJournalStatus();
         if (journal.length() == 0) return;
         if (tab == MISSIONS_TAB) renderMissions();
@@ -1269,11 +1283,6 @@ final class CompanionPresentation extends Presentation {
         String current = missionGroup(journal.optString("CurrentMissionName"));
         Set<String> ready = readyMissions();
         if (ready.isEmpty()) missionFilter = CompanionUiState.MissionFilter.ALL;
-        if (!missionWaypointMessage.isEmpty()) {
-            TextView message = label(missionWaypointMessage, 14, GOLD);
-            message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-            append(liveJournal, message, 6);
-        }
         if (!current.isEmpty()) {
             LinearLayout card = column();
             card.setPadding(dp(16), dp(12), dp(16), dp(12));
@@ -1375,16 +1384,29 @@ final class CompanionPresentation extends Presentation {
         Button track = button(action, () -> requestMissionWaypoint(id, tracked));
         track.setContentDescription(action + " " + name);
         track.setSelected(tracked);
-        track.setEnabled(journalLive && gameState >= 0 && missionWaypointRequest == 0);
+        track.setEnabled(canRequestMissionWaypoint());
+        missionWaypointButtons.add(track);
         row.addView(track, spacedButton());
         append(liveJournal, row, 3);
         rule(liveJournal);
     }
 
+    private boolean canRequestMissionWaypoint() {
+        return journalLive && gameState >= 0 && missionWaypointRequest == 0;
+    }
+
+    private void updateMissionWaypointUi() {
+        if (missionWaypointNotice == null) return;
+        missionWaypointNotice.setVisibility(missionWaypointMessage.isEmpty() ? View.GONE : View.VISIBLE);
+        setText(missionWaypointNotice, missionWaypointMessage);
+        boolean enabled = canRequestMissionWaypoint();
+        for (Button button : missionWaypointButtons) button.setEnabled(enabled);
+    }
+
     private void requestMissionWaypoint(String mission, boolean clear) {
-        if (missionWaypointRequest != 0) return;
+        if (!canRequestMissionWaypoint()) return;
         try {
-            missionWaypointRequest = gameState < 0 ? 0 : nativeRequestMissionWaypoint(mission, clear);
+            missionWaypointRequest = nativeRequestMissionWaypoint(mission, clear);
         } catch (UnsatisfiedLinkError unavailable) {
             missionWaypointRequest = 0;
         }
@@ -1399,7 +1421,7 @@ final class CompanionPresentation extends Presentation {
             handler.removeCallbacks(poll);
             handler.post(poll);
         }
-        if (tab == MISSIONS_TAB) renderLiveJournal();
+        updateMissionWaypointUi();
     }
 
     private void pollMissionWaypoint(long now) {
@@ -1407,7 +1429,7 @@ final class CompanionPresentation extends Presentation {
             if (missionWaypointNoticeUntil != 0 && now >= missionWaypointNoticeUntil) {
                 missionWaypointMessage = "";
                 missionWaypointNoticeUntil = 0;
-                if (tab == MISSIONS_TAB) renderLiveJournal();
+                updateMissionWaypointUi();
             }
             return;
         }
@@ -1422,7 +1444,7 @@ final class CompanionPresentation extends Presentation {
             missionWaypointMessage = clearingMissionWaypoint ? "Could not clear the waypoint" :
                     "Mission waypoint unavailable here";
         }
-        if (tab == MISSIONS_TAB) renderLiveJournal();
+        updateMissionWaypointUi();
     }
 
     private void renderGear() {
