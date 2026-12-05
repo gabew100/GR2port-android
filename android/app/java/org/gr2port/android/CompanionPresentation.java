@@ -130,7 +130,7 @@ final class CompanionPresentation extends Presentation {
     private ScrollView scroll;
     private LinearLayout brand;
     private TextView areaStatus, mapRegion, mapContext, mapMission, mapObjective, mapFollow, nativeMapStatus;
-    private TextView waypointConfirmation, journalStatus, gemsValue;
+    private TextView waypointConfirmation, journalStatus, gemsValue, missionObjectiveText;
     private HeaderGauge healthGauge, gravityGauge, specialGauge;
     private int liveGems = -1;
     private String metricPayload;
@@ -1156,9 +1156,15 @@ final class CompanionPresentation extends Presentation {
         updateJournalStatus();
         updateMapMission();
         updateHeaderGems();
-        if (tab == MISSIONS_TAB && (freshnessChanged || journalChanged(previous, "CurrentMissionName",
-                "ReadyMissionName", "MissionReplay", "EventCheckPoint", "availableMissions",
-                "selectedMission", "missionObjective"))) renderLiveJournal();
+        if (tab == MISSIONS_TAB) {
+            if (freshnessChanged || journalChanged(previous, "CurrentMissionName", "ReadyMissionName",
+                    "MissionReplay", "EventCheckPoint", "availableMissions", "selectedMission")) {
+                renderLiveJournal();
+            } else if (journalChanged(previous, "missionObjective")) {
+                // Objective text can change while someone is using the list. Keep its controls attached.
+                updateMissionObjectiveText();
+            }
+        }
         if (tab == GEAR_TAB && journalChanged(previous, "Level", "upgrades", "equipped", "talismans"))
             renderLiveJournal();
     }
@@ -1233,6 +1239,13 @@ final class CompanionPresentation extends Presentation {
         return journalLive ? journal.optString("missionObjective").trim() : "";
     }
 
+    private void updateMissionObjectiveText() {
+        if (missionObjectiveText == null) return;
+        String objective = liveObjective();
+        setText(missionObjectiveText, objective);
+        missionObjectiveText.setVisibility(objective.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
     private void updateJournalStatus() {
         if (journalStatus == null) return;
         String message = journal.length() == 0 ? "Waiting for save data" :
@@ -1245,6 +1258,7 @@ final class CompanionPresentation extends Presentation {
         if (liveJournal == null) return;
         liveJournal.removeAllViews();
         missionObjectiveButton = null;
+        missionObjectiveText = null;
         updateJournalStatus();
         if (journal.length() == 0) return;
         if (tab == MISSIONS_TAB) renderMissions();
@@ -1270,8 +1284,9 @@ final class CompanionPresentation extends Presentation {
             card.addView(label(title.equals(missionKind(current)) ? progress :
                     missionKind(current) + " · " + progress, 13, GOLD));
             card.addView(heading(title, 29));
-            String objectiveText = liveObjective();
-            if (!objectiveText.isEmpty()) card.addView(label(objectiveText, 14, PAPER));
+            missionObjectiveText = label("", 14, PAPER);
+            card.addView(missionObjectiveText);
+            updateMissionObjectiveText();
             String checkpoint = journal.optString("EventCheckPoint");
             if (!checkpoint.isEmpty() && !checkpoint.equalsIgnoreCase("None")) {
                 String checkpointLabel = checkpoint.contains(" ") ? "Checkpoint · " + checkpoint : "Checkpoint recorded";

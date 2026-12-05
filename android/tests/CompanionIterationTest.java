@@ -588,6 +588,34 @@ public class CompanionIterationTest {
         assertNotNull(labeled(body, "Clear waypoint Side mission 01"));
     }
 
+    @Test public void objectiveTextRefreshKeepsMissionControlsInPlace() throws Exception {
+        set("gameState", 0);
+        page(1);
+        String prefix = "1{\"CurrentMissionName\":\"ep04\",\"availableMissions\":[\"sm01\",\"cm03\"],"
+                + "\"missionObjective\":";
+        journal(prefix + "\"Follow the marker\"}");
+        View body = (View) get("body");
+        View filter = labeled(body, "Filter ready missions: All");
+        View track = labeled(body, "Set waypoint Side mission 01");
+        View shortcut = (View) get("missionObjectiveButton");
+        assertNotNull(filter);
+        assertNotNull(track);
+        assertNotNull(shortcut);
+
+        journal(prefix + "\"Meet your contact\"}");
+        assertSame(filter, labeled(body, "Filter ready missions: All"));
+        assertSame(track, labeled(body, "Set waypoint Side mission 01"));
+        assertSame(shortcut, get("missionObjectiveButton"));
+        assertEquals("Meet your contact", text("missionObjectiveText"));
+        assertEquals(View.VISIBLE, ((View) get("missionObjectiveText")).getVisibility());
+        journal(prefix + "\"\"}");
+        assertEquals(View.GONE, ((View) get("missionObjectiveText")).getVisibility());
+        journal(prefix + "\"Head to the plaza\"}");
+        assertEquals("Head to the plaza", text("missionObjectiveText"));
+        assertEquals(View.VISIBLE, ((View) get("missionObjectiveText")).getVisibility());
+        assertSame(shortcut, get("missionObjectiveButton"));
+    }
+
     @Test public void unknownAreaDoesNotReuseOldLocation() throws Exception {
         metrics("{\"area\":\"cc_a_root\",\"values\":[70,100,100,50,100,100]}");
         assertEquals("Auldnoir", text("areaStatus"));
