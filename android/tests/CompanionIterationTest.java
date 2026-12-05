@@ -134,6 +134,37 @@ public class CompanionIterationTest {
         }
     }
 
+    @Test
+    @Config(qualifiers = "w320dp-h360dp-mdpi")
+    public void worldMapControlsFitOnShortDisplay() throws Exception {
+        int world = 32 | 64 | 256;
+        View map = openMap(world, 100L);
+        set("gameState", world | 4096); // Active waypoint; its button must not cover the others.
+        call("updateMapFrameState", new Class<?>[0]);
+        call("updateMapHeader", new Class<?>[0]);
+        View root = (View) get("root");
+        root.measure(View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY));
+        root.layout(0, 0, 320, 360);
+        View picture = (View) map.getParent();
+        int previousRight = 0;
+        for (String name : new String[]{"zoomInButton", "zoomOutButton", "centerMapButton", "selectMapButton",
+                "clearMapWaypoint"}) {
+            View control = (View) get(name);
+            View group = (View) control.getParent();
+            assertSame(picture, group.getParent());
+            assertEquals(View.VISIBLE, control.getVisibility());
+            assertTrue(name + " should remain at least 48dp tall (was " + control.getHeight()
+                    + ", map height " + picture.getHeight() + ")", control.getHeight() >= 48);
+            assertTrue(name + " should fit in the map viewport of height " + picture.getHeight(),
+                    group.getTop() + control.getBottom() <= picture.getHeight());
+            assertTrue(name + " should not overlap the previous button",
+                    group.getLeft() + control.getLeft() >= previousRight);
+            previousRight = group.getLeft() + control.getRight();
+            assertTrue(name + " should fit horizontally", previousRight <= picture.getWidth());
+        }
+    }
+
     @Test public void cachedObjectiveIsNotActionableAndLiveOneStaysOnMap() throws Exception {
         set("gameState", 0);
         String source = "{\"CurrentMissionName\":\"ep04\",\"selectedMission\":\"sm01\","

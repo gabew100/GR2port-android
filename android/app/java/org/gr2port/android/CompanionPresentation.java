@@ -439,7 +439,11 @@ final class CompanionPresentation extends Presentation {
         nativeMapStatus.setBackgroundColor(INK);
         picture.addView(nativeMapStatus, new FrameLayout.LayoutParams(-1, -1));
 
-        LinearLayout controls = column();
+        var config = getContext().getResources().getConfiguration();
+        // A vertical stack can make the last controls untappable on a short lower screen.
+        boolean controlsAcross = config.screenWidthDp >= 300
+                && config.screenHeightDp / Math.max(config.fontScale, 1f) < 420;
+        LinearLayout controls = controlsAcross ? horizontal() : column();
         zoomInButton = mapControl(controls, "+", "Zoom in", MAP_ZOOM_IN);
         zoomOutButton = mapControl(controls, "−", "Zoom out", MAP_ZOOM_OUT);
         centerMapButton = mapControl(controls, "◎", "Center on Kat", MAP_CENTER);
@@ -459,12 +463,18 @@ final class CompanionPresentation extends Presentation {
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         noticeSpace.setMargins(dp(10), 0, dp(10), dp(42));
         picture.addView(waypointConfirmation, noticeSpace);
-        clearMapWaypoint = button("Clear waypoint", () -> {
+        clearMapWaypoint = button(controlsAcross ? "Clear" : "Clear waypoint", () -> {
             if (mapInputReady && mapWaypointRequest == 0) startMapWaypoint(nativeClearMapWaypoint(), true);
         });
-        FrameLayout.LayoutParams clearSpace = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
-        clearSpace.setMargins(dp(8), dp(8), dp(8), 0);
-        picture.addView(clearMapWaypoint, clearSpace);
+        clearMapWaypoint.setContentDescription("Clear waypoint");
+        if (controlsAcross) {
+            // Keep Clear in the same row so it cannot overlap the zoom controls.
+            controls.addView(clearMapWaypoint, spacedButton());
+        } else {
+            FrameLayout.LayoutParams clearSpace = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+            clearSpace.setMargins(dp(8), dp(8), dp(8), 0);
+            picture.addView(clearMapWaypoint, clearSpace);
+        }
         mapPanel.addView(picture, new LinearLayout.LayoutParams(-1, 0, 1));
         rule(mapPanel);
 
@@ -498,7 +508,11 @@ final class CompanionPresentation extends Presentation {
         control.setTextSize(21);
         control.setContentDescription(description);
         LinearLayout.LayoutParams space = new LinearLayout.LayoutParams(dp(48), -2);
-        space.bottomMargin = dp(5);
+        if (controls.getOrientation() == LinearLayout.HORIZONTAL) {
+            space.setMarginStart(dp(5));
+        } else {
+            space.bottomMargin = dp(5);
+        }
         controls.addView(control, space);
         return control;
     }
