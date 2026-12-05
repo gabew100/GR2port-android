@@ -1,0 +1,121 @@
+<!--
+SPDX-FileCopyrightText: 2026 GR2port Android contributors
+SPDX-License-Identifier: GPL-2.0-or-later
+-->
+
+# Companion improvement work log
+
+Review baseline: `d36bd3c3214c5bc2efe5f4f1584e928d1da7ba49`.
+Integration target: `android/companion-iteration`. No changes to `main` or public releases.
+An unchecked item may have verified partial work; complete it only when its original acceptance tests pass.
+
+## Evidence
+
+| ID | Status | Revision and evidence | Remaining work |
+|---|---|---|---|
+| A01 | Verified | Local and GitHub branch tips match the review baseline; clean checkout. Reviewed repository guidelines and branched from the baseline without altering upstream remotes. | None |
+| A02 | Partial | At the baseline, Temurin 17.0.20.1 and Android SDK 36: `bash android/tests/run-companion-ui-tests.sh` (27), `bash android/tests/run-companion-presentation-tests.sh` (30, offline Robolectric 4.14.1), `python android/tests/test_companion_map_trace.py` (2), and `git diff --check origin/main...HEAD` passed. [Desktop build](https://github.com/gabew100/GR2port-android/actions/runs/47581233923) passed. | Confirm [ARM64 and APK CI](https://github.com/gabew100/GR2port-android/actions/runs/47581233924); physical Thor acceptance is separate. |
+| A03 / H07 | Open | No physical run for this baseline. No regular installation or saves altered. | Use an isolated package and copied v1.11 fixtures; follow the existing [physical checks](companion-qa.md). |
+| B03 / B04 / B09 / B10 / B11 / C03 | Partial at baseline | Local tests cover the District objective transition, stable waypoint controls while pending, companion-only capture retirement, button transition guards, interrupted pan/pinch, and notice dismissal. | Native acknowledgements, full capture identity, gesture routing and physical checks remain open. |
+| B11 | Gesture fallback verified locally | [00e6c83a4](https://github.com/gabew100/GR2port-android/commit/00e6c83a4287d02cfd85e721bf711ba219dee1b9): new Robolectric regression failed before the change and passed after it. District, World, and Quick Menu reject unintended directional input; ordinary pause-map navigation still works in the fixture. 27 logic checks, 31 presentation tests, 2 trace-query tests, Java compilation, D8 and aapt2 passed. | Test the actual native pause-map takeover and interrupted gestures on Thor; no device claims yet. |
+
+Next: B01 and B09 share a capture boundary. Attach map identity to the actual
+render packet (not the Java request), carry it through readback, then validate
+it before allowing B02 marker actions. Keep source, ownership and timestamp
+independent from the page/projection identity.
+
+## Checklist index
+
+### Baseline and process
+
+- [x] A01: Establish the base
+- [ ] A02: Establish the baseline
+- [ ] A03: Set up repeatable scenes
+- [ ] A04: Organize incremental changes
+- [ ] A05: Track completion here
+
+### Correctness
+
+- [ ] B01: Give map frames a native identity
+- [ ] B02: Bind a map tap to what the player saw
+- [ ] B03: Confirm the entire objective command
+- [ ] B04: Confirm mission waypoint identity immediately
+- [ ] B05: Keep Clear available when a tracked mission starts
+- [ ] B06: Order cancellation and waypoint application
+- [ ] B07: Put Camera actions on an acknowledged path
+- [ ] B08: Use real game readiness
+- [ ] B09: Give every capture its own owner
+- [ ] B10: Make native Quick Menu touches and buttons share transition handling
+- [ ] B11: Route gestures by view capability
+- [ ] B12: Handle a bad journal sample
+- [ ] B13: Align mission identifiers
+- [ ] B14: Confirm screenshot writes
+
+### Lifecycle and accessibility
+
+- [ ] C01: Select the correct display
+- [ ] C02: Keep useful view state through recreation
+- [ ] C03: Preserve mission row focus and layout
+- [ ] C04: Design controller and keyboard focus explicitly
+- [ ] C05: Expose real map actions to TalkBack
+- [ ] C06: Differentiate waiting, paused, and failed
+- [ ] C07: Make the toggle discoverable
+- [ ] C08: Localize the companion
+- [ ] C09: Fit the lower screen and keep controls reachable
+
+### Map
+
+- [ ] D01: Marker inspector
+- [ ] D02: Follow Kat and Browse
+- [ ] D03: Marker legend and filters
+- [ ] D04: Readable persistent waypoint
+- [ ] D05: Finger-anchored zoom
+- [ ] D06: Direct World district selection
+- [ ] D07: Favourite places
+- [ ] D08: Optional flight trail
+- [ ] D09: Clean map mode
+
+### Camera
+
+- [ ] E01: Give Camera the whole viewfinder it can use
+- [ ] E02: Add immediate review and a filmstrip
+- [ ] E03: Add a persistent gallery
+- [ ] E04: Offer truthful capture modes
+- [ ] E05: Optional composition guides
+- [ ] E06: Match preview update rate to use
+- [ ] E07: Photo location bookmarks
+
+### Missions and Gear
+
+- [ ] F01: Make the active objective and tracked waypoint distinct
+- [ ] F02: Group missions by district and show tracking eligibility
+- [ ] F03: Build a spoiler-aware mission journal
+- [ ] F04: Add challenge records
+- [ ] F05: Add search in the full journal
+- [ ] F06: Add optional objective history
+- [ ] F07: Build the talisman inventory
+- [ ] F08: Add talisman comparison
+- [ ] F09: Add loadout planning
+- [ ] F10: Add upgrade planning
+- [ ] F11: Add collection progress
+
+### Performance
+
+- [ ] G01: Measure the full path on Thor
+- [ ] G02: Size previews to what the surface can show
+- [ ] G03: Reduce measured copy and allocation churn
+- [ ] G04: Separate live data from asset loading
+- [ ] G05: Profile guest-side sampling
+- [ ] G06: Make hidden, paused, and idle states cheap
+- [ ] G07: Untangle the presentation incrementally
+
+### Acceptance
+
+- [ ] H01: Reliability change group
+- [ ] H02: Thor experience change group
+- [ ] H03: Map feature change group
+- [ ] H04: Camera feature change group
+- [ ] H05: Journal and Gear change group
+- [ ] H06: Wire preflight checks into Android CI
+- [ ] H07: Complete physical-device acceptance
+- [ ] H08: Refresh docs and captures

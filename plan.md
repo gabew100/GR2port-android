@@ -162,6 +162,12 @@ The initial Android source checkpoint is `352452d4`, followed by the campaign be
 
 ### Thor second-screen companion
 
+December 5: The [Companion work log](docs/companion-work-log.md) tracks the new
+reliability, lifecycle, Map, Camera, and journal milestones on the Companion
+branch. The review baseline passed 59 local checks and desktop CI. Native frame
+identity and input acknowledgement remain open. Physical acceptance and
+performance measurements require an isolated Thor test installation.
+
 December 1 at `25664a32` plus local changes, the Map tab gained a live objective line under the active mission name. The line uses the same localized text as the game's map banner, wraps in the mission strip, and clears when the journal goes stale or the strip shows another mission. Ten API 33 Robolectric tests with mocked JNI passed via `out/mission-objective-check/run-objective-layout.sh`, including layout at 1240 × 1080, wrapping at 320 dp and live objective updates.
 
 Windows Release (`cmd.exe /d /c out\verify-desktop-regression.cmd`) and Android NDK r30 ARM64 (`cmake --build out/android-game-configure --config Release --target gr2port gr2-fex-import-smoke -j 4`) passed. `out/mission-objective-check/package-debug.sh` normalized the SDL patch's Windows line endings in temporary staging, then built `out/mission-objective-check/gr2port-companion-objective-debug.apk` with 16 KiB ZIP alignment and v3 signature verification. APK SHA-256 is `1522b94d8ae476dfa360aaab4fd73fc4422102f1874df2b0fe84e3e184734d7e`. The FEX smoke executable and Linux desktop build were not run. Gameplay and live objective text on a physical Thor remain unverified.
