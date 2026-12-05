@@ -1387,6 +1387,11 @@ bool DragCompanionMap(float x, float y, bool active) {
     return true;
 }
 
+void CancelCompanionMapDrag() {
+    std::lock_guard lock(companion_drag_mutex);
+    companion_drag = {};
+}
+
 static u64 QueueMapTap(MapTap tap) {
     std::lock_guard lock(companion_drag_mutex);
     if (!CompanionMapOpen()) return 0;

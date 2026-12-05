@@ -114,6 +114,7 @@ final class CompanionPresentation extends Presentation {
     private static native long nativeRequestMapFrame();
     private static native Bitmap nativeMapFrame(long request);
     private static native boolean nativeMapDrag(float x, float y, boolean active);
+    private static native void nativeCancelMapDrag();
     private static native long nativeMapTap(float x, float y, float radius);
     private static native long nativeClearMapWaypoint();
     private static native int nativeMapWaypointResult(long request);
@@ -856,10 +857,8 @@ final class CompanionPresentation extends Presentation {
         }
 
         private void cancelGesture() {
-            endDrag();
             if (!gestureActive) return;
-            gestureActive = false;
-            scale = 1;
+            discardGestureMotion();
             long now = SystemClock.uptimeMillis();
             MotionEvent cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0, 0, 0);
             try {
@@ -867,6 +866,14 @@ final class CompanionPresentation extends Presentation {
             } finally {
                 cancel.recycle();
             }
+        }
+
+        private void discardGestureMotion() {
+            gestureActive = singleTouch = dragging = false;
+            scale = 1;
+            try {
+                nativeCancelMapDrag();
+            } catch (UnsatisfiedLinkError ignored) { }
         }
 
         private void endDrag() {
@@ -920,8 +927,7 @@ final class CompanionPresentation extends Presentation {
                     endDrag();
                     break;
                 case MotionEvent.ACTION_CANCEL:
-                    gestureActive = false;
-                    endDrag();
+                    discardGestureMotion();
                     break;
                 case MotionEvent.ACTION_MOVE:
                     if (!singleTouch || zoom.isInProgress() || event.getPointerCount() != 1) break;

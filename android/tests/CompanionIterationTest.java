@@ -25,6 +25,9 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
+import org.robolectric.annotation.Implementation;
+import org.robolectric.annotation.Implements;
+import org.robolectric.shadows.ShadowDialog;
 
 import static org.junit.Assert.*;
 
@@ -194,7 +197,10 @@ public class CompanionIterationTest {
         return (boolean) call("waitForIdleWorldCapture", new Class<?>[]{long.class, int.class}, now, mode);
     }
 
-    @Test public void staleMapCancelsAnInFlightPinchUntilTheNextTouch() throws Exception {
+    @Test
+    @Config(shadows = CancelDragRecorder.class)
+    public void staleMapCancelsAnInFlightPinchUntilTheNextTouch() throws Exception {
+        CancelDragRecorder.calls = 0;
         int district = 32 | 64 | 2048;
         View map = openMap(district, 100L);
         assertTrue(touch(map, MotionEvent.ACTION_DOWN, 90, 100));
@@ -211,6 +217,7 @@ public class CompanionIterationTest {
         call("updateMapInput", new Class<?>[]{long.class}, 600L);
         assertEquals("The stale map must cancel the pinch detector", MotionEvent.ACTION_CANCEL,
                 simulated.getOnTouchEventMotionEvent().getActionMasked());
+        assertEquals("Cancellation must also discard queued native pan motion", 1, CancelDragRecorder.calls);
         assertSame(map, openMap(district, 610L));
         // Reset the shadow's stored MotionEvent reference before Android reuses its object.
         simulated.reset();
@@ -220,6 +227,30 @@ public class CompanionIterationTest {
         assertTrue(touch(map, MotionEvent.ACTION_DOWN, 90, 100));
         assertEquals("A fresh gesture still reaches the detector", MotionEvent.ACTION_DOWN,
                 simulated.getOnTouchEventMotionEvent().getActionMasked());
+    }
+
+    @Implements(CompanionPresentation.class)
+    public static class CancelDragRecorder extends ShadowDialog {
+        static int calls;
+        static int normalReleases;
+        @Implementation protected static void nativeCancelMapDrag() { calls++; }
+        @Implementation protected static boolean nativeMapDrag(float x, float y, boolean active) {
+            if (!active) normalReleases++;
+            return true;
+        }
+    }
+
+    @Test
+    @Config(shadows = CancelDragRecorder.class)
+    public void liftingFingerReleasesTheDragWithoutDiscardingItsLastMovement() throws Exception {
+        CancelDragRecorder.calls = 0;
+        CancelDragRecorder.normalReleases = 0;
+        View map = openMap(32 | 64 | 2048, 100L);
+        assertTrue(touch(map, MotionEvent.ACTION_DOWN, 90, 100));
+        assertTrue(touch(map, MotionEvent.ACTION_MOVE, 140, 100));
+        assertTrue(touch(map, MotionEvent.ACTION_UP, 140, 100));
+        assertEquals(1, CancelDragRecorder.normalReleases);
+        assertEquals(0, CancelDragRecorder.calls);
     }
 
     private static boolean twoFingers(View view, int action, float firstX, float secondX, long time) {

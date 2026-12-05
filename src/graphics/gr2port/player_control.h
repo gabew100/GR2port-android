@@ -74,6 +74,7 @@ bool CompanionMapOpen();
 u32 CompanionMapDisplay();
 bool SendCompanionMapAction(MapAction action);
 bool DragCompanionMap(float x, float y, bool active);
+void CancelCompanionMapDrag();
 u64 TapCompanionMap(float x, float y, float radius);
 u64 ClearCompanionMapWaypoint();
 int MapWaypointResult(u64 request);

@@ -533,6 +533,11 @@ Java_org_gr2port_android_CompanionPresentation_nativeMapTap(JNIEnv*, jclass, jfl
     return static_cast<jlong>(Gr2Port::PlayerControl::TapCompanionMap(x, y, radius));
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_org_gr2port_android_CompanionPresentation_nativeCancelMapDrag(JNIEnv*, jclass) {
+    Gr2Port::PlayerControl::CancelCompanionMapDrag();
+}
+
 extern "C" JNIEXPORT jlong JNICALL
 Java_org_gr2port_android_CompanionPresentation_nativeClearMapWaypoint(JNIEnv*, jclass) {
     return static_cast<jlong>(Gr2Port::PlayerControl::ClearCompanionMapWaypoint());
