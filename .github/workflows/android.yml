@@ -66,10 +66,18 @@ jobs:
           java-version: '17'
       - name: Test Android launcher save transfers
         run: bash android/tests/run-save-transfer-tests.sh
+      - name: Test Companion UI logic and trace queries
+        run: |
+          bash android/tests/run-companion-ui-tests.sh
+          python3 android/tests/test_companion_map_trace.py
       - name: Set up Android command-line tools
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:
           packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+      - name: Test Companion Android presentation
+        run: |
+          ANDROID_JAR="$ANDROID_SDK_ROOT/platforms/android-36/android.jar" \
+            bash android/tests/run-companion-presentation-ci.sh
       - name: Install build tools and Android SDK
         run: |
           sudo apt-get update
