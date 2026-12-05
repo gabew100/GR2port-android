@@ -436,6 +436,21 @@ constexpr Setting CrowdDensitySetting{
 };
 #endif
 
+constexpr auto AspectChoices = [] {
+    auto aspects = GamePatches::Aspects;
+#ifdef __ANDROID__
+    // Keep the renderer's aspect table and saved setting names unchanged.
+    static_assert(GamePatches::Aspects.back().name == GamePatches::NativeAspect);
+    std::rotate(aspects.begin() + 1, aspects.end() - 1, aspects.end());
+#endif
+    return aspects;
+}();
+
+#ifdef __ANDROID__
+static_assert(AspectChoices.front().name == "16:9");
+static_assert(AspectChoices[1].name == GamePatches::NativeAspect);
+#endif
+
 const auto Table = std::to_array<Setting>({
     {"Preset",
      [](const Values&) {
@@ -656,19 +671,29 @@ const auto Table = std::to_array<Setting>({
     {"Aspect Ratio",
      [](const Values&) {
          Names names;
-         for (const GamePatches::Aspect& aspect : GamePatches::Aspects) {
+         for (const GamePatches::Aspect& aspect : AspectChoices) {
+#ifdef __ANDROID__
+             if (aspect.name == GamePatches::Aspects.front().name) {
+                 names.emplace_back("Original (16:9)");
+             } else if (aspect.name == GamePatches::NativeAspect) {
+                 names.emplace_back("Match Display (Experimental)");
+             } else {
+                 names.emplace_back(std::string{aspect.name} + " (Experimental)");
+             }
+#else
              names.emplace_back(aspect.name);
+#endif
          }
          return names;
      },
      [](const Values& values) {
-         const auto& aspects = GamePatches::Aspects;
+         const auto& aspects = AspectChoices;
          const auto found = std::ranges::find(aspects, std::string_view{values.game.aspect},
                                               &GamePatches::Aspect::name);
          return found != aspects.end() ? static_cast<int>(found - aspects.begin()) : 0;
      },
      [](Values& values, int choice) {
-         values.game.aspect = std::string(GamePatches::Aspects[choice].name);
+         values.game.aspect = std::string(AspectChoices[choice].name);
      }},
     {"Render Resolution",
      [](const Values&) {
@@ -1752,8 +1777,16 @@ std::string LauncherSettings(const std::filesystem::path& config, std::string_vi
                 rows.back()["notice"] = "Requires restart.";
             }
             if (std::string_view{setting.label} == "Aspect Ratio") {
-                rows.back()["notice"] = "Display (Experimental) uses the gameplay screen at "
-                                        "720p or 1080p, up to 21:9. Requires restart.";
+                const auto aspect = AspectChoices[selected].name;
+                if (aspect == GamePatches::Aspects.front().name) {
+                    rows.back()["notice"] = "Uses the game's original framing.";
+                } else if (aspect == GamePatches::NativeAspect) {
+                    rows.back()["notice"] = "Shows more of the scene without stretching at 720p or "
+                                            "1080p (up to 21:9). Some cutscenes keep their black "
+                                            "bars. Requires restart.";
+                } else {
+                    rows.back()["notice"] = "Uses a fixed aspect ratio. Requires restart.";
+                }
             }
         };
         for (const std::string_view label : first) {
