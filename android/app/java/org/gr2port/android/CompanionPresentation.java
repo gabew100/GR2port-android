@@ -83,6 +83,8 @@ final class CompanionPresentation extends Presentation {
             STATE_MAP_WORLD = 256, STATE_MAP_FOLLOWING = 512, STATE_MAP_MENU = 1024,
             STATE_DISTRICT_READY = 2048, STATE_ACTIVE_WAYPOINT = 4096;
     private static final long MAP_TIMEOUT_MS = 3000;
+    private static final long WORLD_MAP_IDLE_CAPTURE_MS = 80;
+    private static final long MAP_INTERACTION_TAIL_MS = 240;
     private static final long WAYPOINT_NOTICE_MS = 2000;
     private static final long JOURNAL_INTERVAL_MS = 250;
     private static final long CAMERA_INTERVAL_MS = 1000;
@@ -141,6 +143,7 @@ final class CompanionPresentation extends Presentation {
     private boolean stopped;
     private boolean nativeMapVisible, nativeMapLoading;
     private long nativeMapRequest, nativeMapRequestTime, nativeMapFrameTime;
+    private long mapInteractionUntil;
     private int nativeMapFrameMode, nativeMapRequestMode;
     private boolean mapInputReady;
     private long mapWaypointRequest, mapWaypointUntil;
@@ -611,7 +614,14 @@ final class CompanionPresentation extends Presentation {
     }
 
     private void mapAction(int action) {
-        if (mapInputReady) nativeAction(action);
+        if (mapInputReady) {
+            noteMapInteraction();
+            nativeAction(action);
+        }
+    }
+
+    private void noteMapInteraction() {
+        mapInteractionUntil = SystemClock.elapsedRealtime() + MAP_INTERACTION_TAIL_MS;
     }
 
     private void showMapWaypointNotice(String message, long until) {
@@ -677,6 +687,7 @@ final class CompanionPresentation extends Presentation {
         nativeMapVisible = visible;
         nativeMapRequest = 0;
         nativeMapFrameTime = 0;
+        mapInteractionUntil = 0;
         mapInputReady = false;
         nativeMapView.clearFrame();
         nativeMapStatus.setVisibility(View.VISIBLE);
@@ -699,6 +710,7 @@ final class CompanionPresentation extends Presentation {
             nativeMapRequest = 0;
         if (nativeMapLoading) return;
         if (nativeMapRequest == 0) {
+            if (waitForIdleWorldCapture(now, currentMode)) return;
             nativeMapRequest = nativeRequestMapFrame();
             nativeMapRequestTime = now;
             nativeMapRequestMode = currentMode;
@@ -715,6 +727,14 @@ final class CompanionPresentation extends Presentation {
             Bitmap result = bitmap;
             handler.post(() -> publishMapFrame(request, mode, result, SystemClock.elapsedRealtime()));
         });
+    }
+
+    private boolean waitForIdleWorldCapture(long now, int mode) {
+        // World is an overview; District continues tracking Kat at the original cadence.
+        // New views, touches and navigation transitions are not throttled.
+        return state(STATE_MAP_WORLD) && nativeMapFrameMode == mode
+                && !nativeMapView.gestureActive && now >= mapInteractionUntil && objectiveUntil == 0
+                && CompanionUiState.freshFrame(nativeMapFrameTime, now, WORLD_MAP_IDLE_CAPTURE_MS);
     }
 
     private void publishMapFrame(long request, int mode, Bitmap result, long now) {
@@ -852,6 +872,7 @@ final class CompanionPresentation extends Presentation {
                 // The frame may have recovered while fingers from the old gesture are still down.
                 return true;
             }
+            noteMapInteraction();
             zoom.onTouchEvent(event);
             switch (action) {
                 case MotionEvent.ACTION_DOWN:

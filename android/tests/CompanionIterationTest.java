@@ -144,6 +144,33 @@ public class CompanionIterationTest {
         assertTrue((boolean) get("mapInputReady"));
     }
 
+    @Test public void idleWorldMapSkipsCaptureWithoutThrottlingDistrictOrInteraction() throws Exception {
+        int world = 32 | 64 | 256;
+        int district = 32 | 64 | 2048;
+        View map = openMap(world, 100L);
+        assertTrue(idleWorldCaptureWait(130L, world));
+        call("pollNativeMap", new Class<?>[]{long.class}, 130L); // Must not call the native capture yet.
+        assertFalse(idleWorldCaptureWait(181L, world));
+        assertFalse(idleWorldCaptureWait(130L, district)); // Old frame; never block a new view.
+
+        assertTrue(touch(map, MotionEvent.ACTION_DOWN, 95, 100));
+        assertTrue((long) get("mapInteractionUntil") > 0L);
+        assertFalse(idleWorldCaptureWait(130L, world));
+        assertTrue(touch(map, MotionEvent.ACTION_CANCEL, 95, 100));
+        set("mapInteractionUntil", 140L);
+        assertFalse(idleWorldCaptureWait(130L, world));
+        assertTrue(idleWorldCaptureWait(150L, world));
+        set("objectiveUntil", 230L);
+        assertFalse(idleWorldCaptureWait(150L, world));
+        openMap(district, 170L);
+        set("objectiveUntil", 0L);
+        assertFalse("Live District tracking must not slow down", idleWorldCaptureWait(180L, district));
+    }
+
+    private boolean idleWorldCaptureWait(long now, int mode) throws Exception {
+        return (boolean) call("waitForIdleWorldCapture", new Class<?>[]{long.class, int.class}, now, mode);
+    }
+
     @Test public void staleMapCancelsAnInFlightPinchUntilTheNextTouch() throws Exception {
         int district = 32 | 64 | 2048;
         View map = openMap(district, 100L);
