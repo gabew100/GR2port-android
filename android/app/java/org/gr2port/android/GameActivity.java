@@ -38,6 +38,7 @@ public final class GameActivity extends SDLActivity {
     private boolean frameGenerationRequested;
     private DisplayManager displays;
     private CompanionPresentation companion;
+    private int companionTab;
     private TouchControls touchControls;
     private boolean resumed;
     private final FourFingerTap companionTap = new FourFingerTap();
@@ -205,6 +206,7 @@ public final class GameActivity extends SDLActivity {
 
     private void closeCompanion() {
         if (companion != null) {
+            companionTab = companion.selectedTab();
             companion.dismiss();
             companion = null;
         }
@@ -282,7 +284,7 @@ public final class GameActivity extends SDLActivity {
                 companion.getDisplay().getDisplayId() == target.getDisplayId()) return;
         closeCompanion();
         try {
-            companion = new CompanionPresentation(this, target);
+            companion = new CompanionPresentation(this, target, companionTab);
             companion.show();
         } catch (WindowManager.InvalidDisplayException unavailable) {
             closeCompanion();

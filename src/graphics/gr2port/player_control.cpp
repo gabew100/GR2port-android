@@ -1348,7 +1348,10 @@ void SetCompanionActive(bool active) {
 void SetCompanionMapRequested(bool requested) {
     companion_map_requested.store(requested, std::memory_order_relaxed);
     if (!requested) {
+        companion_map_seen.store(0, std::memory_order_relaxed);
+        companion_map_action.store(MapAction::None, std::memory_order_relaxed);
         std::lock_guard lock(companion_drag_mutex);
+        companion_drag = {};
         companion_tap.reset();
         if (map_tap_result == 0) map_tap_result = -1;
     }
@@ -1372,9 +1375,12 @@ bool SendCompanionMapAction(MapAction action) {
 }
 
 bool DragCompanionMap(float x, float y, bool active) {
-    if (!std::isfinite(x) || !std::isfinite(y) || !CompanionMapOpen() ||
-        !companion_map_can_drag.load(std::memory_order_relaxed)) return false;
+    if (!std::isfinite(x) || !std::isfinite(y)) return false;
     std::lock_guard lock(companion_drag_mutex);
+    if (!CompanionMapOpen() || !companion_map_can_drag.load(std::memory_order_relaxed)) {
+        if (!active) companion_drag = {};
+        return false;
+    }
     companion_drag.x = std::clamp(companion_drag.x + x, -1.0f, 1.0f);
     companion_drag.y = std::clamp(companion_drag.y + y, -1.0f, 1.0f);
     companion_drag.touching = active;

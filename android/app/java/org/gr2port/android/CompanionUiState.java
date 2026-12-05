@@ -1,0 +1,23 @@
+// SPDX-FileCopyrightText: 2026 GR2port Android contributors
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+package org.gr2port.android;
+
+final class CompanionUiState {
+    // Keep a last frame briefly through a transition, but never act on an old image.
+    static final long MAP_INPUT_MS = 500;
+
+    private CompanionUiState() { }
+
+    static int clampTab(int selection, int count) {
+        return selection >= 0 && selection < count ? selection : 0;
+    }
+
+    static boolean freshFrame(long frameTime, long now, long lifetime) {
+        return frameTime > 0 && now >= frameTime && now - frameTime < lifetime;
+    }
+
+    static boolean visiblePoint(float x, float y, int width, int height, float cropTop) {
+        return x >= 0 && x < width && y >= Math.max(0, cropTop) && y < height;
+    }
+}

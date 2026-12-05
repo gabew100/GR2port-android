@@ -128,23 +128,26 @@ final class CompanionPresentation extends Presentation {
     private int liveGems = -1;
     private String metricPayload;
     private Button worldMapButton, quickMenuButton, zoomInButton, zoomOutButton, centerMapButton, selectMapButton;
-    private Button clearMapWaypoint;
+    private Button clearMapWaypoint, missionObjectiveButton;
     private NativeMapView nativeMapView;
     private ImageView cameraPreview;
     private TextView cameraPreviewStatus, cameraStatus;
     private Button cameraButton, hideButton, rollButton, captureButton;
-    private int tab = MAP_TAB;
+    private final int initialTab;
+    private int tab = -1;
     private int gameState = -1;
     private boolean stopped;
     private boolean nativeMapVisible, nativeMapLoading;
     private long nativeMapRequest, nativeMapRequestTime, nativeMapFrameTime;
+    private int nativeMapFrameMode, nativeMapRequestMode;
+    private boolean mapInputReady;
     private long mapWaypointRequest, mapWaypointUntil;
     private boolean clearingMapWaypoint;
     private long objectiveUntil;
     private boolean objectiveReturning;
     private long nextJournalSample;
     private boolean journalLoading;
-    private long cameraRequest, cameraRequestTime, nextCameraFrame;
+    private long cameraRequest, cameraRequestTime, nextCameraFrame, cameraFrameTime;
     private boolean cameraLoading;
     private String area = "";
     private JSONObject journal = new JSONObject();
@@ -162,7 +165,16 @@ final class CompanionPresentation extends Presentation {
     private long missionRetry, skillRetry, artRetry;
 
     CompanionPresentation(Context context, Display display) {
+        this(context, display, MAP_TAB);
+    }
+
+    CompanionPresentation(Context context, Display display, int selectedTab) {
         super(context, display, android.R.style.Theme_Material_NoActionBar);
+        initialTab = CompanionUiState.clampTab(selectedTab, TAB_LABELS.length);
+    }
+
+    int selectedTab() {
+        return tab < 0 ? initialTab : tab;
     }
 
     @Override protected void onCreate(Bundle saved) {
@@ -208,7 +220,7 @@ final class CompanionPresentation extends Presentation {
         }
         root.addView(nav);
         setContentView(root);
-        showPage(MAP_TAB);
+        showPage(initialTab);
     }
 
     private void createHeader() {
@@ -318,6 +330,7 @@ final class CompanionPresentation extends Presentation {
 
     @Override protected void onStop() {
         stopped = true;
+        if (nativeMapView != null) nativeMapView.endDrag();
         try {
             nativeSetMapRequested(false);
             nativeSetActive(false);
@@ -339,6 +352,7 @@ final class CompanionPresentation extends Presentation {
                 boolean keepFrame = tab == MAP_TAB && gameState >= 0 && nativeMapFrameTime != 0 &&
                         now - nativeMapFrameTime < MAP_TIMEOUT_MS;
                 setNativeMapVisible(mapOpen || keepFrame);
+                updateMapInput(now);
                 if (tab == MAP_TAB) {
                     if (mapOpen) pollNativeMap(now);
                     pollMapWaypoint(now);
@@ -346,10 +360,15 @@ final class CompanionPresentation extends Presentation {
                 }
                 pollMissionWaypoint(now);
                 pollCompanionData(now);
-                if (tab == CAMERA_TAB && gameState >= 0) pollCamera(now);
+                if (tab == CAMERA_TAB) {
+                    updateCameraPreview(now);
+                    if (gameState >= 0) pollCamera(now);
+                }
             } catch (UnsatisfiedLinkError unavailable) {
                 gameState = -1;
                 setNativeMapVisible(false);
+                updateMapInput(now);
+                if (tab == CAMERA_TAB) updateCameraPreview(now);
                 updateMetrics(null);
             }
             if (previousState != gameState) updateState();
@@ -435,7 +454,7 @@ final class CompanionPresentation extends Presentation {
         noticeSpace.setMargins(dp(10), 0, dp(10), dp(42));
         picture.addView(waypointConfirmation, noticeSpace);
         clearMapWaypoint = button("Clear waypoint", () -> {
-            if (mapWaypointRequest == 0) startMapWaypoint(nativeClearMapWaypoint(), true);
+            if (mapInputReady && mapWaypointRequest == 0) startMapWaypoint(nativeClearMapWaypoint(), true);
         });
         FrameLayout.LayoutParams clearSpace = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
         clearSpace.setMargins(dp(8), dp(8), dp(8), 0);
@@ -482,7 +501,7 @@ final class CompanionPresentation extends Presentation {
         boolean world = state(STATE_MAP_WORLD);
         boolean inMenu = state(STATE_MAP_MENU);
         boolean hasFrame = nativeMapFrameTime != 0;
-        boolean controls = hasFrame && state(STATE_NATIVE_MAP);
+        boolean controls = mapInputReady;
         if (controls || !hasFrame) nativeMapView.setCropHeader(state(STATE_COMPANION_MAP) && !world);
         worldMapButton.setEnabled(controls && !inMenu);
         quickMenuButton.setEnabled(controls && !world);
@@ -493,8 +512,13 @@ final class CompanionPresentation extends Presentation {
         selectMapButton.setEnabled(controls);
         clearMapWaypoint.setVisibility(controls && state(STATE_ACTIVE_WAYPOINT) ? View.VISIBLE : View.GONE);
         clearMapWaypoint.setEnabled(mapWaypointRequest == 0);
-        if (!hasFrame) {
-            setText(nativeMapStatus, gameState < 0 ? "Waiting for game data" : "Waiting for map frame");
+        if (!hasFrame || !controls) {
+            setText(nativeMapStatus, hasFrame ? "Map paused" :
+                    gameState < 0 ? "Waiting for game data" : "Waiting for map frame");
+            nativeMapStatus.setBackgroundColor(hasFrame ? 0x99111019 : INK);
+            nativeMapStatus.setVisibility(View.VISIBLE);
+        } else {
+            nativeMapStatus.setVisibility(View.GONE);
         }
     }
 
@@ -517,8 +541,23 @@ final class CompanionPresentation extends Presentation {
         mapFollow.setVisibility(follow.isEmpty() || nativeMapFrameTime == 0 ? View.GONE : View.VISIBLE);
     }
 
+    private int mapMode() {
+        return gameState < 0 ? 0 : gameState & (STATE_NATIVE_MAP | STATE_COMPANION_MAP |
+                STATE_MAP_WORLD | STATE_MAP_MENU | STATE_DISTRICT_READY);
+    }
+
+    private void updateMapInput(long now) {
+        boolean ready = tab == MAP_TAB && nativeMapVisible && state(STATE_NATIVE_MAP) &&
+                CompanionUiState.freshFrame(nativeMapFrameTime, now, CompanionUiState.MAP_INPUT_MS) &&
+                nativeMapFrameMode == mapMode();
+        if (ready == mapInputReady) return;
+        mapInputReady = ready;
+        if (!ready) nativeMapView.endDrag();
+        updateMapFrameState();
+    }
+
     private void mapAction(int action) {
-        if (nativeMapVisible && gameState >= 0) nativeAction(action);
+        if (mapInputReady) nativeAction(action);
     }
 
     private void showMapWaypointNotice(String message, long until) {
@@ -570,9 +609,11 @@ final class CompanionPresentation extends Presentation {
         if (objectiveUntil == 0) return;
         if (now >= objectiveUntil) {
             objectiveUntil = 0;
-        } else if (state(STATE_DISTRICT_READY) && nativeAction(MAP_FIND_OBJECTIVE)) {
+            if (mapWaypointRequest == 0)
+                showMapWaypointNotice("Objective map unavailable here", now + WAYPOINT_NOTICE_MS);
+        } else if (mapInputReady && state(STATE_DISTRICT_READY) && nativeAction(MAP_FIND_OBJECTIVE)) {
             objectiveUntil = 0;
-        } else if (!objectiveReturning && (state(STATE_MAP_WORLD) || state(STATE_MAP_MENU))) {
+        } else if (mapInputReady && !objectiveReturning && (state(STATE_MAP_WORLD) || state(STATE_MAP_MENU))) {
             objectiveReturning = nativeAction(MAP_BACK);
         }
     }
@@ -582,6 +623,7 @@ final class CompanionPresentation extends Presentation {
         nativeMapVisible = visible;
         nativeMapRequest = 0;
         nativeMapFrameTime = 0;
+        mapInputReady = false;
         nativeMapView.clearFrame();
         nativeMapStatus.setVisibility(View.VISIBLE);
         updateMapFrameState();
@@ -601,9 +643,11 @@ final class CompanionPresentation extends Presentation {
         if (nativeMapRequest == 0) {
             nativeMapRequest = nativeRequestMapFrame();
             nativeMapRequestTime = now;
+            nativeMapRequestMode = mapMode();
             if (nativeMapRequest == 0) return;
         }
         long request = nativeMapRequest;
+        int mode = nativeMapRequestMode;
         nativeMapLoading = true;
         frameWorker.execute(() -> {
             Bitmap bitmap = null;
@@ -615,14 +659,13 @@ final class CompanionPresentation extends Presentation {
                 nativeMapLoading = false;
                 if (stopped || !nativeMapVisible || nativeMapRequest != request || result == null) return;
                 nativeMapRequest = 0;
-                boolean first = nativeMapFrameTime == 0;
+                if (mode != mapMode()) return;
+                boolean first = nativeMapFrameTime == 0 || nativeMapFrameMode != mode;
+                nativeMapFrameMode = mode;
                 nativeMapFrameTime = SystemClock.elapsedRealtime();
-                nativeMapStatus.setVisibility(View.GONE);
                 nativeMapView.showFrame(result);
-                if (first) {
-                    updateMapFrameState();
-                    updateMapHeader();
-                }
+                updateMapInput(nativeMapFrameTime);
+                if (first) updateMapHeader();
             });
         });
     }
@@ -684,6 +727,7 @@ final class CompanionPresentation extends Presentation {
         private void fitFrame() {
             Drawable frame = getDrawable();
             if (frame == null || getWidth() == 0 || getHeight() == 0) return;
+            endDrag(); // A resize or crop change invalidates the gesture's starting transform.
             int width = frame.getIntrinsicWidth(), height = frame.getIntrinsicHeight();
             // The Android header replaces the district title drawn in the top of the native frame.
             float trim = cropHeader ? height * .18f : 0;
@@ -718,7 +762,10 @@ final class CompanionPresentation extends Presentation {
         }
 
         @Override public boolean onTouchEvent(MotionEvent event) {
-            if (!nativeMapVisible) return false;
+            if (!mapInputReady) {
+                endDrag();
+                return false;
+            }
             zoom.onTouchEvent(event);
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
@@ -726,8 +773,7 @@ final class CompanionPresentation extends Presentation {
                     if (frame == null) return false;
                     frameBounds.set(frame.getBounds());
                     getImageMatrix().mapRect(frameBounds);
-                    if (!frameBounds.contains(event.getX(), event.getY()) ||
-                            (cropHeader && event.getY() < croppedTop)) return false;
+                    if (!insideVisibleFrame(event)) return false;
                     lastX = event.getX();
                     lastY = event.getY();
                     singleTouch = true;
@@ -735,7 +781,7 @@ final class CompanionPresentation extends Presentation {
                     break;
                 case MotionEvent.ACTION_UP:
                     if (singleTouch && !moved && mapWaypointRequest == 0 &&
-                            frameBounds.contains(event.getX(), event.getY()) &&
+                            insideVisibleFrame(event) &&
                             Math.hypot(event.getX() - lastX, event.getY() - lastY) < touchSlop) {
                         float width = frameBounds.width();
                         long request = nativeMapTap((event.getX() - frameBounds.centerX()) / width,
@@ -770,19 +816,29 @@ final class CompanionPresentation extends Presentation {
             return true;
         }
 
+        private boolean insideVisibleFrame(MotionEvent event) {
+            return frameBounds.contains(event.getX(), event.getY()) &&
+                    CompanionUiState.visiblePoint(event.getX(), event.getY(), getWidth(),
+                            getHeight(), cropHeader ? croppedTop : 0);
+        }
+
         @Override public boolean performClick() {
             return super.performClick();
         }
     }
 
     private void showPage(int index) {
+        if (index == tab) return;
         if (index != MAP_TAB) {
             objectiveUntil = 0;
             mapWaypointRequest = 0;
             showMapWaypointNotice("", 0);
             setNativeMapVisible(false);
         }
-        if (index != CAMERA_TAB) cameraRequest = 0;
+        if (index != CAMERA_TAB) {
+            cameraRequest = 0;
+            cameraFrameTime = 0;
+        }
         tab = index;
         nextJournalSample = 0;
         try {
@@ -793,6 +849,7 @@ final class CompanionPresentation extends Presentation {
         scroll.scrollTo(0, 0);
         body.removeAllViews();
         liveJournal = null;
+        missionObjectiveButton = null;
         journalStatus = null;
         cameraPreview = null;
         cameraStatus = null;
@@ -816,6 +873,8 @@ final class CompanionPresentation extends Presentation {
         updateMapFrameState();
         updateMapHeader();
         updateMapMission();
+        if (missionObjectiveButton != null)
+            missionObjectiveButton.setEnabled(journalLive && gameState >= 0);
         updateCameraControls();
     }
 
@@ -823,16 +882,17 @@ final class CompanionPresentation extends Presentation {
         if (TextUtils.equals(payload, metricPayload)) return;
         metricPayload = payload;
         JSONArray values = null;
+        String newArea = "";
         if (payload != null) {
             try {
                 JSONObject metrics = new JSONObject(payload);
-                String name = metrics.optString("area");
-                if (!name.isEmpty() && !name.equals(area)) {
-                    area = name;
-                    updateMapHeader();
-                }
+                newArea = metrics.optString("area");
                 values = metrics.optJSONArray("values");
             } catch (JSONException ignored) { }
+        }
+        if (!area.equals(newArea)) {
+            area = newArea;
+            updateMapHeader();
         }
         healthGauge.update(metric(values, 0), metric(values, 1), true);
         gravityGauge.update(metric(values, 2), 100, false);
@@ -1001,6 +1061,7 @@ final class CompanionPresentation extends Presentation {
     private void renderLiveJournal() {
         if (liveJournal == null) return;
         liveJournal.removeAllViews();
+        missionObjectiveButton = null;
         updateJournalStatus();
         if (journal.length() == 0) return;
         if (tab == MISSIONS_TAB) renderMissions();
@@ -1033,7 +1094,9 @@ final class CompanionPresentation extends Presentation {
                 card.addView(label(checkpointLabel, 14, MUTED));
             }
             Button objective = button("Show objective on map", this::showObjective);
+            missionObjectiveButton = objective;
             styleButton(objective, true);
+            objective.setEnabled(journalLive && gameState >= 0);
             LinearLayout.LayoutParams space = new LinearLayout.LayoutParams(-2, -2);
             space.topMargin = dp(5);
             card.addView(objective, space);
@@ -1362,6 +1425,19 @@ final class CompanionPresentation extends Presentation {
         updateCameraControls();
     }
 
+    private void updateCameraPreview(long now) {
+        if (cameraPreview == null) return;
+        if (gameState < 0 || !CompanionUiState.freshFrame(cameraFrameTime, now, MAP_TIMEOUT_MS)) {
+            if (cameraFrameTime != 0) {
+                cameraPreview.setImageDrawable(null);
+                cameraFrameTime = 0;
+            }
+            if (gameState < 0) cameraRequest = 0;
+            setText(cameraPreviewStatus, gameState < 0 ? "Game view unavailable" : "Waiting for game view");
+            cameraPreviewStatus.setVisibility(View.VISIBLE);
+        }
+    }
+
     private void pollCamera(long now) {
         if (cameraLoading) return;
         if (cameraRequest != 0 && now - cameraRequestTime >= MAP_TIMEOUT_MS) {
@@ -1388,9 +1464,11 @@ final class CompanionPresentation extends Presentation {
             Bitmap result = bitmap;
             handler.post(() -> {
                 cameraLoading = false;
-                if (stopped || cameraPreview == null || cameraRequest != request || result == null) return;
+                if (stopped || gameState < 0 || cameraPreview == null ||
+                        cameraRequest != request || result == null) return;
                 cameraRequest = 0;
-                nextCameraFrame = SystemClock.elapsedRealtime() + CAMERA_INTERVAL_MS;
+                cameraFrameTime = SystemClock.elapsedRealtime();
+                nextCameraFrame = cameraFrameTime + CAMERA_INTERVAL_MS;
                 cameraPreview.setImageBitmap(result);
                 cameraPreviewStatus.setVisibility(View.GONE);
             });
