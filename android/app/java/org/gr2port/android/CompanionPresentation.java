@@ -462,6 +462,7 @@ final class CompanionPresentation extends Presentation {
         nativeMapStatus = label("Waiting for game data", 15, MUTED);
         nativeMapStatus.setGravity(Gravity.CENTER);
         nativeMapStatus.setBackgroundColor(INK);
+        nativeMapStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         picture.addView(nativeMapStatus, new FrameLayout.LayoutParams(-1, -1));
 
         var config = getContext().getResources().getConfiguration();
@@ -548,6 +549,14 @@ final class CompanionPresentation extends Presentation {
         boolean hasFrame = nativeMapFrameTime != 0;
         boolean controls = mapInputReady;
         if (controls || !hasFrame) nativeMapView.setCropHeader(state(STATE_COMPANION_MAP) && !world);
+        nativeMapView.setImportantForAccessibility(controls
+                ? View.IMPORTANT_FOR_ACCESSIBILITY_YES : View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        String mapDescription = !controls ? null : world ? "World map. Choose a district."
+                : inMenu ? "Quick map menu."
+                : state(STATE_DISTRICT_READY) ? "District map. Tap a marker to set a waypoint, drag to browse, or pinch to zoom."
+                : "Game map.";
+        if (!TextUtils.equals(nativeMapView.getContentDescription(), mapDescription))
+            nativeMapView.setContentDescription(mapDescription);
         worldMapButton.setEnabled(controls && !inMenu);
         quickMenuButton.setEnabled(controls && !world);
         zoomInButton.setEnabled(controls && !inMenu);
@@ -733,7 +742,6 @@ final class CompanionPresentation extends Presentation {
             super(CompanionPresentation.this.getContext());
             setScaleType(ScaleType.MATRIX);
             touchSlop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
-            setContentDescription("Game map. Tap a marker to set a waypoint, drag to browse, or pinch to zoom.");
             zoom = new ScaleGestureDetector(getContext(), new ScaleGestureDetector.SimpleOnScaleGestureListener() {
                 @Override public boolean onScaleBegin(ScaleGestureDetector detector) {
                     endDrag();

@@ -12,6 +12,7 @@ It also checks 150% and 200% text at 480 × 420 dp with a live objective. Tabs a
 The presentation suite simulates a live-data disconnect and reconnect. Recorded progress stays visible, pending map actions are dropped, and mission actions remain unavailable until a fresh sample arrives.
 Camera regression checks cover busy controls, expired previews, and reconnecting without showing a previous screenshot request or frame.
 The map gesture test verifies that losing a fresh map frame cancels the pinch detector, and that remaining touches from the canceled gesture cannot zoom after a new frame arrives.
+The accessibility check verifies that a paused frame is hidden from screen readers, the status can announce the pause, and fresh District and World frames expose different descriptions.
 
 Physical dual-screen checks on AYN Thor (Android 13), using a test installation and copied save:
 

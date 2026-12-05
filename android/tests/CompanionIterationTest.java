@@ -79,6 +79,28 @@ public class CompanionIterationTest {
         assertEquals("Map paused", text("nativeMapStatus"));
     }
 
+    @Test public void accessibilityReflectsLiveDistrictPausedAndWorldMap() throws Exception {
+        View status = (View) get("nativeMapStatus");
+        View map = (View) get("nativeMapView");
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, status.getAccessibilityLiveRegion());
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, map.getImportantForAccessibility());
+        openMap(32 | 64 | 2048, 100L);
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_YES, map.getImportantForAccessibility());
+        assertTrue(map.getContentDescription().toString().contains("District map"));
+        assertEquals(View.GONE, status.getVisibility());
+
+        call("updateMapInput", new Class<?>[]{long.class}, 600L);
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, map.getImportantForAccessibility());
+        assertNull(map.getContentDescription());
+        assertEquals(View.VISIBLE, status.getVisibility());
+        assertEquals("Map paused", text("nativeMapStatus"));
+
+        openMap(32 | 64 | 256, 610L);
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_YES, map.getImportantForAccessibility());
+        assertTrue(map.getContentDescription().toString().contains("World map"));
+        assertFalse(map.getContentDescription().toString().contains("waypoint"));
+    }
+
     @Test public void switchingFromDistrictToWorldCancelsAnInFlightTouch() throws Exception {
         int district = 32 | 64 | 2048;
         int world = 32 | 64 | 256;
