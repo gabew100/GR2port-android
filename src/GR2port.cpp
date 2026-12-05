@@ -438,7 +438,9 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
     }
 
     EmulatorSettings.Load(id);
+#ifndef __ANDROID__
     Gr2Port::GamePatches::ApplySettings();
+#endif
     // The game's log replaces what was logged before it in the same file.
     Common::Log::Switch(Common::FS::LOG_FILE, append_log);
 
@@ -467,6 +469,10 @@ void Emulator::Run(std::filesystem::path file, std::vector<std::string> args,
 
     // The log starts with the build, the system and the game.
     LOG_INFO(Config, "GR2port build {} of {}", Common::g_scm_desc, Common::g_scm_date);
+#ifdef __ANDROID__
+    Gr2Port::GamePatches::PrepareNativeAspect(app_version, eboot_name.string());
+    Gr2Port::GamePatches::ApplySettings();
+#endif
     hwinfo::Memory ram;
     hwinfo::OS os;
     const auto cpus = hwinfo::getAllCPUs();

@@ -5,11 +5,20 @@
 #include <bit>
 #include <charconv>
 #include <limits>
+#ifdef __ANDROID__
+#include <map>
+#endif
 #include <span>
 #include <string>
 #include <system_error>
 #include <fmt/format.h>
 #include <pugixml.hpp>
+
+#ifdef __ANDROID__
+#include "android/app/display_aspect.h"
+#include "common/logging/log.h"
+#include "core/emulator_state.h"
+#endif
 
 #include "common/memory_patcher.h"
 #include "core/emulator_settings.h"
@@ -20,6 +29,15 @@
 namespace Gr2Port::GamePatches {
 
 namespace {
+
+#ifdef __ANDROID__
+constexpr Aspect NativeTemplate = Aspects[5];
+static_assert(NativeTemplate.name == "21:9");
+bool g_native_requested = false;
+Picture g_native_picture{};
+std::string g_native_patch;
+std::map<u64, std::string> g_native_values;
+#endif
 
 // The frame rate patches of every version, which the frame rate setting alone turns on.
 bool IsFrameRatePatch(std::string_view name) {
@@ -37,6 +55,14 @@ std::string_view FrameRatePatch(u32 fps) {
 }
 
 const Aspect& ChosenAspect(const std::string& name) {
+#ifdef __ANDROID__
+    if (g_native_picture.width != 0) {
+        return NativeTemplate;
+    }
+    if (name == NativeAspect) {
+        return Aspects.front();
+    }
+#endif
     const auto aspect = std::ranges::find(Aspects, std::string_view{name}, &Aspect::name);
     return aspect != Aspects.end() ? *aspect : Aspects.front();
 }
@@ -428,6 +454,11 @@ bool IsEnabled(std::string_view name, std::string_view category, bool listed_on)
         return name == FrameRatePatch(game.frame_rate);
     }
     if (IsResolutionPatch(category)) {
+#ifdef __ANDROID__
+        if (g_native_picture.width != 0) {
+            return category == NativeTemplate.category && name == g_native_patch;
+        }
+#endif
         const Aspect& aspect = ChosenAspect(game.aspect);
         return category == aspect.category && IsChosenSize(name, aspect, game.render_size);
     }
@@ -471,6 +502,11 @@ void ApplySettings() {
 }
 
 float AspectRatio() {
+#ifdef __ANDROID__
+    if (g_native_picture.width != 0) {
+        return static_cast<float>(g_native_picture.width) / g_native_picture.height;
+    }
+#endif
     return ChosenAspect(Settings::Get().game.aspect).ratio;
 }
 
@@ -483,6 +519,11 @@ bool HalloweenItems() {
 }
 
 Picture ChosenPicture() {
+#ifdef __ANDROID__
+    if (g_native_picture.width != 0) {
+        return g_native_picture;
+    }
+#endif
     pugi::xml_document doc;
     const std::string_view xml = GameCheck::PatchXml();
     if (doc.load_buffer(xml.data(), xml.size())) {
@@ -515,5 +556,128 @@ Picture ChosenPicture() {
     }
     return Picture{1920, 1080};
 }
+
+#ifdef __ANDROID__
+void PrepareNativeAspect(std::string_view app_version, std::string_view executable) {
+    const Settings::Game game = Settings::Get().game;
+    g_native_requested = game.aspect == NativeAspect;
+    if (!g_native_requested) {
+        return;
+    }
+    // Guest targets are selected before SDL enters fullscreen. Size them from the
+    // fullscreen window bounds, not the transient surface with system bars showing.
+    auto surface = Android::GetGameplaySurface();
+    if (Settings::Get().display.fullscreen) {
+        const auto fullscreen = Android::GetFullscreenSurface();
+        if (fullscreen.width > 0 && fullscreen.height > 0) {
+            surface = fullscreen;
+        }
+    }
+    const int usable_width = surface.width - surface.left - surface.right;
+    const int usable_height = surface.height - surface.top - surface.bottom;
+    if (usable_width <= 0 || usable_height <= 0 || app_version != "01.11" ||
+        executable != "eboot.bin" || !MemoryPatcher::patch_file.empty() ||
+        !EmulatorState::GetInstance()->IsAutoPatchesLoadEnabled()) {
+        return;
+    }
+    const auto size = std::ranges::find(RenderSizes, game.render_size, &RenderSize::name);
+    const u32 height = size == RenderSizes.end() ? 1080 : size->lines;
+    if (height != 720 && height != 1080) {
+        LOG_INFO(Loader, "GR2port: Display aspect is available at 720p and 1080p output");
+        return;
+    }
+    const u32 template_width = height * 7 / 3;
+    // Guest post-processing allocates quarter-width targets. Keep the width aligned to eight.
+    const auto scaled_width = u64{height} * static_cast<u32>(usable_width);
+    const auto alignment = u64{8} * static_cast<u32>(usable_height);
+    const u32 width = static_cast<u32>(
+        std::min<u64>(template_width, 8 * ((scaled_width + alignment / 2) / alignment)));
+    if (width <= height * 16 / 9) {
+        return;
+    }
+
+    pugi::xml_document doc;
+    const std::string_view xml = GameCheck::PatchXml();
+    if (!doc.load_buffer(xml.data(), xml.size())) {
+        return;
+    }
+    const std::string name = fmt::format("Ultrawide 21:9 (7:3) {}x{}", template_width, height);
+    const auto patch = doc.child("Patch").find_child_by_attribute("Metadata", "Name", name.c_str());
+    if (std::string_view{patch.attribute("Category").value()} != NativeTemplate.category ||
+        std::string_view{patch.attribute("AppVer").value()} != "01.11" ||
+        std::string_view{patch.attribute("AppElf").value()} != "eboot.bin") {
+        return;
+    }
+
+    // The two 21:9 templates share their instructions and heap sizes. Substitute only their
+    // width fields. The projection's 16:9 exception literal and every height stay as authored.
+    struct Field {
+        std::string from;
+        std::string to;
+        int expected;
+        int found = 0;
+    };
+    std::array fields{
+        Field{WordBytes(template_width), WordBytes(width), 6},
+        Field{WordBytes(template_width / 4), WordBytes(width / 4), 8},
+        Field{FloatBytes(static_cast<float>(template_width)), FloatBytes(static_cast<float>(width)),
+              13},
+        Field{FloatBytes(template_width / 2.0f), FloatBytes(width / 2.0f), 5},
+        Field{FloatBytes(1.0f / template_width), FloatBytes(1.0f / width), 1},
+        Field{FloatBytes(NativeTemplate.ratio), FloatBytes(static_cast<float>(width) / height), 45},
+        Field{WordBytes(template_width).substr(0, 4), WordBytes(width).substr(0, 4), 2},
+    };
+    std::map<u64, std::string> values;
+    for (const auto line : patch.child("PatchList").children("Line")) {
+        const u64 address = line.attribute("Address").as_ullong();
+        const std::string_view original = line.attribute("Value").value();
+        if (address == 0 || original.empty() ||
+            std::string_view{line.attribute("Type").value()} != "bytes") {
+            return;
+        }
+        std::string value{original};
+        for (size_t at = 0; at < original.size(); at += 2) {
+            const auto field = std::ranges::find_if(fields, [&](const Field& entry) {
+                // Only the pair of mov r16, imm16 instructions uses a 16-bit width.
+                return (entry.from.size() == 4) == (address == 0x00846825) &&
+                       original.substr(at).starts_with(entry.from);
+            });
+            if (field != fields.end()) {
+                value.replace(at, field->from.size(), field->to);
+                ++field->found;
+                at += field->from.size() - 2;
+            }
+        }
+        if (!values.emplace(address, std::move(value)).second) {
+            return;
+        }
+    }
+    if (values.size() != 54 || std::ranges::any_of(fields, [](const Field& field) {
+            return field.found != field.expected;
+        })) {
+        LOG_WARNING(Loader, "GR2port: Display aspect template changed, using 16:9");
+        return;
+    }
+    g_native_values = std::move(values);
+    g_native_patch = name;
+    g_native_picture = {width, height};
+    LOG_INFO(Loader, "GR2port: Display aspect uses {}x{} for usable surface {}x{}", width, height,
+             usable_width, usable_height);
+}
+
+bool UsesNativeAspect() {
+    return g_native_requested;
+}
+
+std::string_view NativeResolutionValue(std::string_view patch, u64 address) {
+    if (!g_native_patch.empty() && patch == g_native_patch) {
+        const auto value = g_native_values.find(address);
+        if (value != g_native_values.end()) {
+            return value->second;
+        }
+    }
+    return {};
+}
+#endif
 
 } // namespace Gr2Port::GamePatches

@@ -1731,9 +1731,12 @@ std::string LauncherSettings(const std::filesystem::path& config, std::string_vi
             setting.set(values, static_cast<int>(choice));
         }
         values.graphics.preset = Settings::MatchPreset(values.game, values.graphics);
-        constexpr std::array<std::string_view, 9> first{
-            "Preset", "Render Resolution", "FPS Cap", "FPS Counter", "Upscaler", "Frame Generation",
-            "Near Environment LOD Quality", "Character Detail", CrowdDensitySetting.label};
+        constexpr std::array<std::string_view, 10> first{
+            "Preset",           "Render Resolution",
+            "Aspect Ratio",     "FPS Cap",
+            "FPS Counter",      "Upscaler",
+            "Frame Generation", "Near Environment LOD Quality",
+            "Character Detail", CrowdDensitySetting.label};
         const auto add = [&](const Setting& setting, std::size_t id) {
             Names choices = setting.names(values);
             const int selected = setting.get(values);
@@ -1747,6 +1750,10 @@ std::string LauncherSettings(const std::filesystem::path& config, std::string_vi
                             {"value", name}, {"selected", selected}, {"choices", choices}});
             if (std::string_view{setting.label} == CrowdDensitySetting.label) {
                 rows.back()["notice"] = "Requires restart.";
+            }
+            if (std::string_view{setting.label} == "Aspect Ratio") {
+                rows.back()["notice"] = "Display (Experimental) uses the gameplay screen at "
+                                        "720p or 1080p, up to 21:9. Requires restart.";
             }
         };
         for (const std::string_view label : first) {

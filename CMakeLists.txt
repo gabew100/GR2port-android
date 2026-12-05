@@ -1128,7 +1128,7 @@ if (ANDROID)
     target_sources(gr2port PRIVATE android/app/game_import.cpp android/app/launcher_graphics.cpp
                                    android/app/launcher_cheats.cpp
                                    android/app/renderer_smoke.cpp
-                                   android/app/companion_jni.cpp
+                                   android/app/companion_jni.cpp android/app/display_aspect.cpp
                                    android/app/touch_controls.cpp)
     set(GR2_ANDROID_ADRENOTOOLS_DIR "" CACHE PATH "Optional libadrenotools checkout")
     if (GR2_ANDROID_ADRENOTOOLS_DIR)

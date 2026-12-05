@@ -45,6 +45,10 @@ struct Aspect {
     bool fits_ui;
 };
 
+#ifdef __ANDROID__
+inline constexpr std::string_view NativeAspect = "Display (Experimental)";
+#endif
+
 inline constexpr std::array Aspects{
     Aspect{"16:9", "Resolution/No upscaling/16:9", 16.0f / 9.0f, false},
     Aspect{"4:3", "Resolution/No upscaling/4:3", 4.0f / 3.0f, false},
@@ -55,6 +59,9 @@ inline constexpr std::array Aspects{
     Aspect{"2.39:1", "Resolution/No upscaling/Ultrawide 2.39:1", 2.39f, true},
     Aspect{"32:10", "Resolution/No upscaling/Super ultrawide 32:10", 32.0f / 10.0f, true},
     Aspect{"32:9", "Resolution/No upscaling/Super ultrawide 32:9", 32.0f / 9.0f, true},
+#ifdef __ANDROID__
+    Aspect{NativeAspect, {}, 16.0f / 9.0f, false},
+#endif
 };
 
 struct RenderSize {
@@ -138,5 +145,11 @@ struct Picture {
 /// The picture the game draws at the chosen settings: the size the chosen resolution patch names
 /// ("Resolution 2560x1440 ..."), or the game's own 1920 x 1080 when none applies.
 Picture ChosenPicture();
+
+#ifdef __ANDROID__
+void PrepareNativeAspect(std::string_view app_version, std::string_view executable);
+bool UsesNativeAspect();
+std::string_view NativeResolutionValue(std::string_view patch, u64 address);
+#endif
 
 } // namespace Gr2Port::GamePatches

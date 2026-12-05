@@ -210,6 +210,15 @@ void ApplyPatchesFromXML(std::filesystem::path path, std::string_view text = {})
 
                         std::string address = patchLineIt->attribute("Address").value();
                         std::string patchValue = patchLineIt->attribute("Value").value();
+#ifdef __ANDROID__
+                        if (!text.empty()) {
+                            const auto native = Gr2Port::GamePatches::NativeResolutionValue(
+                                currentPatchName, patchLineIt->attribute("Address").as_ullong());
+                            if (!native.empty()) {
+                                patchValue = native;
+                            }
+                        }
+#endif
                         std::string maskOffsetStr = patchLineIt->attribute("Offset").value();
                         std::string targetStr = "";
                         std::string sizeStr = "";

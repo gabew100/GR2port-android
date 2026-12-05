@@ -3,8 +3,11 @@
 
 package org.gr2port.android;
 
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
+import android.graphics.Insets;
+import android.graphics.Rect;
 import android.hardware.display.DisplayManager;
 import android.os.Bundle;
 import android.os.Handler;
@@ -12,12 +15,16 @@ import android.os.Looper;
 import android.os.Process;
 import android.view.Display;
 import android.view.MotionEvent;
+import android.view.SurfaceHolder;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.view.WindowMetrics;
 import java.io.File;
 import org.libsdl.app.SDLActivity;
+import org.libsdl.app.SDLSurface;
 
 public final class GameActivity extends SDLActivity {
     private static final int TOUCH_HIDDEN = 0;
@@ -40,6 +47,48 @@ public final class GameActivity extends SDLActivity {
     private static native boolean nativeWantsFrameGeneration();
     private static native void nativeSetFrameGenerationRefreshRate(float rate);
     private static native int nativeTouchControlsMode();
+    private static native void nativeGameplaySurface(int width, int height, int left, int top,
+                                                     int right, int bottom, int fullscreenWidth,
+                                                     int fullscreenHeight, int fullscreenLeft,
+                                                     int fullscreenTop, int fullscreenRight,
+                                                     int fullscreenBottom);
+
+    @Override protected SDLSurface createSDLSurface(Context context) {
+        return new SDLSurface(context) {
+            private int width;
+            private int height;
+            private Insets cutout = Insets.NONE;
+
+            private void publish() {
+                // The surface can start before SDL hides system bars. Window metrics at this
+                // point already describe the bounds fullscreen will use, including any cutout.
+                WindowMetrics metrics = getWindowManager().getCurrentWindowMetrics();
+                Rect bounds = metrics.getBounds();
+                Insets fullscreenCutout = metrics.getWindowInsets().getInsetsIgnoringVisibility(
+                        WindowInsets.Type.displayCutout());
+                nativeGameplaySurface(width, height, cutout.left, cutout.top,
+                                      cutout.right, cutout.bottom, bounds.width(), bounds.height(),
+                                      fullscreenCutout.left, fullscreenCutout.top,
+                                      fullscreenCutout.right, fullscreenCutout.bottom);
+            }
+
+            @Override public void surfaceChanged(SurfaceHolder holder, int format, int w, int h) {
+                width = w;
+                height = h;
+                WindowInsets insets = getRootWindowInsets();
+                if (insets != null) cutout = insets.getInsets(WindowInsets.Type.displayCutout());
+                publish();
+                // SDL can start the guest thread in this callback.
+                super.surfaceChanged(holder, format, w, h);
+            }
+
+            @Override public WindowInsets onApplyWindowInsets(View view, WindowInsets insets) {
+                cutout = insets.getInsets(WindowInsets.Type.displayCutout());
+                publish();
+                return super.onApplyWindowInsets(view, insets);
+            }
+        };
+    }
 
     private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
         @Override public void onDisplayAdded(int id) { updateCompanion(); }

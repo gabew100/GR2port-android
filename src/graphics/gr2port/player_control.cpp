@@ -140,11 +140,15 @@ constexpr u64 MenuState = 0x110;
 constexpr u32 MenuClosed = 1;
 constexpr u64 MapPageState = 0x10c;
 constexpr u64 MapPageFlags = 0x108;
+constexpr u64 MapPageTutorial = 0x118;
 constexpr u32 MapPageWorld = 4;
 constexpr u32 MapPagePanning = 0x80;
+constexpr u32 DistrictMapOpening = 2;
 constexpr u32 DistrictMapActive = 3;
 constexpr u32 WorldMapActive = 6;
 constexpr u32 MapPageClosed = 8;
+constexpr u32 MapTutorialInactive = 0;
+constexpr u32 MapTutorialBypass = 3;
 constexpr u64 MapPageReticle = 0x20;
 constexpr u64 MapPageMarkerMenu = 0x50;
 constexpr u64 MapMarkerMenuFlags = 0x9c;
@@ -599,9 +603,20 @@ void UpdateCompanionMap(VAddr controls) {
                               ConsumeMapTap(companion_map_page, hud) : MapAction::None;
     UpdateCompanionMapInput(input, tap, now);
     UpdateCompanionMapView(companion_map_page, controls, now);
+    // The district-opening update starts the map tutorial in the shared caption HUD.
+    // Its 0x118 gate at 0x12b57ea only starts it from zero. Use a temporary value outside
+    // the two hint stages so the companion page cannot start or advance that tutorial.
+    const VAddr tutorial = companion_map_page + MapPageTutorial;
+    const bool bypass_tutorial =
+        Read<u32>(companion_map_page + MapPageState) == DistrictMapOpening &&
+        Read<u32>(tutorial) == MapTutorialInactive;
+    if (bypass_tutorial)
+        Write(tutorial, MapTutorialBypass);
     suppress_map_open_sound = companion_restore_view.has_value();
     Call<MapPageRoutine>(UpdateMapPage)(companion_map_page);
     suppress_map_open_sound = false;
+    if (bypass_tutorial)
+        Write(tutorial, MapTutorialInactive);
     const u32 state = Read<u32>(companion_map_page + MapPageState);
     if (state == MapPageClosed || companion_restore_view) {
         // Keep the last companion frame until the replacement page is ready to draw.

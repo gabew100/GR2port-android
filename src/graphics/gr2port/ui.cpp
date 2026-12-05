@@ -11,6 +11,10 @@
 #include <utility>
 #include <vector>
 
+#ifdef __ANDROID__
+#include "android/app/display_aspect.h"
+#endif
+
 #include "common/logging/log.h"
 #include "core/game_check/game_patches.h"
 #include "graphics/gr2port/marker_fit.h"
@@ -917,6 +921,21 @@ const Image* TargetImage(const Scene::Header& header, u32 target) {
 static
 #endif
 vk::Rect2D PresentArea(vk::Extent2D source, vk::Extent2D extent) {
+    vk::Offset2D origin{};
+#ifdef __ANDROID__
+    if (GamePatches::UsesNativeAspect()) {
+        const auto surface = Android::GetGameplaySurface();
+        if (surface.width > 0 && surface.height > 0 &&
+            static_cast<u32>(surface.width) == extent.width &&
+            static_cast<u32>(surface.height) == extent.height &&
+            surface.left + surface.right < surface.width &&
+            surface.top + surface.bottom < surface.height) {
+            origin = vk::Offset2D{surface.left, surface.top};
+            extent.width -= surface.left + surface.right;
+            extent.height -= surface.top + surface.bottom;
+        }
+    }
+#endif
     // The back buffer keeps its shape, centred in the window.
     const float scale =
         std::min(static_cast<float>(extent.width) / static_cast<float>(source.width),
@@ -927,8 +946,8 @@ vk::Rect2D PresentArea(vk::Extent2D source, vk::Extent2D extent) {
         std::clamp(static_cast<u32>(std::lround(scale * static_cast<float>(source.height))), 1u,
                    extent.height),
     };
-    return {{static_cast<s32>((extent.width - fitted.width) / 2),
-             static_cast<s32>((extent.height - fitted.height) / 2)},
+    return {{origin.x + static_cast<s32>((extent.width - fitted.width) / 2),
+             origin.y + static_cast<s32>((extent.height - fitted.height) / 2)},
             fitted};
 }
 
@@ -990,9 +1009,10 @@ void RecordPresent(vk::CommandBuffer cmd, const Scene::Header& header, vk::Exten
     } else {
         SdrPresentPush push{.picture = picture};
 #ifdef __ANDROID__
+        const auto output = GamePatches::UsesNativeAspect() ? area.extent : extent;
         const float scale =
-            std::min(static_cast<float>(extent.width) / static_cast<float>(source.width),
-                     static_cast<float>(extent.height) / static_cast<float>(source.height));
+            std::min(static_cast<float>(output.width) / static_cast<float>(source.width),
+                     static_cast<float>(output.height) / static_cast<float>(source.height));
         if (upscale_sharpening != 0 && header.ui.only == 0 && scale > 1.0f) {
             push.source_size = {static_cast<float>(source.width),
                                 static_cast<float>(source.height)};
