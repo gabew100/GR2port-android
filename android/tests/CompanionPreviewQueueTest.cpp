@@ -41,15 +41,15 @@ void TraceLabelsKeepOwnerAndSignedTicketIdentity() {
 void PreviewOwnersDoNotOverwriteEachOther() {
     PreviewQueue<int> queue;
     const auto camera = queue.Request(Camera);
-    const auto pause = queue.Request(PauseMap);
+    const auto pause = queue.Request(PauseMap, {}, 100);
     const auto map = queue.Request(CompanionMap);
-    const auto first = queue.Plan(true, true, true);
+    const auto first = queue.Plan(true, true, true, 101);
     assert(first.save && first.preview && first.preview->id == camera);
     assert(queue.Publish(*first.preview, 101));
-    const auto second = queue.Plan(true, true, false);
+    const auto second = queue.Plan(true, true, false, 101);
     assert(!second.save && second.preview && second.preview->id == pause);
     assert(queue.Publish(*second.preview, 102));
-    const auto third = queue.Plan(true, true, false);
+    const auto third = queue.Plan(true, true, false, 101);
     assert(!third.save && third.preview && third.preview->id == map);
     assert(queue.Publish(*third.preview, 103));
     assert(!queue.Take(PauseMap, camera));
@@ -61,12 +61,12 @@ void PreviewOwnersDoNotOverwriteEachOther() {
 
 void CancellationRetiresOnlyItsOwnQueuedInflightAndReadyData() {
     PreviewQueue<int> queue;
-    queue.Request(PauseMap);
+    queue.Request(PauseMap, {}, 100);
     queue.Cancel(PauseMap);
     assert(!queue.HasPending(PauseMap));
     const auto old_map = queue.Request(CompanionMap);
-    assert(!queue.Plan(true, false, false).preview); // No actual map draw yet.
-    const auto submitted = queue.Plan(true, true, false);
+    assert(!queue.Plan(true, false, false, 101).preview); // No actual map draw yet.
+    const auto submitted = queue.Plan(true, true, false, 101);
     assert(submitted.preview && submitted.preview->id == old_map);
     queue.Cancel(CompanionMap);
     const auto new_map = queue.Request(CompanionMap);
@@ -75,11 +75,11 @@ void CancellationRetiresOnlyItsOwnQueuedInflightAndReadyData() {
     assert(!queue.Take(CompanionMap, old_map));
     assert(queue.HasPending(CompanionMap));
     const auto camera = queue.Request(Camera);
-    const auto saved_picture = queue.Plan(true, true, true);
+    const auto saved_picture = queue.Plan(true, true, true, 101);
     assert(saved_picture.save && saved_picture.preview && saved_picture.preview->id == camera);
     queue.Cancel(PauseMap);
     assert(queue.Publish(*saved_picture.preview, 104));
-    const auto map = queue.Plan(true, true, false);
+    const auto map = queue.Plan(true, true, false, 101);
     assert(map.preview && map.preview->id == new_map);
     assert(queue.Publish(*map.preview, 201));
     queue.Cancel(CompanionMap);
@@ -90,12 +90,12 @@ void CancellationRetiresOnlyItsOwnQueuedInflightAndReadyData() {
 void ANewerRequestRetiresOlderWorkWithoutCancel() {
     PreviewQueue<int> queue;
     const auto before = queue.Request(Camera);
-    const auto submitted = queue.Plan(true, false, false);
+    const auto submitted = queue.Plan(true, false, false, 101);
     assert(submitted.preview && submitted.preview->id == before);
     assert(queue.IsCurrent(*submitted.preview));
     const auto after = queue.Request(Camera); // A newer request arrived during the pixel copy.
     assert(!queue.Publish(*submitted.preview, 101));
-    const auto replacement = queue.Plan(true, false, false);
+    const auto replacement = queue.Plan(true, false, false, 101);
     assert(replacement.preview && replacement.preview->id == after);
     assert(queue.Publish(*replacement.preview, 202));
     queue.Request(Camera);
@@ -105,15 +105,15 @@ void ANewerRequestRetiresOlderWorkWithoutCancel() {
 void MapResizeRetainsItsOwnTicketSize() {
     PreviewQueue<int> queue;
     const auto old = queue.Request(CompanionMap, {800, 450, true});
-    const auto before = queue.Plan(true, true, false).preview;
+    const auto before = queue.Plan(true, true, false, 101).preview;
     assert(before && before->id == old && before->map_hint.width == 800 &&
            before->map_hint.height == 450 && before->map_hint.crop_header);
     const auto resized = queue.Request(CompanionMap, {520, 400, false});
     assert(!queue.Publish(*before, 1));
     const auto camera = queue.Request(Camera, {300, 300, true}); // Cannot resize Camera.
-    const auto picture = queue.Plan(true, true, true);
+    const auto picture = queue.Plan(true, true, true, 101);
     assert(picture.save && picture.preview->id == camera && picture.preview->map_hint.width == 0);
-    const auto after = queue.Plan(true, true, false).preview;
+    const auto after = queue.Plan(true, true, false, 101).preview;
     assert(after && after->id == resized && after->map_hint.width == 520 &&
            after->map_hint.height == 400 && !after->map_hint.crop_header);
     assert(queue.Publish(*after, 2));
@@ -123,16 +123,34 @@ void MapResizeRetainsItsOwnTicketSize() {
 void GeneralPicturePreviewsRequireAStampedWrite() {
     PreviewQueue<int> queue;
     const auto camera = queue.Request(Camera);
-    const auto pause = queue.Request(PauseMap);
-    assert(!queue.Plan(true, false, false, false).preview);
+    const auto pause = queue.Request(PauseMap, {}, 100);
+    assert(!queue.Plan(true, false, false, 0).preview);
     assert(queue.HasPending(Camera) && queue.HasPending(PauseMap));
     const auto draw = queue.Request(CompanionMap);
-    const auto dedicated = queue.Plan(true, true, false, false);
+    const auto dedicated = queue.Plan(true, true, false, 0);
     assert(dedicated.preview && dedicated.preview->id == draw);
-    const auto first = queue.Plan(true, false, false, true);
-    const auto second = queue.Plan(true, false, false, true);
+    const auto first = queue.Plan(true, false, false, 101);
+    const auto second = queue.Plan(true, false, false, 101);
     assert(first.preview && first.preview->id == camera);
     assert(second.preview && second.preview->id == pause);
+}
+
+void PauseMapWaitsForPixelsProducedAfterItsOwnRequest() {
+    PreviewQueue<int> queue;
+    assert(queue.Request(PauseMap) == 0 && !queue.HasPending(PauseMap));
+    queue.Request(PauseMap, {}, 100);
+    const auto pause = queue.Request(PauseMap, {}, 110);
+    assert(!queue.Plan(true, false, false, 101).preview);
+    assert(!queue.Plan(true, false, false, 110).preview);
+    const auto camera = queue.Request(Camera);
+    const auto saved = queue.Plan(true, false, true, 109);
+    assert(saved.save && saved.preview && saved.preview->id == camera);
+    const auto map = queue.Request(CompanionMap);
+    const auto dedicated = queue.Plan(false, true, false, 0);
+    assert(dedicated.preview && dedicated.preview->id == map);
+    assert(queue.HasPending(PauseMap));
+    const auto fresh = queue.Plan(true, false, false, 111);
+    assert(fresh.preview && fresh.preview->id == pause);
 }
 
 void NoCaptureOwnerStarvesUnderContinuousDemand() {
@@ -141,9 +159,9 @@ void NoCaptureOwnerStarvesUnderContinuousDemand() {
     int saves = 0;
     for (int i = 0; i < 30; ++i) {
         for (const auto owner : {Camera, PauseMap, CompanionMap}) {
-            if (!queue.HasPending(owner)) queue.Request(owner);
+            if (!queue.HasPending(owner)) queue.Request(owner, {}, 100);
         }
-        const auto result = queue.Plan(true, true, true);
+        const auto result = queue.Plan(true, true, true, 101);
         assert(result.preview || result.save);
         if (result.preview) ++delivered[static_cast<std::size_t>(result.preview->owner)];
         if (result.save) ++saves;
@@ -160,11 +178,11 @@ void ExplicitSaveRequiresTheCorrectFrameAndWriter() {
     assert(id && save.Latest() == id && !save.Poll(id, now));
     assert(save.Request(now) == 0); // No coalesced second success.
     previews.Request(CompanionMap);
-    auto plan = previews.Plan(true, true, save.Queued(now) != 0);
+    auto plan = previews.Plan(true, true, save.Queued(now) != 0, 101);
     assert(!plan.save && plan.preview->owner == CompanionMap);
     assert(save.Queued(now) == id); // The map cannot be written as the requested picture.
     previews.Request(Camera);
-    plan = previews.Plan(true, true, save.Queued(now) != 0);
+    plan = previews.Plan(true, true, save.Queued(now) != 0, 101);
     assert(plan.save && plan.preview->owner == Camera && save.Claim(id, now));
     previews.Cancel(Camera);
     assert(save.BeginWrite(id, now) && !save.Poll(id, now));
@@ -216,8 +234,9 @@ int main() {
     ANewerRequestRetiresOlderWorkWithoutCancel();
     MapResizeRetainsItsOwnTicketSize();
     GeneralPicturePreviewsRequireAStampedWrite();
+    PauseMapWaitsForPixelsProducedAfterItsOwnRequest();
     NoCaptureOwnerStarvesUnderContinuousDemand();
     ExplicitSaveRequiresTheCorrectFrameAndWriter();
     ScreenshotFileReopensAndFailedOutputIsNotPublished();
-    std::puts("9 Companion preview, trace ticket and screenshot ownership checks passed");
+    std::puts("10 Companion preview, trace ticket and screenshot ownership checks passed");
 }

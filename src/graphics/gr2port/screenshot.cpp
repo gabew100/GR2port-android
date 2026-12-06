@@ -90,12 +90,17 @@ u64 g_capture_inflight = 0;
 std::optional<Scene::CompanionMapFrameStamp> g_map_stamp_inflight;
 CompanionPicture::Source g_picture_source_inflight{};
 
-bool CurrentCompanionPicture(CompanionPicture::Source source) {
+u64 PreviewBootMilliseconds() {
     timespec stamp{};
-    if (!source.epoch || !source.produced_at_ms || clock_gettime(CLOCK_BOOTTIME, &stamp) != 0)
-        return false;
-    const u64 now = u64(stamp.tv_sec) * 1000 + u64(stamp.tv_nsec) / 1000000;
-    return now >= source.produced_at_ms && now - source.produced_at_ms < 1500 &&
+    if (clock_gettime(CLOCK_BOOTTIME, &stamp) != 0)
+        return 0;
+    return u64(stamp.tv_sec) * 1000 + u64(stamp.tv_nsec) / 1000000;
+}
+
+bool CurrentCompanionPicture(CompanionPicture::Source source) {
+    const u64 now = PreviewBootMilliseconds();
+    return source.epoch && source.produced_at_ms && now >= source.produced_at_ms &&
+           now - source.produced_at_ms < 1500 &&
            source.epoch == PlayerControl::CompanionInputEpoch(false);
 }
 Image g_map_preview;
@@ -202,7 +207,8 @@ std::optional<std::string> CompanionSaveResult(u64 request) {
 }
 
 u64 RequestPreview(PreviewOwner owner, MapPreviewSizeHint map_hint) {
-    return g_preview_queue.Request(owner, map_hint);
+    return g_preview_queue.Request(owner, map_hint,
+                                   owner == PreviewOwner::PauseMap ? PreviewBootMilliseconds() : 0);
 }
 
 void CancelPreview(PreviewOwner owner) {
@@ -266,7 +272,7 @@ void Record(Memory& memory, vk::CommandBuffer cmd, const Scene::Header& header, 
     }();
     auto plan = g_preview_queue.Plan(picture_available, companion_available,
                                      queued_capture || g_requested.load(std::memory_order_relaxed),
-                                     stamped_picture);
+                                     stamped_picture ? picture_source.produced_at_ms : 0);
     if (!plan.save && !plan.preview)
         return;
     const u64 capture = plan.save && queued_capture && g_capture.Claim(queued_capture)

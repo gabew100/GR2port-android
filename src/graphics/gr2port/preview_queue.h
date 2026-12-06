@@ -38,12 +38,16 @@ struct PreviewCopyPlan {
 template <class PixelFrame>
 class PreviewQueue {
 public:
-    std::uint64_t Request(PreviewOwner owner, MapPreviewSizeHint map_hint = {}) {
+    std::uint64_t Request(PreviewOwner owner, MapPreviewSizeHint map_hint = {},
+                          std::uint64_t requested_at_ms = 0) {
         std::lock_guard lock(mutex);
+        if (owner == PreviewOwner::PauseMap && !requested_at_ms)
+            return 0;
         const std::uint64_t id = ++sequence;
         channels[Index(owner)] = {.latest = id, .pending = id,
                                    .map_hint = owner == PreviewOwner::CompanionMap ? map_hint
                                                                                  : MapPreviewSizeHint{},
+                                   .requested_at_ms = requested_at_ms,
                                    .ready = std::nullopt};
         return id;
     }
@@ -59,7 +63,7 @@ public:
     }
 
     PreviewCopyPlan Plan(bool picture_available, bool companion_available, bool save_pending,
-                         bool picture_written = true) {
+                         std::uint64_t picture_at_ms) {
         std::lock_guard lock(mutex);
         const bool can_save = picture_available && save_pending;
         // A dedicated map copy and a saved picture cannot share a slot. In the presence
@@ -70,10 +74,14 @@ public:
             const std::size_t index = (next_owner + step) % channels.size();
             const auto owner = static_cast<PreviewOwner>(index);
             const bool companion = owner == PreviewOwner::CompanionMap;
-            if (channels[index].pending &&
-                (companion ? companion_available && !defer_map
-                           : picture_available && picture_written)) {
-                auto& channel = channels[index];
+            auto& channel = channels[index];
+            // A buffered gameplay packet must not satisfy a newly opened pause-map view.
+            // Equal millisecond stamps cannot establish which came first.
+            const bool fresh_picture =
+                picture_available && picture_at_ms &&
+                (owner != PreviewOwner::PauseMap || picture_at_ms > channel.requested_at_ms);
+            if (channel.pending &&
+                (companion ? companion_available && !defer_map : fresh_picture)) {
                 result.preview = PreviewTicket{owner, std::exchange(channel.pending, 0),
                                                channel.map_hint};
                 next_owner = (index + 1) % channels.size();
@@ -112,6 +120,7 @@ private:
         std::uint64_t latest = 0;
         std::uint64_t pending = 0;
         MapPreviewSizeHint map_hint{};
+        std::uint64_t requested_at_ms = 0;
         std::optional<PixelFrame> ready;
     };
 
