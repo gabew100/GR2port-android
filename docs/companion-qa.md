@@ -103,6 +103,15 @@ exposed in the normal package, and the Thor chooser test is not yet run.
 
 ## Map performance comparison
 
+Use `android/scripts/companion_qa_benchmark_plan.py --help` for a host-only
+dry run. It binds an explicit Thor serial, expected QA APK hash, copied-fixture
+hash and standalone checkpoint to the planned Off, idle World, active World,
+District follow and Camera windows, with a separate guest-Camera-only control.
+It does not launch, send input, collect, verify the device or unpack the save.
+Treat the disposable-fixture confirmation as an operator attestation and verify
+the running QA app and copied checkpoint before any real measurement. Do not
+run the production-oriented `thor_benchmark.py` against the Companion QA app.
+
 Capture Android system traces from debuggable builds using the same graphics profile, save, device power settings, and starting temperature. Use an instrumented baseline with only the idle pacing change disabled, so both captures have the same trace sections. Once warmed up, record equal windows for an idle World map, World panning/zooming, and live District tracking. Repeat in alternating order.
 
 - `GR2MapRequest`: count attempts to request a new capture per second. The idle World view should request fewer captures, but active World and District should stay close to baseline.
