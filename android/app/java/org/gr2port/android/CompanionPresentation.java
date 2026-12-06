@@ -204,6 +204,7 @@ final class CompanionPresentation extends Presentation {
     private int cameraToggleGeneration;
     private boolean cameraWantsOpen, cameraActionOwnsStatus;
     private final int initialTab;
+    private final boolean traceMapTickets;
     private int tab = -1;
     private int gameState = -1;
     private boolean stopped;
@@ -328,6 +329,7 @@ final class CompanionPresentation extends Presentation {
 
     CompanionPresentation(Context context, Display display, CompanionViewState state, int gameLanguage) {
         super(context, display, android.R.style.Theme_Material_NoActionBar);
+        traceMapTickets = "org.gr2port.android.companionqa".equals(context.getPackageName());
         tabText = CompanionTabText.forConsoleLanguage(gameLanguage);
         if (state == null) state = CompanionViewState.DEFAULT;
         initialTab = CompanionUiState.clampTab(state.tab, tabs.length);
@@ -1461,6 +1463,12 @@ final class CompanionPresentation extends Presentation {
         Trace.beginSection("GR2MapPresent");
         try {
             nativeMapView.showFrame(result);
+            // Carry the exact accepted preview ticket, including the unstamped pause map.
+            // Native QA markers supply the owner; never infer it from current Java state.
+            if (traceMapTickets && request > 0 && Trace.isEnabled()) {
+                Trace.beginSection("GR2MapPublishedTicket=" + request);
+                Trace.endSection();
+            }
             // Native's dedicated post-draw stamp and the UI acceptance sample both use
             // CLOCK_BOOTTIME ms. The ordinary pause-map receipt uses fallback time and has
             // no source identity. Only trace bounded ages of accepted dedicated frames.

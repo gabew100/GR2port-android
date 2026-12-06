@@ -67,6 +67,10 @@ void Record(Memory& memory, vk::CommandBuffer cmd, const Scene::Header& header, 
 );
 
 /// On the render thread, once the slot's commands have run: saves the screenshot they copied.
-void Collect(u32 slot);
+void Collect(u32 slot
+#if defined(__ANDROID__) && defined(GR2_COMPANION_GUEST_TRACE) && GR2_COMPANION_GUEST_TRACE
+             , bool fence_observed
+#endif
+);
 
 } // namespace Gr2Port::Screenshot

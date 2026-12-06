@@ -24,6 +24,9 @@
 #ifdef __ANDROID__
 #include "graphics/gr2port/capture_receipt.h"
 #include "graphics/gr2port/companion_map_preview_size.h"
+#if defined(GR2_COMPANION_GUEST_TRACE) && GR2_COMPANION_GUEST_TRACE
+#include "graphics/gr2port/companion_map_ticket_trace.h"
+#endif
 #include "graphics/gr2port/player_control.h"
 #include <time.h>
 #endif
@@ -359,7 +362,11 @@ void Abort(u32 slot) {
 }
 #endif
 
-void Collect(u32 slot) {
+void Collect(u32 slot
+#if defined(__ANDROID__) && defined(GR2_COMPANION_GUEST_TRACE) && GR2_COMPANION_GUEST_TRACE
+             , bool fence_observed
+#endif
+) {
     if (g_slot != slot) {
         return;
     }
@@ -367,6 +374,12 @@ void Collect(u32 slot) {
     auto* end = g_buffer.mapped + u64{g_extent.width} * g_extent.height * PixelBytes;
 #ifdef __ANDROID__
     const auto preview = std::exchange(g_preview_inflight, std::nullopt);
+#if defined(GR2_COMPANION_GUEST_TRACE) && GR2_COMPANION_GUEST_TRACE
+    // Both fence checks run on this render thread. Consuming the matching slot
+    // and ticket above makes the early check and later reuse single-observation.
+    if (fence_observed && preview && ATrace_isEnabled())
+        Detail::TraceMapTicket(Detail::MapFencePrefix(preview->owner), preview->id);
+#endif
     const auto stamp = std::exchange(g_map_stamp_inflight, std::nullopt);
     const auto picture = std::exchange(g_picture_source_inflight, CompanionPicture::Source{});
     if (preview && g_preview_queue.IsCurrent(*preview)) {

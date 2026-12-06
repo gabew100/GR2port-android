@@ -94,11 +94,13 @@ Compare main-screen frame pacing separately using the existing Thor benchmark an
 
 With the [Perfetto Trace Processor](https://perfetto.dev/docs/reference/trace-processor-cli), run `trace_processor query -f android/scripts/companion_map_trace.sql sample.pftrace` for each capture. The query isolates each normal or QA app process, omits unfinished and cropped slices, and reports section counts plus p50/p95/p99 gaps between accepted Java publications. These are preview updates, not gameplay FPS or proof of physical scanout. Requests include unsuccessful attempts and reads include empty polls. An exact child sample measures time from the native post-draw stamp to Java acceptance for a dedicated map frame; ordinary pause-map images and missing trace evidence have no age sample. This is not a request or input latency measurement. Validate locally with `python android/tests/test_companion_map_trace.py`; setting `TRACE_PROCESSOR` also runs a synthetic native Perfetto fixture.
 
-The separate `android/scripts/companion_map_ticket_trace.sql` defines the future
-QA contract for exact enqueue, successful fence observation, and Java publication
-events. The synthetic fixture verifies process instance, request ID and owner
-matching even with interleaved tracks and missing events. The app does not yet
-emit these ticket events; do not use the query as current hardware evidence.
+In an isolated QA build, `android/scripts/companion_map_ticket_trace.sql` can
+join an enqueue-call start, the first observed successful fence check on the
+matching capture, and accepted Java publication by process and request ID. It
+keeps dedicated and ordinary pause-map captures separate and omits latency for
+partial or ambiguous traces. A fence observation bounds readiness; it is not
+GPU execution time or physical scanout. Synthetic traces verify the joins, but
+actual Thor captures are still required.
 
 ## Guest sampler timing (QA builds)
 

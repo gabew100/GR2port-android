@@ -1947,11 +1947,20 @@ void Thread::Frame(const SceneRing::Packet& packet) {
     ReadTimes(slot_index);
     PassTimes::Collect(slot_index);
     Photo::Collect(slot_index);
+#if defined(__ANDROID__) && defined(GR2_COMPANION_GUEST_TRACE) && GR2_COMPANION_GUEST_TRACE
+    // DeviceLost::Check logs but does not make a failed wait count as ready.
+    Screenshot::Collect(slot_index, answer == vk::Result::eSuccess);
+#else
     Screenshot::Collect(slot_index);
+#endif
 #ifdef __ANDROID__
     if (const auto map_slot = Screenshot::PendingMapPreviewSlot();
         map_slot && d.device.getFenceStatus(slots[*map_slot].done, dl) == vk::Result::eSuccess) {
+#if defined(GR2_COMPANION_GUEST_TRACE) && GR2_COMPANION_GUEST_TRACE
+        Screenshot::Collect(*map_slot, true);
+#else
         Screenshot::Collect(*map_slot);
+#endif
     }
 #endif
     if (slot.snapshot) {

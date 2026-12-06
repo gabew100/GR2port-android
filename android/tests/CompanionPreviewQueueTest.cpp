@@ -4,6 +4,7 @@
 // g++ -std=c++20 -pthread -Isrc android/tests/CompanionPreviewQueueTest.cpp -o /tmp/preview-test
 #include "graphics/gr2port/preview_queue.h"
 #include "graphics/gr2port/capture_receipt.h"
+#include "graphics/gr2port/companion_map_ticket_trace.h"
 #include "graphics/gr2port/screenshot_file.h"
 
 #include <cassert>
@@ -18,6 +19,24 @@ namespace {
 constexpr auto Camera = PreviewOwner::Camera;
 constexpr auto PauseMap = PreviewOwner::PauseMap;
 constexpr auto CompanionMap = PreviewOwner::CompanionMap;
+
+void TraceLabelsKeepOwnerAndSignedTicketIdentity() {
+    using namespace Gr2Port::Screenshot::Detail;
+    constexpr auto MaxTicket = (std::uint64_t{1} << 63) - 1;
+    assert(MapQueueSection(Camera) == nullptr);
+    assert(std::string_view(MapQueueSection(CompanionMap)) == "GR2MapQueueDedicated");
+    assert(std::string_view(MapQueueSection(PauseMap)) == "GR2MapQueuePause");
+    assert(!MapTicketLabel(MapFencePrefix(Camera), 12));
+    const auto dedicated = MapTicketLabel(MapFencePrefix(CompanionMap), MaxTicket);
+    assert(dedicated &&
+           std::string_view(dedicated->data()) == "GR2MapFenceObservedDedicated=9223372036854775807");
+    const auto pause = MapTicketLabel(MapFencePrefix(PauseMap), 12);
+    assert(pause && std::string_view(pause->data()) == "GR2MapFenceObservedPause=12");
+    const auto queued = MapTicketLabel("GR2MapTicket=", 42);
+    assert(queued && std::string_view(queued->data()) == "GR2MapTicket=42");
+    assert(!MapTicketLabel("GR2MapTicket=", 0));
+    assert(!MapTicketLabel("GR2MapTicket=", MaxTicket + 1));
+}
 
 void PreviewOwnersDoNotOverwriteEachOther() {
     PreviewQueue<int> queue;
@@ -188,6 +207,7 @@ void ScreenshotFileReopensAndFailedOutputIsNotPublished() {
 } // namespace
 
 int main() {
+    TraceLabelsKeepOwnerAndSignedTicketIdentity();
     PreviewOwnersDoNotOverwriteEachOther();
     CancellationRetiresOnlyItsOwnQueuedInflightAndReadyData();
     ANewerRequestRetiresOlderWorkWithoutCancel();
@@ -196,5 +216,5 @@ int main() {
     NoCaptureOwnerStarvesUnderContinuousDemand();
     ExplicitSaveRequiresTheCorrectFrameAndWriter();
     ScreenshotFileReopensAndFailedOutputIsNotPublished();
-    std::puts("8 Companion preview and screenshot ownership checks passed");
+    std::puts("9 Companion preview, trace ticket and screenshot ownership checks passed");
 }

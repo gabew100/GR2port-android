@@ -3,6 +3,7 @@
 package org.gr2port.android;
 
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.graphics.Bitmap;
 import android.hardware.display.DisplayManager;
 import android.os.Trace;
@@ -29,6 +30,7 @@ import static org.junit.Assert.*;
 public class CompanionMapSourceAgeTest {
     private static final int PAUSE = 32, DISTRICT = PAUSE | 64 | 2048;
     private static final String PRESENT = "GR2MapPresent", AGE = "GR2MapSourceAgeMs=";
+    private static final String TICKET = "GR2MapPublishedTicket=";
     private CompanionPresentation p;
 
     @Implements(CompanionPresentation.class)
@@ -43,6 +45,7 @@ public class CompanionMapSourceAgeTest {
         static boolean enabled;
         static final List<String> publications = new ArrayList<>();
         static final List<String> ages = new ArrayList<>();
+        static final List<String> tickets = new ArrayList<>();
         static final ThreadLocal<ArrayDeque<String>> stack = ThreadLocal.withInitial(ArrayDeque::new);
 
         @Implementation protected static boolean isEnabled() { return enabled; }
@@ -52,6 +55,10 @@ public class CompanionMapSourceAgeTest {
                 assertEquals("Age is an exact publication child", PRESENT, stack.get().peek());
                 ages.add(label);
             }
+            if (label.startsWith(TICKET)) {
+                assertEquals("Ticket is an exact publication child", PRESENT, stack.get().peek());
+                tickets.add(label);
+            }
             stack.get().push(label);
         }
         @Implementation protected static void endSection() {
@@ -60,13 +67,24 @@ public class CompanionMapSourceAgeTest {
     }
 
     @Before public void setup() throws Exception {
-        Context c = RuntimeEnvironment.getApplication();
+        open(false);
+    }
+
+    private void open(boolean qa) throws Exception {
+        if (p != null) p.onStop();
+        Context app = RuntimeEnvironment.getApplication();
+        Context c = new ContextWrapper(app) {
+            @Override public String getPackageName() {
+                return qa ? "org.gr2port.android.companionqa" : "org.gr2port.android";
+            }
+        };
         p = new CompanionPresentation(c, c.getSystemService(DisplayManager.class).getDisplay(0), 0);
         p.onCreate(null);
         set("nativeMapVisible", true);
         Traces.enabled = true;
         Traces.publications.clear();
         Traces.ages.clear();
+        Traces.tickets.clear();
         Traces.stack.remove();
     }
 
@@ -80,8 +98,13 @@ public class CompanionMapSourceAgeTest {
 
     private void frame(int mode, long request, Bitmap bitmap, long source, long now,
                        long page, long view, long projection) throws Exception {
+        frame(mode, 1L, request, bitmap, source, now, page, view, projection);
+    }
+
+    private void frame(int mode, long wanted, long request, Bitmap bitmap, long source, long now,
+                       long page, long view, long projection) throws Exception {
         set("gameState", mode);
-        set("nativeMapRequest", 1L);
+        set("nativeMapRequest", wanted);
         Method m = p.getClass().getDeclaredMethod("publishMapFrame", long.class, int.class, Bitmap.class,
                 long.class, long.class, long.class, long.class, int.class, long.class);
         m.setAccessible(true);
@@ -119,5 +142,27 @@ public class CompanionMapSourceAgeTest {
         frame(DISTRICT, 1, bitmap(), 950, 1000, 10, 20, 30);
         assertEquals(List.of(PRESENT), Traces.publications);
         assertTrue(Traces.ages.isEmpty());
+    }
+
+    @Test public void exactQaTicketOnlyFollowsAcceptedDedicatedOrOrdinaryPublication() throws Exception {
+        open(true);
+        frame(DISTRICT, 12, 11, bitmap(), 1000, 1000, 10, 20, 30); // Superseded.
+        frame(DISTRICT, 12, 12, bitmap(), 1000, 1000 + CompanionUiState.MAP_INPUT_MS, 10, 20, 30);
+        frame(DISTRICT, 18, 18, bitmap(), 1000, 1001, 10, 20, 30);
+        frame(PAUSE, Long.MAX_VALUE, Long.MAX_VALUE, bitmap(), 1010, 1011, 0, 0, 0);
+        assertEquals(List.of(PRESENT, PRESENT), Traces.publications);
+        assertEquals(List.of(TICKET + 18, TICKET + Long.MAX_VALUE), Traces.tickets);
+        assertEquals(List.of(AGE + 1), Traces.ages);
+    }
+
+    @Test public void ticketTraceIsQuietOutsideQaOrWhenTraceDisabled() throws Exception {
+        frame(DISTRICT, 1, bitmap(), 1000, 1000, 10, 20, 30);
+        assertEquals(List.of(PRESENT), Traces.publications);
+        assertTrue(Traces.tickets.isEmpty());
+        open(true);
+        Traces.enabled = false;
+        frame(DISTRICT, 1, bitmap(), 1000, 1000, 10, 20, 30);
+        assertEquals(List.of(PRESENT), Traces.publications);
+        assertTrue(Traces.tickets.isEmpty());
     }
 }

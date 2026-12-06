@@ -17,6 +17,9 @@
 #include "graphics/gr2port/photo_ui.h"
 #include "graphics/gr2port/player_control.h"
 #include "graphics/gr2port/settings.h"
+#if defined(GR2_COMPANION_GUEST_TRACE) && GR2_COMPANION_GUEST_TRACE
+#include "graphics/gr2port/companion_map_ticket_trace.h"
+#endif
 #include "input/controller.h"
 #include "input/game_functions.h"
 #include "companion_game_text.h"
@@ -785,9 +788,21 @@ extern "C" JNIEXPORT jlong JNICALL
 Java_org_gr2port_android_CompanionPresentation_nativeRequestMapFrame(
     JNIEnv*, jclass, jint width, jint height, jboolean crop_header) {
     using namespace Gr2Port::Screenshot;
+    const auto enqueue = [](PreviewOwner owner, MapPreviewSizeHint hint = {}) {
+#if defined(GR2_COMPANION_GUEST_TRACE) && GR2_COMPANION_GUEST_TRACE
+        // Start before enqueue. The renderer may observe its fence before the
+        // newly assigned ID can be emitted as an exact child on this thread.
+        const Detail::ScopedMapTicketTrace trace(Detail::MapQueueSection(owner));
+        const auto id = RequestPreview(owner, hint);
+        if (trace.Active()) Detail::TraceMapTicket("GR2MapTicket=", id);
+        return id;
+#else
+        return RequestPreview(owner, hint);
+#endif
+    };
     if (Gr2Port::PlayerControl::CompanionMapOpen())
-        return RequestPreview(PreviewOwner::CompanionMap, {width, height, crop_header == JNI_TRUE});
-    return Gr2Port::PlayerControl::NativeMapOpen() ? RequestPreview(PreviewOwner::PauseMap) : 0;
+        return enqueue(PreviewOwner::CompanionMap, {width, height, crop_header == JNI_TRUE});
+    return Gr2Port::PlayerControl::NativeMapOpen() ? enqueue(PreviewOwner::PauseMap) : 0;
 }
 
 namespace {
