@@ -908,6 +908,8 @@ public class CompanionIterationTest {
     }
 
     @Test public void losingLiveGameInvalidatesMissionActionsAndInFlightSamples() throws Exception {
+        view.setActivityForeground(true);
+        view.onStart();
         String live = "1{\"CurrentMissionName\":\"ep04\",\"ReadyMissionName\":\"sm01\","
                 + "\"missionObjective\":\"Find the next marker\"}";
         page(1);

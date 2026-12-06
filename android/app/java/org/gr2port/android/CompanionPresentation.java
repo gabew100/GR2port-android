@@ -202,6 +202,7 @@ final class CompanionPresentation extends Presentation {
     private boolean cameraLoading;
     private long viewfinderRequest;
     private boolean activityForeground, viewfinderStarted, viewfinderCommandsArmed;
+    private boolean pollScheduledForHost, mapDemandPublished;
     private String area = "";
     private JSONObject journal = new JSONObject();
     private String journalPayload = "{}";
@@ -464,11 +465,10 @@ final class CompanionPresentation extends Presentation {
         if (window != null) window.setLayout(-1, -1);
         try {
             nativeSetActive(true);
-            nativeSetMapRequested(tab == MAP_TAB);
         } catch (UnsatisfiedLinkError ignored) { }
         viewfinderStarted = true;
         updateViewfinderCommandAvailability();
-        handler.post(poll);
+        updateHostPolling();
     }
 
     @Override protected void onStop() {
@@ -477,11 +477,11 @@ final class CompanionPresentation extends Presentation {
         cancelMapObjective();
         cancelMapTransition();
         viewfinderStarted = false;
+        updateHostPolling();
         updateViewfinderCommandAvailability();
         retireCameraPreviewRequest();
         if (nativeMapView != null) nativeMapView.cancelGesture();
         try {
-            nativeSetMapRequested(false);
             nativeSetActive(false);
         } catch (UnsatisfiedLinkError ignored) { }
         handler.removeCallbacksAndMessages(null);
@@ -494,7 +494,7 @@ final class CompanionPresentation extends Presentation {
 
     private final Runnable poll = new Runnable() {
         @Override public void run() {
-            if (stopped) return;
+            if (!pollScheduledForHost) return;
             int previousState = gameState;
             long now = SystemClock.elapsedRealtime();
             try {
@@ -531,7 +531,8 @@ final class CompanionPresentation extends Presentation {
                 updateMetrics(null);
             }
             if (previousState != gameState) onGameStateChanged(previousState);
-            handler.postDelayed(this, nativeMapVisible || missionWaypointRequest != 0 ? 16 : 125);
+            if (pollScheduledForHost)
+                handler.postDelayed(this, nativeMapVisible || missionWaypointRequest != 0 ? 16 : 125);
         }
     };
 
@@ -1315,9 +1316,7 @@ final class CompanionPresentation extends Presentation {
         tab = index;
         updateViewfinderCommandAvailability();
         nextJournalSample = 0;
-        try {
-            nativeSetMapRequested(tab == MAP_TAB && !stopped);
-        } catch (UnsatisfiedLinkError ignored) { }
+        updateMapDemand();
         mapPanel.setVisibility(tab == MAP_TAB ? View.VISIBLE : View.GONE);
         // Keep gauges on the other pages when their two-row layout would crowd out the map.
         boolean hideMapGauges = compactVerticalText() && availableWidth() < 270;
@@ -2590,6 +2589,10 @@ final class CompanionPresentation extends Presentation {
     void setActivityForeground(boolean foreground) {
         activityForeground = foreground;
         if (!foreground) {
+            // Keep the tab and any saved-photo review/receipt, never a live touch target.
+            setNativeMapVisible(false);
+            retireMapPreviewRequest();
+            retireCameraPreviewRequest();
             cancelMapObjective();
             cancelMapTransition();
             updateCameraPictureEpoch(0);
@@ -2597,6 +2600,35 @@ final class CompanionPresentation extends Presentation {
         }
         updateViewfinderCommandAvailability();
         updateCameraControls();
+        updateHostPolling();
+    }
+
+    private void updateMapDemand() {
+        boolean wanted = pollScheduledForHost && tab == MAP_TAB;
+        if (mapDemandPublished == wanted) return;
+        mapDemandPublished = wanted;
+        try { nativeSetMapRequested(wanted); } catch (UnsatisfiedLinkError ignored) { }
+    }
+
+    private void updateHostPolling() {
+        // GameActivity supplies its resumed state before show(); onPause may not dismiss us.
+        boolean enabled = viewfinderStarted && activityForeground && !stopped;
+        if (pollScheduledForHost == enabled) return;
+        pollScheduledForHost = enabled;
+        Window window = getWindow();
+        if (window != null) setLiveWindowFlags(window, enabled);
+        updateMapDemand();
+        handler.removeCallbacks(poll);
+        if (enabled) {
+            nextJournalSample = nextCameraFrame = 0;
+            handler.post(poll);
+        }
+    }
+
+    private static void setLiveWindowFlags(Window window, boolean active) {
+        int awake = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
+        int noTouches = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        window.setFlags(active ? awake : noTouches, awake | noTouches);
     }
 
     private void updateViewfinderCommandAvailability() {
