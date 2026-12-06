@@ -1141,6 +1141,32 @@ public class CompanionIterationTest {
         assertTrue(track.isEnabled());
     }
 
+    @Test public void replayLabelNeedsTheSameLiveMissionIdentity() throws Exception {
+        set("gameState", 0);
+        page(1);
+        String mission = "{\"CurrentMissionName\":\"eps04\",\"MissionReplay\":";
+        View root = (View) get("body");
+        journal("1" + mission + "\"ep04\"}");
+        assertFalse(hasTextContaining(root, "Replay in progress"));
+        journal("1" + mission + "\"eps04\"}");
+        assertTrue(hasTextContaining(root, "Replay in progress"));
+        journal("0" + mission + "\"eps04\"}");
+        assertFalse(hasTextContaining(root, "Replay in progress"));
+        journal("1" + mission + "\"sm08\"}");
+        assertFalse(hasTextContaining(root, "Replay in progress"));
+    }
+
+    private static boolean hasTextContaining(View view, String text) {
+        if (view instanceof TextView && ((TextView) view).getText().toString().contains(text))
+            return true;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++)
+                if (hasTextContaining(group.getChildAt(i), text)) return true;
+        }
+        return false;
+    }
+
     @Test public void aPartialMissionSectionCannotAuthorizeAnUnverifiedWaypoint() throws Exception {
         set("gameState", 0);
         page(1);

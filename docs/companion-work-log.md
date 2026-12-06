@@ -63,8 +63,9 @@ An unchecked item may have verified partial work; complete it only when its orig
 | B12 | Partial | Incomplete state, lock or completion reads omit the ready mission list rather than assert it is empty. Android does not enable a new waypoint without verified ready evidence; a separately observed tracked waypoint remains clearable. Host and 145 combined Android cases passed. | Validate live tables at early/late checkpoints and measure guest sampling cost. |
 | A03 / H06 | First isolated artifact verified | The [older QA checkpoint](https://github.com/gabew100/GR2port-android/actions/runs/47586692237/artifacts/15961678631) completed ARM64, APK packaging and upload. Local checks confirmed the separate QA package ID, v3 signing and SHA-256 `1dac7ac3e8387041a14b3df7640d161d4eedc5b627d4251c4a74c027f2a7e3a7`. | Newer exact-tip APK is separate. No ADB connection or physical acceptance verified. |
 | D05 | Native prerequisite | Opt-in metadata can copy the displayed District frame's pan, true zoom, scale, caps and session; a tested gesture handoff rejects old and canceled work. Capture is disabled unless a future gesture consumer opts in. Existing live input remains unchanged. | Connect safe guest zoom/readback/pan and verify no one-frame jumps, unexpected follow changes, or World-map effects on Thor. |
+| F03 | Partial | The replay badge is shown only when a live replay ID matches the exact active mission. The UI no longer labels another mission's card or an old recorded sample as a current replay. | Completed/replay archive needs independent guest proof; current-state and stage-clear counts are not replay eligibility. |
 
-Latest verification: 74 pure UI and 88 input ownership checks, 145 Robolectric Companion checks and
+Latest verification: 74 pure UI and 88 input ownership checks, 146 Robolectric Companion checks and
 12 launcher cases passed locally, along with native ownership, preview sizing,
 journal scope and marker snapshot fixtures. Android Java/D8/aapt2 compilation,
 Android ARM64 NDK r30 and affected desktop source checks passed. Full hosted

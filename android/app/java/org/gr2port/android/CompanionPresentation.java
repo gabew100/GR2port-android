@@ -1882,7 +1882,8 @@ final class CompanionPresentation extends Presentation {
             card.setPadding(dp(16), dp(12), dp(16), dp(12));
             card.setBackground(accentEdge(gradient(0xff342234, 0xff211b30), Gravity.LEFT, PINK, 3));
             String title = missionLabel(current);
-            boolean replay = !CompanionUiState.journalMissionId(journal.optString("MissionReplay")).isEmpty();
+            boolean replay = journalLive && gameState >= 0 &&
+                    current.equals(CompanionUiState.journalMissionId(journal.optString("MissionReplay")));
             String progress = replay ? "Replay in progress" : "In progress";
             card.addView(label(title.equals(missionKind(current)) ? progress :
                     missionKind(current) + " · " + progress, 13, GOLD));
