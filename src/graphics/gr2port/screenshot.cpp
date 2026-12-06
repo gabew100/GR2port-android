@@ -84,8 +84,6 @@ Detail::PreviewQueue<Preview> g_preview_queue;
 std::optional<Detail::PreviewTicket> g_preview_inflight;
 bool g_save_inflight = false;
 Detail::CaptureReceipt g_capture;
-std::mutex g_capture_epoch_mutex;
-u64 g_capture_epoch = 0;
 u64 g_capture_inflight = 0;
 std::optional<Scene::CompanionMapFrameStamp> g_map_stamp_inflight;
 CompanionPicture::Source g_picture_source_inflight{};
@@ -189,13 +187,7 @@ void Request() {
 
 #ifdef __ANDROID__
 u64 RequestCompanionSave(u64 picture_epoch) {
-    if (!picture_epoch)
-        return 0;
-    std::lock_guard lock(g_capture_epoch_mutex);
-    const auto id = g_capture.Request();
-    if (id)
-        g_capture_epoch = picture_epoch;
-    return id;
+    return g_capture.Request({picture_epoch, PreviewBootMilliseconds()});
 }
 
 u64 LatestCompanionSave() {
@@ -265,17 +257,14 @@ void Record(Memory& memory, vk::CommandBuffer cmd, const Scene::Header& header, 
                                      header.ui.companion_map_stamp.page_generation != 0 &&
                                      Ui::TargetExtent(header.ui.companion_map - 1).width != 0;
     const bool stamped_picture = picture_available && CurrentCompanionPicture(picture_source);
-    const auto queued_capture = [&] {
-        if (!stamped_picture) return u64{0};
-        std::lock_guard lock(g_capture_epoch_mutex);
-        return picture_source.epoch == g_capture_epoch ? g_capture.Queued() : u64{0};
-    }();
+    const auto queued_capture = stamped_picture ? g_capture.Queued(picture_source) : 0;
     auto plan = g_preview_queue.Plan(picture_available, companion_available,
                                      queued_capture || g_requested.load(std::memory_order_relaxed),
                                      stamped_picture ? picture_source.produced_at_ms : 0);
     if (!plan.save && !plan.preview)
         return;
-    const u64 capture = plan.save && queued_capture && g_capture.Claim(queued_capture)
+    const u64 capture = plan.save && queued_capture &&
+                                g_capture.Claim(queued_capture, picture_source)
                             ? queued_capture : 0;
     const bool save = plan.save && g_requested.exchange(false, std::memory_order_relaxed);
     if (!save && !capture && !plan.preview) return;

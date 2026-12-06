@@ -172,18 +172,25 @@ void NoCaptureOwnerStarvesUnderContinuousDemand() {
 void ExplicitSaveRequiresTheCorrectFrameAndWriter() {
     using Receipt = Gr2Port::Screenshot::Detail::CaptureReceipt;
     const auto now = Receipt::Clock::now();
+    using Gr2Port::CompanionPicture::Source;
+    constexpr Source request{3, 100}, picture{3, 101}, next_picture{3, 104};
     Receipt save;
     PreviewQueue<int> previews;
-    const auto id = save.Request(now);
+    assert(save.Request({0, 100}, now) == 0 && save.Request({3, 0}, now) == 0);
+    const auto id = save.Request(request, now);
     assert(id && save.Latest() == id && !save.Poll(id, now));
-    assert(save.Request(now) == 0); // No coalesced second success.
+    assert(save.Request({3, 102}, now) == 0); // Cannot coalesce or retimestamp the first.
+    assert(save.Queued({3, 99}, now) == 0);
+    assert(save.Queued(request, now) == 0);
+    assert(save.Queued({4, 103}, now) == 0);
+    assert(!save.Claim(id, request, now));
     previews.Request(CompanionMap);
-    auto plan = previews.Plan(true, true, save.Queued(now) != 0, 101);
+    auto plan = previews.Plan(true, true, save.Queued(picture, now) != 0, 101);
     assert(!plan.save && plan.preview->owner == CompanionMap);
-    assert(save.Queued(now) == id); // The map cannot be written as the requested picture.
+    assert(save.Queued(picture, now) == id); // The map cannot be written as the requested picture.
     previews.Request(Camera);
-    plan = previews.Plan(true, true, save.Queued(now) != 0, 101);
-    assert(plan.save && plan.preview->owner == Camera && save.Claim(id, now));
+    plan = previews.Plan(true, true, save.Queued(picture, now) != 0, 101);
+    assert(plan.save && plan.preview->owner == Camera && save.Claim(id, picture, now));
     previews.Cancel(Camera);
     assert(save.BeginWrite(id, now) && !save.Poll(id, now));
     assert(!save.Poll(id, now + std::chrono::minutes(1))); // Writing, not falsely "failed".
@@ -191,13 +198,14 @@ void ExplicitSaveRequiresTheCorrectFrameAndWriter() {
     assert(!save.Poll(id, now));
     save.Saved(id, "one.png");
     assert(save.Poll(id, now) == "one.png");
-    const auto next = save.Request(now);
-    assert(next && next != id && save.Claim(next, now));
+    const auto next = save.Request({3, 103}, now);
+    assert(next && next != id && !save.Claim(id, next_picture, now));
+    assert(!save.Claim(next, picture, now) && save.Claim(next, next_picture, now));
     const auto late = now + std::chrono::seconds(11);
     assert(save.Poll(next, late) == "" && !save.BeginWrite(next, late));
-    const auto retry = save.Request(late);
+    const auto retry = save.Request(request, late);
     save.Fail(next);
-    assert(!save.Poll(retry, late) && save.Queued(late) == retry);
+    assert(!save.Poll(retry, late) && save.Queued(picture, late) == retry);
     save.Fail(retry);
     assert(save.Poll(retry, late) == "");
 }

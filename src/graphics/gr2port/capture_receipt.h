@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "graphics/gr2port/companion_picture_readiness.h"
+
 #include <chrono>
 #include <cstdint>
 #include <mutex>
@@ -19,10 +21,11 @@ public:
     using Id = std::uint64_t;
     using Clock = std::chrono::steady_clock;
 
-    Id Request(Clock::time_point now = Clock::now()) {
+    Id Request(CompanionPicture::Source request, Clock::time_point now = Clock::now()) {
         const std::lock_guard lock(mutex);
         Expire(now);
-        if (phase != Phase::Done) return 0;
+        if (phase != Phase::Done || !request.epoch || !request.produced_at_ms) return 0;
+        requested = request;
         ++id;
         phase = Phase::Queued;
         filename.clear();
@@ -35,16 +38,17 @@ public:
         return id;
     }
 
-    Id Queued(Clock::time_point now = Clock::now()) {
+    Id Queued(CompanionPicture::Source picture, Clock::time_point now = Clock::now()) {
         const std::lock_guard lock(mutex);
         Expire(now);
-        return phase == Phase::Queued ? id : 0;
+        return CanClaim(picture) ? id : 0;
     }
 
-    bool Claim(Id expected, Clock::time_point now = Clock::now()) {
+    bool Claim(Id expected, CompanionPicture::Source picture,
+               Clock::time_point now = Clock::now()) {
         const std::lock_guard lock(mutex);
         Expire(now);
-        if (expected != id || phase != Phase::Queued) return false;
+        if (expected != id || !CanClaim(picture)) return false;
         phase = Phase::Readback;
         return true;
     }
@@ -81,6 +85,12 @@ public:
 
 private:
     enum class Phase { Done, Queued, Readback, Writing };
+    bool CanClaim(CompanionPicture::Source picture) const {
+        // Ignore buffered frames and ties in the boot clock. A newer render submission
+        // does not imply a newer source picture.
+        return phase == Phase::Queued && requested.epoch == picture.epoch &&
+               picture.produced_at_ms > requested.produced_at_ms;
+    }
     void Expire(Clock::time_point now) {
         if ((phase == Phase::Queued || phase == Phase::Readback) && now >= deadline)
             phase = Phase::Done;
@@ -89,6 +99,7 @@ private:
     Phase phase = Phase::Done;
     Clock::time_point deadline{};
     Id id = 0;
+    CompanionPicture::Source requested{};
     std::string filename;
 };
 
