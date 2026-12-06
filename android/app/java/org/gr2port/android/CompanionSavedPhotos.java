@@ -54,82 +54,98 @@ final class CompanionSavedPhotos {
 
     private static Bitmap decode(Context context, String receipt, int width, int height) {
         if (context == null || !validReceipt(receipt) || width <= 0 || height <= 0) return null;
-        try {
-            // SDL_GetAndroidInternalStoragePath() is Context.getFilesDir(). Only app-owned paths
-            // below that trusted root are permitted. Do not follow a symlink at any of those levels.
-            File internal = context.getFilesDir();
-            if (internal == null) return null;
-            Path files = internal.toPath();
-            Path game = files.resolve("GR2port");
-            Path dir = game.resolve("screenshots");
-            Path file = dir.resolve(receipt);
-            if (!Files.isDirectory(files, LinkOption.NOFOLLOW_LINKS)
-                    || !Files.isDirectory(game, LinkOption.NOFOLLOW_LINKS)
-                    || !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)
-                    || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return null;
-
-            // Rewind a single open handle; bounds checks and decode see the same file even if
-            // another capture renames/replaces the directory entry. Never modify the original.
-            try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ,
-                    LinkOption.NOFOLLOW_LINKS)) {
-                long size = channel.size();
-                if (size < 45 || size > MAX_INPUT_BYTES) return null;
-                ByteBuffer header = ByteBuffer.allocate(24);
-                if (!readAt(channel, 0, header)) return null;
-                for (byte b : PNG_START) if (header.get() != b) return null;
-                if (header.getInt() != 13 || header.getInt() != 0x49484452) return null; // IHDR
-                int sourceWidth = header.getInt(), sourceHeight = header.getInt();
-                if (sourceWidth <= 0 || sourceHeight <= 0 || sourceWidth > MAX_SOURCE_EDGE
-                        || sourceHeight > MAX_SOURCE_EDGE
-                        || (long) sourceWidth * sourceHeight > MAX_SOURCE_PIXELS) return null;
-                ByteBuffer tail = ByteBuffer.allocate(PNG_END.length);
-                if (!readAt(channel, size - PNG_END.length, tail)) return null;
-                for (byte b : PNG_END) if (tail.get() != b) return null;
-
+        try (FileChannel channel = openOriginal(context, receipt)) {
+            // Bounds checks and decode see the same handle even if the filename is replaced.
+            OriginalBounds bounds = inspectOriginal(channel);
+            int sourceWidth = bounds.width, sourceHeight = bounds.height;
+            channel.position(0);
+            try (InputStream in = Channels.newInputStream(channel)) {
+                BitmapFactory.Options options = new BitmapFactory.Options();
+                options.inJustDecodeBounds = true;
+                BitmapFactory.decodeStream(in, null, options);
+                if (!"image/png".equals(options.outMimeType) || options.outWidth != sourceWidth
+                        || options.outHeight != sourceHeight) return null;
+                // Decode just above the visible size, then fit precisely. Sampling directly
+                // below the target would unnecessarily soften a 720p photo on a 540p panel.
+                double scale = Math.min(1.0, Math.min((double) width / sourceWidth,
+                        (double) height / sourceHeight));
+                int outWidth = Math.max(1, (int) Math.round(sourceWidth * scale));
+                int outHeight = Math.max(1, (int) Math.round(sourceHeight * scale));
+                int sample = 1;
+                while (sourceWidth / (2 * sample) >= outWidth
+                        && sourceHeight / (2 * sample) >= outHeight) sample *= 2;
+                // Bound decoder output even when fitting very large or very thin inputs.
+                long pixelBudget = Math.min(MAX_DECODE_PIXELS, 4L * outWidth * outHeight);
+                while ((long) ((sourceWidth + sample - 1) / sample)
+                        * ((sourceHeight + sample - 1) / sample) > pixelBudget
+                        || (sourceWidth + sample - 1) / sample > 2 * width
+                        || (sourceHeight + sample - 1) / sample > 2 * height) sample *= 2;
                 channel.position(0);
-                try (InputStream in = Channels.newInputStream(channel)) {
-                    BitmapFactory.Options options = new BitmapFactory.Options();
-                    options.inJustDecodeBounds = true;
-                    BitmapFactory.decodeStream(in, null, options);
-                    if (!"image/png".equals(options.outMimeType) || options.outWidth != sourceWidth
-                            || options.outHeight != sourceHeight) return null;
-                    // Decode just above the visible size, then fit precisely. Sampling directly
-                    // below the target would unnecessarily soften a 720p photo on a 540p panel.
-                    double scale = Math.min(1.0, Math.min((double) width / sourceWidth,
-                            (double) height / sourceHeight));
-                    int outWidth = Math.max(1, (int) Math.round(sourceWidth * scale));
-                    int outHeight = Math.max(1, (int) Math.round(sourceHeight * scale));
-                    int sample = 1;
-                    while (sourceWidth / (2 * sample) >= outWidth
-                            && sourceHeight / (2 * sample) >= outHeight) sample *= 2;
-                    // Bound decoder output even when fitting very large or very thin inputs.
-                    long pixelBudget = Math.min(MAX_DECODE_PIXELS, 4L * outWidth * outHeight);
-                    while ((long) ((sourceWidth + sample - 1) / sample)
-                            * ((sourceHeight + sample - 1) / sample) > pixelBudget
-                            || (sourceWidth + sample - 1) / sample > 2 * width
-                            || (sourceHeight + sample - 1) / sample > 2 * height) sample *= 2;
-                    channel.position(0);
-                    options.inJustDecodeBounds = false;
-                    options.inSampleSize = sample;
-                    options.inScaled = false;
-                    options.inPreferredConfig = Bitmap.Config.ARGB_8888;
-                    Bitmap bitmap = BitmapFactory.decodeStream(in, null, options);
-                    if (bitmap == null) return null;
-                    if ((long) bitmap.getWidth() * bitmap.getHeight() > pixelBudget) {
-                        bitmap.recycle();
-                        return null;
-                    }
-                    if (bitmap.getWidth() <= outWidth && bitmap.getHeight() <= outHeight) {
-                        return bitmap;
-                    }
-                    Bitmap fitted = Bitmap.createScaledBitmap(bitmap, outWidth, outHeight, true);
-                    if (fitted != bitmap) bitmap.recycle();
-                    return fitted;
+                options.inJustDecodeBounds = false;
+                options.inSampleSize = sample;
+                options.inScaled = false;
+                options.inPreferredConfig = Bitmap.Config.ARGB_8888;
+                Bitmap bitmap = BitmapFactory.decodeStream(in, null, options);
+                if (bitmap == null) return null;
+                if ((long) bitmap.getWidth() * bitmap.getHeight() > pixelBudget) {
+                    bitmap.recycle();
+                    return null;
                 }
+                if (bitmap.getWidth() <= outWidth && bitmap.getHeight() <= outHeight) {
+                    return bitmap;
+                }
+                Bitmap fitted = Bitmap.createScaledBitmap(bitmap, outWidth, outHeight, true);
+                if (fitted != bitmap) bitmap.recycle();
+                return fitted;
             }
         } catch (IOException | SecurityException | UnsupportedOperationException unavailable) {
             return null;
         }
+    }
+
+    /** Shared read-only path binding for review and export. Caller owns the returned handle. */
+    static FileChannel openOriginal(Context context, String receipt) throws IOException {
+        if (context == null || !validReceipt(receipt)) throw new IOException("Invalid capture receipt");
+        // SDL_GetAndroidInternalStoragePath() is Context.getFilesDir(). Only app-owned paths
+        // below that trusted root are permitted. Do not follow a symlink at any of those levels.
+        File internal = context.getFilesDir();
+        if (internal == null) throw new IOException("Private screenshot directory unavailable");
+        Path files = internal.toPath();
+        Path game = files.resolve("GR2port");
+        Path dir = game.resolve("screenshots");
+        Path file = dir.resolve(receipt);
+        if (!Files.isDirectory(files, LinkOption.NOFOLLOW_LINKS)
+                || !Files.isDirectory(game, LinkOption.NOFOLLOW_LINKS)
+                || !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)
+                || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("Private screenshot unavailable");
+        return FileChannel.open(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
+    }
+
+    static final class OriginalBounds {
+        final long bytes;
+        final int width, height;
+        OriginalBounds(long bytes, int width, int height) {
+            this.bytes = bytes;
+            this.width = width;
+            this.height = height;
+        }
+    }
+
+    static OriginalBounds inspectOriginal(FileChannel channel) throws IOException {
+        long size = channel.size();
+        if (size < 45 || size > MAX_INPUT_BYTES) throw new IOException("Invalid PNG size");
+        ByteBuffer header = ByteBuffer.allocate(24);
+        if (!readAt(channel, 0, header)) throw new IOException("Incomplete PNG");
+        for (byte b : PNG_START) if (header.get() != b) throw new IOException("Not a PNG");
+        if (header.getInt() != 13 || header.getInt() != 0x49484452) throw new IOException("Invalid IHDR");
+        int width = header.getInt(), height = header.getInt();
+        if (width <= 0 || height <= 0 || width > MAX_SOURCE_EDGE || height > MAX_SOURCE_EDGE
+                || (long) width * height > MAX_SOURCE_PIXELS) throw new IOException("Invalid PNG dimensions");
+        ByteBuffer tail = ByteBuffer.allocate(PNG_END.length);
+        if (!readAt(channel, size - PNG_END.length, tail)) throw new IOException("Incomplete PNG");
+        for (byte b : PNG_END) if (tail.get() != b) throw new IOException("Invalid IEND");
+        return new OriginalBounds(size, width, height);
     }
 
     private static boolean readAt(FileChannel channel, long offset, ByteBuffer buffer)

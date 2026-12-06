@@ -81,6 +81,16 @@ final class CompanionPhotoCatalog {
         return new FavoriteState(starred || read(app).contains(name), starred);
     }
 
+    static synchronized boolean containsRecordedCapture(Context app, String name) throws IOException {
+        if (!CompanionSavedPhotos.validReceipt(name)) return false;
+        IOException recentError = null;
+        try { if (read(app).contains(name)) return true; }
+        catch (IOException unavailable) { recentError = unavailable; }
+        if (readFavorites(app).contains(name)) return true;
+        if (recentError != null) throw recentError;
+        return false;
+    }
+
     enum FavoriteResult {
         SAVED, REMOVED_AGED, FULL, NOT_RECORDED;
         boolean saved() { return this == SAVED || this == REMOVED_AGED; }
