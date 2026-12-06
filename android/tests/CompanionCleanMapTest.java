@@ -58,6 +58,7 @@ public class CompanionCleanMapTest {
             field("nativeMapFrameView").set(p, 2L);
             field("nativeMapFrameTime").set(p, 100L);
             field("nativeMapFrameProjection").set(p, 3L);
+            field("nativeMapFrameDisplay").set(p, 2048); // The displayed District draw is ready.
             invoke(p, "updateState", new Class<?>[0]);
             TextView objective = (TextView) view(p, "mapObjective");
             objective.setVisibility(View.VISIBLE);
