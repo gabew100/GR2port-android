@@ -4,11 +4,14 @@
 package org.gr2port.android;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.hardware.display.DisplayManager;
 import android.os.Looper;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.io.ByteArrayOutputStream;
+import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -42,13 +45,15 @@ public class CompanionAssetSchedulingTest {
     public static class Sampler extends ShadowDialog {
         static CountDownLatch artStarted, releaseArt;
         static AtomicInteger artCalls;
-        static volatile boolean partial;
+        static volatile byte[][] images;
+        static volatile int lastMask;
 
         @Implementation protected static byte[] nativeTalismanText() { return null; }
         @Implementation protected static String nativeJournal() { return "1" + JOURNAL; }
         @Implementation protected static String nativeMetrics() { return METRICS; }
-        @Implementation protected static byte[][] nativeMenuArt() {
+        @Implementation protected static byte[][] nativeMenuArt(int missingSlots) {
             artCalls.incrementAndGet();
+            lastMask = missingSlots;
             artStarted.countDown();
             // JNI reads may finish after shutdownNow interrupts their Java wrapper.
             boolean interrupted = false;
@@ -59,7 +64,7 @@ public class CompanionAssetSchedulingTest {
                 } catch (InterruptedException e) { interrupted = true; }
             }
             if (interrupted) Thread.currentThread().interrupt();
-            return partial ? new byte[23][] : null;
+            return images;
         }
     }
 
@@ -67,11 +72,13 @@ public class CompanionAssetSchedulingTest {
         Sampler.artStarted = new CountDownLatch(1);
         Sampler.releaseArt = new CountDownLatch(1);
         Sampler.artCalls = new AtomicInteger();
-        Sampler.partial = false;
+        Sampler.images = null;
         Context app = RuntimeEnvironment.getApplication();
         view = new CompanionPresentation(app, app.getSystemService(DisplayManager.class).getDisplay(0), 2);
         view.onCreate(null);
         field("gameState").setInt(view, 0);
+        field("viewfinderStarted").setBoolean(view, true);
+        field("activityForeground").setBoolean(view, true);
     }
 
     @After public void tearDown() {
@@ -121,7 +128,7 @@ public class CompanionAssetSchedulingTest {
     }
 
     @Test public void delayedArtCompletionAfterStopDoesNotMutateDismissedPresentation() throws Exception {
-        Sampler.partial = true;
+        Sampler.images = icons(2);
         call("loadPageAssets", 1);
         assertTrue(Sampler.artStarted.await(5, TimeUnit.SECONDS));
         ExecutorService assets = (ExecutorService) field("assetWorker").get(view);
@@ -132,5 +139,82 @@ public class CompanionAssetSchedulingTest {
         Shadows.shadowOf(Looper.getMainLooper()).idle();
         assertNull("late artwork must not be retained", field("gearArt").get(view));
         assertEquals("late callback must not schedule a retry", 0L, field("artRetry").getLong(view));
+    }
+
+    // Generated local fixture; no game assets or guest required.
+    private static byte[][] icons(int... slots) {
+        Bitmap pixel = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888);
+        pixel.eraseColor(0xffa02040);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        assertTrue(pixel.compress(Bitmap.CompressFormat.PNG, 100, out));
+        byte[][] bundle = new byte[23][];
+        for (int slot : slots) bundle[slot] = out.toByteArray();
+        return bundle;
+    }
+
+    @Test public void openGearRecoversEmptyThenPartialArtOnJournalPollWithoutRepeatingGoodSlots() throws Exception {
+        Sampler.releaseArt.countDown();
+        Sampler.images = new byte[23][]; // JNI can return this before an archive is readable.
+        call("pollCompanionData", 1000);
+        awaitQueue("worker");
+        awaitQueue("assetWorker");
+        assertNull(field("gearArt").get(view));
+        long due = field("artRetry").getLong(view);
+        Sampler.images = icons(2);
+        call("pollCompanionData", due);
+        awaitQueue("worker");
+        awaitQueue("assetWorker");
+        Bitmap first = ((Bitmap[])field("gearArt").get(view))[2];
+        assertNotNull(first);
+        Sampler.images = icons(22);
+        // Advance beyond both the asset backoff and the live journal's 250 ms cadence.
+        call("pollCompanionData", due + 30000);
+        awaitQueue("worker");
+        awaitQueue("assetWorker");
+        assertEquals("retired slot not requested again", 0, Sampler.lastMask & (1 << 2));
+        assertNotEquals(0, Sampler.lastMask & (1 << 22));
+        Bitmap[] art = (Bitmap[])field("gearArt").get(view);
+        assertSame(first, art[2]);
+        assertNotNull(art[22]);
+        call("loadPageAssets", due + 90000);
+        awaitQueue("assetWorker");
+        assertEquals("permanent holes must not trigger endless archive reads", 3, Sampler.artCalls.get());
+    }
+
+    @Test public void fullBundleStopsEarlyAndHiddenOrBackgroundGearDoesNotRetry() throws Exception {
+        Sampler.releaseArt.countDown();
+        call("loadPageAssets", 1000);
+        awaitQueue("assetWorker");
+        long due = field("artRetry").getLong(view);
+        field("tab").setInt(view, 1);
+        call("loadPageAssets", due);
+        field("tab").setInt(view, 2);
+        view.setActivityForeground(false);
+        call("loadPageAssets", due);
+        awaitQueue("assetWorker");
+        assertEquals(1, Sampler.artCalls.get());
+        field("activityForeground").setBoolean(view, true);
+        Sampler.images = icons(2);
+        Arrays.fill(Sampler.images, 2, 23, Sampler.images[2]);
+        call("loadPageAssets", due);
+        awaitQueue("assetWorker");
+        call("loadPageAssets", due + 90000);
+        awaitQueue("assetWorker");
+        assertEquals("no further reads after all slots decode", 2, Sampler.artCalls.get());
+    }
+
+    @Test public void pauseAndResumeWhileWorkerIsBlockedDiscardsOldVisit() throws Exception {
+        Sampler.images = icons(2);
+        call("loadPageAssets", 1000);
+        assertTrue(Sampler.artStarted.await(5, TimeUnit.SECONDS));
+        view.setActivityForeground(false);
+        field("activityForeground").setBoolean(view, true); // Same panel is foreground again.
+        Sampler.releaseArt.countDown();
+        awaitQueue("assetWorker");
+        assertNull("previous visit cannot install stale icons", field("gearArt").get(view));
+        assertEquals(0, field("gearArtAttempts").getInt(view));
+        call("loadPageAssets", 2000);
+        awaitQueue("assetWorker");
+        assertNotNull(((Bitmap[])field("gearArt").get(view))[2]);
     }
 }

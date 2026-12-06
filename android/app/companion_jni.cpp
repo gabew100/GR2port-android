@@ -376,7 +376,7 @@ std::optional<MapTile> FindMapTile(std::span<const u8> layout, std::span<const u
 } // namespace
 
 extern "C" JNIEXPORT jobjectArray JNICALL
-Java_org_gr2port_android_CompanionPresentation_nativeMenuArt(JNIEnv* env, jclass) {
+Java_org_gr2port_android_CompanionPresentation_nativeMenuArt(JNIEnv* env, jclass, jint missing_slots) {
     try {
         // Order shared with CompanionPresentation.MenuArt. Upgrade sprites are in menu order.
         constexpr std::array upgrade_sprites{6, 3, 0, 4, 5, 7};
@@ -385,6 +385,8 @@ Java_org_gr2port_android_CompanionPresentation_nativeMenuArt(JNIEnv* env, jclass
         if (!byte_array) return nullptr;
         // Java only decodes the Gear slots starting at 2. The map is a native render.
         constexpr int gear_end = 2 + stone_count + upgrade_sprites.size();
+        static_assert(gear_end < 31); // Positive slot mask shared with Java.
+        const auto wanted = [missing_slots](int slot) { return (missing_slots & (1 << slot)) != 0; };
         const auto result = env->NewObjectArray(gear_end, byte_array, nullptr);
         if (!result) return nullptr;
         auto write = [&](int slot, std::span<const u8> texture) {
@@ -396,15 +398,20 @@ Java_org_gr2port_android_CompanionPresentation_nativeMenuArt(JNIEnv* env, jclass
             env->DeleteLocalRef(bytes);
         };
         for (int i = 0; i < stone_count; ++i) {
+            if (!wanted(2 + i)) continue;
             char path[40];
             std::snprintf(path, sizeof(path), "gcd/talisman_color_%d_%d.gnf", i / 5 + 1, i % 5 + 1);
             if (const auto stone = PromptPacks::ReadGameResource(path)) {
                 write(2 + i, *stone);
             }
         }
-        if (const auto upgrades = PromptPacks::ReadGameResource("gcd/power_up_category.gcdv")) {
-            for (size_t i = 0; i < upgrade_sprites.size(); ++i) {
-                write(2 + stone_count + static_cast<int>(i), FindMenuTexture(*upgrades, upgrade_sprites[i]));
+        constexpr int upgrade_mask = (1 << gear_end) - (1 << (2 + stone_count));
+        if ((missing_slots & upgrade_mask) != 0) {
+            if (const auto upgrades = PromptPacks::ReadGameResource("gcd/power_up_category.gcdv")) {
+                for (size_t i = 0; i < upgrade_sprites.size(); ++i) {
+                    const int slot = 2 + stone_count + static_cast<int>(i);
+                    if (wanted(slot)) write(slot, FindMenuTexture(*upgrades, upgrade_sprites[i]));
+                }
             }
         }
         return result;

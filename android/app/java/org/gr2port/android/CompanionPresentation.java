@@ -111,7 +111,7 @@ final class CompanionPresentation extends Presentation {
     private static native void nativeSetActive(boolean active);
     private static native byte[] nativeTalismanText();
     private static native byte[] nativeMissionText();
-    private static native byte[][] nativeMenuArt();
+    private static native byte[][] nativeMenuArt(int missingSlots);
     private static native boolean nativeAction(int action);
     private static native long nativeRequestScreenshot();
     private static native long nativeLatestScreenshot();
@@ -334,6 +334,11 @@ final class CompanionPresentation extends Presentation {
     private long upgradeRenderEpoch;
     private JSONObject missionText, skillText;
     private Bitmap[] gearArt;
+    // Two leading map slots are not part of the Gear icon set. Only request missing slots.
+    private static final int GEAR_ART_END = UPGRADE_ART + UPGRADE_KEYS.length;
+    private static final int GEAR_ART_ATTEMPTS = 3;
+    private int missingGearArt = (1 << GEAR_ART_END) - (1 << STONE_ART), gearArtAttempts;
+    private volatile long gearArtVisit;
     private boolean missionLoading, skillLoading, artLoading;
     private long missionRetry, skillRetry, artRetry;
 
@@ -620,6 +625,7 @@ final class CompanionPresentation extends Presentation {
     @Override protected void onStop() {
         setCameraExpanded(false);
         stopped = true;
+        gearArtVisit++;
         clearMissionDetailsReveal();
         closeMissionSearch();
         clearInventoryComparison(false);
@@ -1868,6 +1874,7 @@ final class CompanionPresentation extends Presentation {
 
     private void showPage(int index, String missionFromMap) {
         if (index == tab) return;
+        if (tab == GEAR_TAB) gearArtVisit++;
         clearMissionDetailsReveal();
         if (index == MISSIONS_TAB && !missionFromMap.isEmpty()) {
             missionDetailsFromMap = missionFromMap;
@@ -2101,7 +2108,7 @@ final class CompanionPresentation extends Presentation {
                 (journalCounter(previous, "ClearEpisodeNum") != journalCounter(journal, "ClearEpisodeNum") ||
                  journalCounter(previous, "ClearSideNum") != journalCounter(journal, "ClearSideNum") ||
                  (previous.optJSONArray("talismans") == null) != (journal.optJSONArray("talismans") == null));
-        if (tab == GEAR_TAB && (gearChanged || freshnessChanged || progressChanged))
+        if (tab == GEAR_TAB && (gearChanged || gearStatusChanged || freshnessChanged || progressChanged))
             renderLiveJournal();
     }
 
@@ -4191,6 +4198,7 @@ final class CompanionPresentation extends Presentation {
     }
 
     void setActivityForeground(boolean foreground) {
+        if (activityForeground && !foreground) gearArtVisit++;
         if (!foreground) {
             setCameraExpanded(false);
             cancelMissionAnchor();
@@ -4435,16 +4443,30 @@ final class CompanionPresentation extends Presentation {
                 });
             });
         }
-        if (gearArt == null && !artLoading && now >= artRetry) {
+        // The foreground journal poll revisits this while Gear stays open. Never start a
+        // background retry or repeatedly decompress resources missing from the installation.
+        if (!stopped && viewfinderStarted && activityForeground && gameState >= 0 &&
+                missingGearArt != 0 && gearArtAttempts < GEAR_ART_ATTEMPTS && !artLoading && now >= artRetry) {
             artLoading = true;
+            final int missing = missingGearArt;
+            final long visit = gearArtVisit;
             assetWorker.execute(() -> {
-                Bitmap[] result = readGearArt();
+                Bitmap[] result = visit == gearArtVisit ? readGearArt(missing) : null;
                 handler.post(() -> {
                     if (stopped) return;
                     artLoading = false;
-                    gearArt = result;
+                    if (visit != gearArtVisit || tab != GEAR_TAB || !activityForeground || gameState < 0) return;
+                    gearArtAttempts++;
                     artRetry = SystemClock.elapsedRealtime() + 30000;
-                    if (tab == GEAR_TAB) renderLiveJournal();
+                    if (result == null) return;
+                    int before = missingGearArt;
+                    for (int i = STONE_ART; i < GEAR_ART_END; i++) {
+                        if ((missingGearArt & (1 << i)) == 0 || result[i] == null) continue;
+                        if (gearArt == null) gearArt = new Bitmap[GEAR_ART_END];
+                        gearArt[i] = result[i];
+                        missingGearArt &= ~(1 << i);
+                    }
+                    if (before != missingGearArt) renderLiveJournal();
                 });
             });
         }
@@ -4459,14 +4481,14 @@ final class CompanionPresentation extends Presentation {
         }
     }
 
-    private static Bitmap[] readGearArt() {
+    private static Bitmap[] readGearArt(int missing) {
         try {
-            byte[][] images = nativeMenuArt();
-            int end = UPGRADE_ART + UPGRADE_KEYS.length;
-            if (images == null || images.length < end) return null;
-            Bitmap[] art = new Bitmap[end];
-            for (int i = STONE_ART; i < end; i++) {
-                if (images[i] != null) art[i] = BitmapFactory.decodeByteArray(images[i], 0, images[i].length);
+            byte[][] images = nativeMenuArt(missing);
+            if (images == null || images.length < GEAR_ART_END) return null;
+            Bitmap[] art = new Bitmap[GEAR_ART_END];
+            for (int i = STONE_ART; i < GEAR_ART_END; i++) {
+                if ((missing & (1 << i)) != 0 && images[i] != null)
+                    art[i] = BitmapFactory.decodeByteArray(images[i], 0, images[i].length);
             }
             return art;
         } catch (RuntimeException | UnsatisfiedLinkError unavailable) {
