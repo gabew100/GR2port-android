@@ -89,12 +89,22 @@ public class CompanionIterationTest {
         assertEquals("Showing last map frame", text("nativeMapStatus"));
     }
 
-    @Test public void accessibilityReflectsLiveDistrictStaleFrameAndWorldMap() throws Exception {
+    @Test
+    @Config(sdk = {33, 35}, shadows = CancelDragRecorder.class)
+    public void accessibilityReflectsLiveDistrictStaleFrameAndWorldMap() throws Exception {
+        final int district = 32 | 64 | 2048, world = 32 | 64 | 256;
         View status = (View) get("nativeMapStatus");
         View map = (View) get("nativeMapView");
         assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, status.getAccessibilityLiveRegion());
         assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, map.getImportantForAccessibility());
-        openMap(32 | 64 | 2048, 100L);
+        view.setActivityForeground(true);
+        Bitmap frame = Bitmap.createBitmap(200, 120, Bitmap.Config.ARGB_8888);
+        set("nativeMapVisible", true);
+        set("gameState", district);
+        set("nativeMapRequest", 1L);
+        CancelDragRecorder.mapPage = 21L;
+        CancelDragRecorder.mapView = 22L;
+        publishStampedMap(1L, district, frame, 100L, 21L, 22L, 23L, 100L);
         assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_YES, map.getImportantForAccessibility());
         assertTrue(map.getContentDescription().toString().contains("District map"));
         assertEquals(View.GONE, status.getVisibility());
@@ -105,7 +115,10 @@ public class CompanionIterationTest {
         assertEquals(View.VISIBLE, status.getVisibility());
         assertEquals("Showing last map frame", text("nativeMapStatus"));
 
-        openMap(32 | 64 | 256, 610L);
+        set("gameState", world);
+        set("nativeMapRequest", 2L);
+        CancelDragRecorder.mapView = 24L;
+        publishStampedMap(2L, world, frame, 610L, 21L, 24L, 25L, 610L);
         assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_YES, map.getImportantForAccessibility());
         assertTrue(map.getContentDescription().toString().contains("World map"));
         assertFalse(map.getContentDescription().toString().contains("waypoint"));
