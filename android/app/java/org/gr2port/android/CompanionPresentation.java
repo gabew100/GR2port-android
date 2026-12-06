@@ -1708,7 +1708,7 @@ final class CompanionPresentation extends Presentation {
                 updateJournalStatus();
                 updateMapMission();
                 updateHeaderGems();
-                if (tab == MISSIONS_TAB || (tab == GEAR_TAB && (powerUp || inventoryOpen)))
+                if (tab == MISSIONS_TAB || tab == GEAR_TAB)
                     renderLiveJournal();
             }
             return;
@@ -1740,7 +1740,12 @@ final class CompanionPresentation extends Presentation {
         boolean gearChanged = (tab == GEAR_TAB || compareFirst != null) &&
                 journalChanged(previous, "Level", "upgrades", "equipped", "talismans");
         if (gearChanged && compareFirst != null) validateInventoryComparison(inventorySnapshot());
-        if (tab == GEAR_TAB && (gearChanged || (freshnessChanged && (powerUp || inventoryOpen))))
+        // The Gear overview is live-only. Compare typed values: "2" is not a reported 2.
+        boolean progressChanged = tab == GEAR_TAB && !powerUp && !inventoryOpen && live &&
+                (journalCounter(previous, "ClearEpisodeNum") != journalCounter(journal, "ClearEpisodeNum") ||
+                 journalCounter(previous, "ClearSideNum") != journalCounter(journal, "ClearSideNum") ||
+                 (previous.optJSONArray("talismans") == null) != (journal.optJSONArray("talismans") == null));
+        if (tab == GEAR_TAB && (gearChanged || freshnessChanged || progressChanged))
             renderLiveJournal();
     }
 
@@ -2118,8 +2123,27 @@ final class CompanionPresentation extends Presentation {
             append(liveJournal, button(inventoryOpen ? "Back to equipped" : "Browse inventory",
                     () -> showInventory(!inventoryOpen)), 7);
             if (inventoryOpen) renderInventory();
-            else renderTalismans();
+            else {
+                renderTalismans();
+                renderGearProgress();
+            }
         }
+    }
+
+    private void renderGearProgress() {
+        if (!journalLive || gameState < 0) return;
+        int story = journalCounter(journal, "ClearEpisodeNum");
+        int side = journalCounter(journal, "ClearSideNum");
+        CompanionTalismanInventory inventory = inventorySnapshot();
+        ArrayList<String> entries = new ArrayList<>(3);
+        if (story >= 0) entries.add("Episode clears: " + story);
+        if (side >= 0) entries.add("Side mission clears: " + side);
+        // A full inventory describes items held now, not lifetime finds or unique collectibles.
+        if (inventory.status == CompanionTalismanInventory.Status.AVAILABLE)
+            entries.add("Talismans held: " + inventory.items.size());
+        if (entries.isEmpty()) return;
+        append(liveJournal, heading("Current progress", 18), 12);
+        append(liveJournal, label(TextUtils.join("   ·   ", entries), 14, PAPER), 4);
     }
 
     private void selectGear(boolean upgrades) {
@@ -2501,7 +2525,7 @@ final class CompanionPresentation extends Presentation {
         inventoryPager(false, last);
     }
 
-    private static int upgradeNumber(JSONObject row, String key) {
+    private static int journalCounter(JSONObject row, String key) {
         Object raw = row == null ? null : row.opt(key);
         if (!(raw instanceof Number)) return -1;
         double n = ((Number) raw).doubleValue();
@@ -2515,7 +2539,7 @@ final class CompanionPresentation extends Presentation {
             UpgradeTarget target = upgradeTargets[i];
             if (target == null) continue;
             JSONObject row = upgrades == null ? null : upgrades.optJSONObject(UPGRADE_KEYS[i]);
-            if (upgradeNumber(row, "level") != target.level || upgradeNumber(row, "cap") != target.cap)
+            if (journalCounter(row, "level") != target.level || journalCounter(row, "cap") != target.cap)
                 upgradeTargets[i] = null;
         }
     }
@@ -2537,7 +2561,7 @@ final class CompanionPresentation extends Presentation {
         for (int i = 0; i < UPGRADE_KEYS.length; i++) {
             final int category = i;
             JSONObject upgrade = upgrades.optJSONObject(UPGRADE_KEYS[i]);
-            int current = upgradeNumber(upgrade, "level");
+            int current = journalCounter(upgrade, "level");
             String level = current >= 0 ? "Lv. " + current : "Unavailable";
             if (upgradeTargets[i] != null) level += " (planned)";
             Button row = gearRow(UPGRADE_NAMES[i], level, art(UPGRADE_ART + i), "", i == selectedUpgrade, () -> {
@@ -2551,7 +2575,7 @@ final class CompanionPresentation extends Presentation {
         detail.addView(heading(UPGRADE_NAMES[selectedUpgrade], 18));
         final int category = selectedUpgrade;
         JSONObject selected = upgrades.optJSONObject(UPGRADE_KEYS[category]);
-        final int level = upgradeNumber(selected, "level"), cap = upgradeNumber(selected, "cap");
+        final int level = journalCounter(selected, "level"), cap = journalCounter(selected, "cap");
         boolean verified = level >= 0 && cap >= level;
         String progress = verified ? "Level " + level + " / " + cap :
                 level < 0 ? "Level unavailable" : cap < 0 ? "Level " + level + " / cap unavailable" :
