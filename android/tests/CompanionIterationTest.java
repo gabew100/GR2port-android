@@ -207,8 +207,8 @@ public class CompanionIterationTest {
     private void publishStampedMap(long request, int mode, Bitmap bitmap, long producedAt, long page,
                                    long view, long projection, long now) throws Exception {
         call("publishMapFrame", new Class<?>[]{long.class, int.class, Bitmap.class, long.class,
-                long.class, long.class, long.class, long.class},
-                request, mode, bitmap, producedAt, page, view, projection, now);
+                long.class, long.class, long.class, int.class, long.class},
+                request, mode, bitmap, producedAt, page, view, projection, mode & ~(32 | 64), now);
     }
 
     @Test public void idleWorldMapSkipsCaptureWithoutThrottlingDistrictOrInteraction() throws Exception {

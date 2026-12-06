@@ -116,8 +116,8 @@ public class CompanionBackgroundIdleTest {
         assertTrue(handler.hasCallbacks(poll));
         // A late worker result from the previous foreground cannot arm the map.
         call("publishMapFrame", new Class<?>[]{long.class, int.class, Bitmap.class, long.class,
-                long.class,long.class,long.class,long.class}, 42L,0,
-                Bitmap.createBitmap(2,2,Bitmap.Config.ARGB_8888), 100L,0L,0L,0L,100L);
+                long.class,long.class,long.class,int.class,long.class}, 42L,0,
+                Bitmap.createBitmap(2,2,Bitmap.Config.ARGB_8888), 100L,0L,0L,0L,0,100L);
         assertNull(map.getDrawable());
         assertEquals(false, get("mapInputReady"));
         shadowOf(Looper.getMainLooper()).idle();

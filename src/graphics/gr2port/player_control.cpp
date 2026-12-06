@@ -787,9 +787,9 @@ u64 UpdateCompanionMapInput(VAddr input, MapAction tapped_action, Clock::time_po
             companion_map_action.exchange(MapAction::None, std::memory_order_relaxed);
         companion_held_action = AdvanceMapObjective(page, companion_held_action, now, objective_select_id);
         if (companion_held_action == MapAction::Center) {
-            companion_follow_after = {};
-            companion_held_action = (Read<u32>(companion_map_page + MapPageFlags) & MapPageWorld)
-                                        ? MapAction::Back : MapAction::None;
+            // Center never means Back, even when the source turned into World after the tap.
+            if (MapSurface(page) == 1) companion_follow_after = {};
+            companion_held_action = MapAction::None;
         } else if (companion_held_action >= MapAction::Left && companion_held_action <= MapAction::Down) {
             companion_follow_after = now + MapBrowseTime;
         } else if (Read<u32>(page + MapPageState) == DistrictMapActive &&

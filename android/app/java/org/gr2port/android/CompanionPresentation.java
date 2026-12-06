@@ -201,6 +201,7 @@ final class CompanionPresentation extends Presentation {
     private long mapTransitionPage, mapTransitionView, mapTransitionProjection, mapTransitionSettledAt;
     private boolean mapTransitionSettled;
     private int nativeMapFrameMode, nativeMapRequestMode;
+    private int nativeMapFrameDisplay; // Dedicated draw's flags; never inferred from a later poll.
     private int nativeMapRequestWidth, nativeMapRequestHeight;
     private boolean nativeMapRequestCrop;
     private long nativeMapFramePage, nativeMapFrameView, nativeMapFrameProjection;
@@ -987,13 +988,15 @@ final class CompanionPresentation extends Presentation {
         quickMenuButton.setEnabled(controls && !world);
         zoomInButton.setEnabled(controls && !inMenu);
         zoomOutButton.setEnabled(controls && !inMenu);
-        centerMapButton.setEnabled(controls && state(STATE_COMPANION_MAP) && !inMenu);
+        boolean liveDistrict = displayedDistrictReady();
+        centerMapButton.setEnabled(liveDistrict);
         selectMapButton.setVisibility(world ? View.VISIBLE : View.GONE);
         selectMapButton.setEnabled(controls);
         clearMapWaypoint.setVisibility(canClearMapWaypoint() ? View.VISIBLE : View.GONE);
         clearMapWaypoint.setEnabled(mapWaypointRequest == 0);
-        String follow = !controls || world || inMenu || !state(STATE_DISTRICT_READY) ? "" :
-                state(STATE_MAP_FOLLOWING) ? "Following Kat" : "Browsing map";
+        // A missing/unready player marker also clears Following. That does not establish Browse.
+        String follow = liveDistrict && (nativeMapFrameDisplay & STATE_MAP_FOLLOWING) != 0
+                ? "Following Kat" : "";
         setText(mapFollow, follow);
         mapFollow.setVisibility(follow.isEmpty() ? View.GONE : View.VISIBLE);
         if (!hasFrame || !controls) {
@@ -1003,6 +1006,13 @@ final class CompanionPresentation extends Presentation {
         } else {
             nativeMapStatus.setVisibility(View.GONE);
         }
+    }
+
+    private boolean displayedDistrictReady() {
+        final int surface = STATE_MAP_WORLD | STATE_MAP_MENU | STATE_DISTRICT_READY;
+        return mapInputReady && state(STATE_COMPANION_MAP) && (gameState & surface) == STATE_DISTRICT_READY &&
+                nativeMapFramePage > 0 && nativeMapFrameView > 0 && nativeMapFrameProjection > 0 &&
+                (nativeMapFrameDisplay & surface) == STATE_DISTRICT_READY;
     }
 
     // Only the Android host can confirm the companion is paused. A late frame, retained style
@@ -1072,6 +1082,7 @@ final class CompanionPresentation extends Presentation {
     private boolean mapAction(int action, long now) {
         if (nativeMapFramePage != 0) updateMapInput(now);
         if (!mapInputReady) return false;
+        if (action == MAP_CENTER && !displayedDistrictReady()) return false;
         mapInteractionUntil = now + MAP_INTERACTION_TAIL_MS;
         if (state(STATE_COMPANION_MAP)
                 && (action == MAP_WORLD || action == MAP_MENU || action == MAP_BACK || action == MAP_SELECT)) {
@@ -1265,6 +1276,7 @@ final class CompanionPresentation extends Presentation {
         retireMapPreviewRequest();
         nativeMapFrameTime = 0;
         nativeMapFramePage = nativeMapFrameView = nativeMapFrameProjection = 0;
+        nativeMapFrameDisplay = 0;
         mapInteractionUntil = 0;
         cancelMapTransition();
         mapInputReady = false;
@@ -1322,7 +1334,7 @@ final class CompanionPresentation extends Presentation {
         nativeMapLoading = true;
         frameWorker.execute(() -> {
             Bitmap bitmap = null;
-            long[] stamp = new long[4];
+            long[] stamp = new long[5];
             Trace.beginSection("GR2MapRead");
             try {
                 bitmap = nativeMapFrame(request, stamp);
@@ -1335,7 +1347,7 @@ final class CompanionPresentation extends Presentation {
             // fallback does not yet carry production metadata.
             long frameTime = stamp[0] != 0 ? stamp[0] : SystemClock.elapsedRealtime();
             handler.post(() -> publishMapFrame(request, mode, result, frameTime, stamp[1], stamp[2], stamp[3],
-                    SystemClock.elapsedRealtime()));
+                    (int)stamp[4], SystemClock.elapsedRealtime()));
         });
     }
 
@@ -1353,7 +1365,7 @@ final class CompanionPresentation extends Presentation {
     }
 
     private void publishMapFrame(long request, int mode, Bitmap result, long frameTime, long page,
-                                 long view, long projection, long now) {
+                                 long view, long projection, int display, long now) {
         nativeMapLoading = false;
         if (stopped || !nativeMapVisible || nativeMapRequest != request || result == null) return;
         nativeMapRequest = 0;
@@ -1369,7 +1381,9 @@ final class CompanionPresentation extends Presentation {
             return;
         }
         boolean first = nativeMapFrameTime == 0 || nativeMapFrameMode != mode;
+        boolean displayChanged = nativeMapFrameDisplay != display;
         nativeMapFrameMode = mode;
+        nativeMapFrameDisplay = display;
         nativeMapFrameTime = frameTime;
         mapFrameSeenThisVisit = true;
         nativeMapFramePage = page;
@@ -1379,6 +1393,7 @@ final class CompanionPresentation extends Presentation {
         try {
             nativeMapView.showFrame(result);
             updateMapInput(now);
+            if (displayChanged) updateMapFrameState();
             updateMarkerInspector(); // Page/view can change between two equally fresh district frames.
             if (first) updateMapHeader();
         } finally {

@@ -30,6 +30,14 @@ public class CompanionMapStatusTest {
     @Implements(CompanionPresentation.class)
     public static class Source extends ShadowDialog {
         static long[] reply;
+        static int genericAction, transitionAction;
+        @Implementation protected static boolean nativeAction(int action) {
+            genericAction = action; return true;
+        }
+        @Implementation protected static long nativeRequestMapTransition(int action, long page, long view,
+                long projection, float x, float y) {
+            transitionAction = action; return 77L;
+        }
         @Implementation protected static long[] nativeMapTransitionResult(long id) { return reply; }
         @Implementation protected static void nativeCancelMapTransition(long id) { }
         @Implementation protected static boolean nativeMapFrameIsCurrent(long page, long view) {
@@ -41,6 +49,7 @@ public class CompanionMapStatusTest {
     private CompanionPresentation p;
     @Before public void setUp() {
         Source.reply = null;
+        Source.genericAction = Source.transitionAction = -1;
         Context c = RuntimeEnvironment.getApplication();
         p = new CompanionPresentation(c, c.getSystemService(DisplayManager.class).getDisplay(0), 0);
         p.onCreate(null);
@@ -68,9 +77,13 @@ public class CompanionMapStatusTest {
         assertFalse(((Button)get("zoomInButton")).isEnabled());
     }
     private void frame(long id, long produced, long now) throws Exception {
+        frame(id, DISTRICT, 1L, 2L, 3L, 2048 | FOLLOWING, produced, now);
+    }
+    private void frame(long id, int mode, long page, long view, long projection, int flags,
+                       long produced, long now) throws Exception {
         invoke("publishMapFrame", new Class<?>[]{long.class,int.class,Bitmap.class,long.class,
-                long.class,long.class,long.class,long.class}, id,DISTRICT,
-                Bitmap.createBitmap(4,4,Bitmap.Config.ARGB_8888),produced,1L,2L,3L,now);
+                long.class,long.class,long.class,int.class,long.class}, id,mode,
+                Bitmap.createBitmap(4,4,Bitmap.Config.ARGB_8888),produced,page,view,projection,flags,now);
     }
     private void enterMap() throws Exception {
         set("gameState", DISTRICT | FOLLOWING);
@@ -80,6 +93,53 @@ public class CompanionMapStatusTest {
         set("nativeMapRequest", 7L);
         frame(7L, 100L, 100L);
         assertEquals(View.GONE, status().getVisibility());
+    }
+
+    @Test public void followBadgeUsesOnlyTheAcceptedDrawNotTheLatestPolledFollowingBit() throws Exception {
+        enterMap();
+        TextView badge = (TextView)get("mapFollow");
+        set("nativeMapRequest", 3L);
+        frame(3L,DISTRICT,1L,2L,3L,2048,100L,100L);
+        assertEquals("No positive evidence of either following or browsing", View.GONE, badge.getVisibility());
+        assertTrue(((Button)get("centerMapButton")).isEnabled());
+        set("gameState", DISTRICT);
+        set("nativeMapRequest", 4L);
+        frame(4L,DISTRICT,1L,2L,4L,2048 | FOLLOWING,120L,120L);
+        assertEquals(View.VISIBLE, badge.getVisibility());
+        assertEquals("Following Kat", badge.getText().toString());
+        set("nativeMapRequest", 5L);
+        frame(5L,DISTRICT,1L,2L,5L,2048,130L,700L); // rejected, not a new display
+        assertEquals(4L, get("nativeMapFrameProjection"));
+        assertEquals(View.GONE, badge.getVisibility()); // last accepted draw has expired
+    }
+
+    @Test public void centerIsDistrictOnlyWhileSeparateWorldBackStillUsesItsTransaction() throws Exception {
+        int world = 32 | 64 | 256;
+        set("gameState", world); visible(true);
+        set("nativeMapRequest", 5L); frame(5L,world,1,2,3,256,200,200);
+        assertFalse(((Button)get("centerMapButton")).isEnabled());
+        invoke("mapAction", new Class<?>[]{int.class,long.class}, 20, 200L);
+        assertEquals(-1,Source.genericAction);
+        assertEquals(-1,Source.transitionAction);
+        assertTrue(((Button)get("worldMapButton")).isEnabled());
+        invoke("mapAction", new Class<?>[]{int.class,long.class}, 17, 200L);
+        assertEquals(17,Source.transitionAction); assertEquals(77L,get("mapTransitionRequest"));
+        assertEquals(-1,Source.genericAction);
+    }
+
+    @Test public void menuUnstampedPauseAndDistrictMismatchNeverShowFollowOrEnableCenter() throws Exception {
+        int menu = 32 | 64 | 1024;
+        set("gameState", menu); visible(true);
+        set("nativeMapRequest", 5L); frame(5L,menu,1,2,3,1024 | FOLLOWING,200,200);
+        assertEquals(View.GONE, ((View)get("mapFollow")).getVisibility());
+        assertFalse(((Button)get("centerMapButton")).isEnabled());
+        set("gameState",32); set("nativeMapRequest", 6L); frame(6L,32,0,0,0,0,220,220);
+        assertEquals(View.GONE, ((View)get("mapFollow")).getVisibility());
+        assertFalse(((Button)get("centerMapButton")).isEnabled());
+        set("gameState",DISTRICT | FOLLOWING);
+        set("nativeMapRequest", 7L); frame(7L,DISTRICT,1,2,4,256 | FOLLOWING,240,240);
+        assertEquals(View.GONE, ((View)get("mapFollow")).getVisibility());
+        assertFalse(((Button)get("centerMapButton")).isEnabled());
     }
 
     @Test public void waitingStaleAndExpiredReportOnlyAcceptedFramesAndDoNotRepeatAnnouncements() throws Exception {

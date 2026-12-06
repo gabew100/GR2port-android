@@ -838,13 +838,14 @@ Java_org_gr2port_android_CompanionPresentation_nativeMapFrame(JNIEnv* env, jclas
     if (!frame) frame = TakePreview(PreviewOwner::PauseMap, static_cast<u64>(request));
     if (!frame || !IsCurrentMapPreview(*frame)) return nullptr;
     if (frame->companion_map_stamp) {
-        if (!stamp || env->GetArrayLength(stamp) != 4) return nullptr;
+        if (!stamp || env->GetArrayLength(stamp) != 5) return nullptr;
         const auto& captured = *frame->companion_map_stamp;
         const jlong values[]{static_cast<jlong>(captured.produced_at_ms),
                              static_cast<jlong>(captured.page_generation),
                              static_cast<jlong>(captured.view_generation),
-                             static_cast<jlong>(captured.projection_revision)};
-        env->SetLongArrayRegion(stamp, 0, 4, values);
+                             static_cast<jlong>(captured.projection_revision),
+                             static_cast<jlong>(captured.view_state) << 8}; // Same bits as nativeState.
+        env->SetLongArrayRegion(stamp, 0, 5, values);
         if (env->ExceptionCheck()) return nullptr;
     }
     return PreviewBitmap(env, presentation, *frame);

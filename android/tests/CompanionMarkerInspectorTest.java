@@ -146,13 +146,13 @@ public class CompanionMarkerInspectorTest {
             image.layout(0,0,240,180);
             Source.available=true; Source.reads=0;
             Method publish=CompanionPresentation.class.getDeclaredMethod("publishMapFrame",long.class,int.class,
-                    Bitmap.class,long.class,long.class,long.class,long.class,long.class);
+                    Bitmap.class,long.class,long.class,long.class,long.class,int.class,long.class);
             publish.setAccessible(true);
             long now=SystemClock.elapsedRealtime();
             int district=32|64|2048;
             field("gameState").set(p,district); field("nativeMapVisible").set(p,true);
             field("nativeMapRequest").set(p,100L);
-            publish.invoke(p,100L,district,Bitmap.createBitmap(200,120,Bitmap.Config.ARGB_8888),now,1L,2L,3L,now);
+            publish.invoke(p,100L,district,Bitmap.createBitmap(200,120,Bitmap.Config.ARGB_8888),now,1L,2L,3L,2048,now);
             assertEquals(0,Source.reads);
             assertEquals(View.VISIBLE,button.getVisibility());
             button.performClick();
