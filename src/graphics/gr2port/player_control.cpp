@@ -77,6 +77,7 @@ Clock::time_point map_sampled_at;
 std::string journal;
 Detail::CompanionJournalScope journal_scope;
 u64 metrics_generation = 0, journal_generation = 0;
+u64 metrics_session = 0, journal_session = 0;
 // Journal samples and acknowledged waypoint changes share this event order under metrics_mutex.
 u64 waypoint_revision = 0;
 std::atomic<bool> companion_active{false};
@@ -1833,8 +1834,9 @@ private:
 #endif
 };
 
-void UpdateMetrics(VAddr controls, bool valid_control_style, u64 observed_epoch, u64 generation) {
-    if (!generation) return;
+void UpdateMetrics(VAddr controls, bool valid_control_style, u64 observed_epoch,
+                   u64 generation, u64 session) {
+    if (!generation || !session) return;
     const auto now = Clock::now();
     std::unique_lock lock(metrics_mutex, std::try_to_lock);
     if (!lock || now - sampled_at < std::chrono::milliseconds(100) ||
@@ -1856,6 +1858,7 @@ void UpdateMetrics(VAddr controls, bool valid_control_style, u64 observed_epoch,
         metrics = std::move(next);
         const bool first_sample = metrics_generation != generation;
         metrics_generation = generation;
+        metrics_session = session;
         if (first_sample || !metrics.position_valid ||
             now - map_sampled_at >= std::chrono::milliseconds(750)) {
             scene_markers = trace.Measure("GR2GuestMarkers", [&] {
@@ -1868,7 +1871,7 @@ void UpdateMetrics(VAddr controls, bool valid_control_style, u64 observed_epoch,
         std::lock_guard ready_lock(readiness_mutex);
         control_readiness.Observe(observed_epoch, produced_ms, ready_actor);
     }
-    if (journal_generation != generation || journal_refresh_requested ||
+    if (journal_generation != generation || journal_session != session || journal_refresh_requested ||
         now - journal_sampled_at >= std::chrono::seconds(1)) {
         auto objective = companion_active.load(std::memory_order_relaxed) ?
             trace.Measure("GR2GuestObjective", [&] { return SampleMissionObjective(memory); }) :
@@ -1878,6 +1881,7 @@ void UpdateMetrics(VAddr controls, bool valid_control_style, u64 observed_epoch,
             return SampleJournal(std::move(objective));
         });
         journal_generation = generation;
+        journal_session = session;
         journal_sampled_at = now;
         journal_refresh_requested = false;
     }
@@ -1978,17 +1982,18 @@ void UpdateMissionWaypoint() {
 void PS4_SYSV_ABI OnControls(u32, const Hooks::Registers* registers, u64) {
 #ifdef __ANDROID__
     const u64 observed_generation = journal_scope.Read().Observation();
-    const u64 observed_epoch = companion_active.load(std::memory_order_relaxed) ? [] {
-        std::lock_guard lock(readiness_mutex);
-        return control_readiness.BeginObservation();
-    }() : 0;
+    const auto [observed_epoch, session] =
+        companion_active.load(std::memory_order_relaxed) ? [] {
+            std::lock_guard lock(readiness_mutex);
+            return std::pair{control_readiness.BeginObservation(), control_readiness.Epoch(false, 0)};
+        }() : std::pair<u64, u64>{};
 #endif
     const u32 type = *reinterpret_cast<const u32*>(g_base + ControlType - Hooks::CodeBase);
     const u32 style = *reinterpret_cast<const u32*>(registers->rdi + StyleOffset);
 #ifdef __ANDROID__
     if (companion_active.load(std::memory_order_relaxed)) {
         UpdateMetrics(registers->rdi, type < Input::GameFunctions::TypeCount && style <= 2,
-                      observed_epoch, observed_generation);
+                      observed_epoch, observed_generation, session);
         UpdateMissionWaypoint();
     }
     UpdateCompanionMap(registers->rdi);
@@ -2011,6 +2016,8 @@ Metrics ReadMetrics() {
     std::lock_guard lock(metrics_mutex);
     if (!journal_scope.Read().Accepts(metrics_generation) ||
         Clock::now() - sampled_at > std::chrono::seconds(2)) return {};
+    std::lock_guard ready_lock(readiness_mutex);
+    if (!control_readiness.AcceptsSession(metrics_session)) return {};
     return metrics;
 }
 
@@ -2019,8 +2026,11 @@ Journal ReadJournal() {
     const auto scope = journal_scope.Read();
     if (!scope.Accepts(journal_generation) || journal.empty() || journal == "{}")
         return {"{}", false, scope.generation};
-    return {journal, Clock::now() - journal_sampled_at <= std::chrono::seconds(3),
-            scope.generation};
+    // A new JNI read can still see data sampled before pause. Keep that data recorded only.
+    std::lock_guard ready_lock(readiness_mutex);
+    const bool live = control_readiness.AcceptsSession(journal_session) &&
+                      Clock::now() - journal_sampled_at <= std::chrono::seconds(3);
+    return {journal, live, scope.generation};
 }
 
 u64 JournalGeneration() {

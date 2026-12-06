@@ -27,6 +27,10 @@ public:
         return host && presentation ? controls_epoch : 0;
     }
 
+    bool AcceptsSession(Token observed_session) const {
+        return observed_session && observed_session == Epoch(false, 0);
+    }
+
     void Observe(Token observed_epoch, Token now, Actor actor) {
         if (!observed_epoch || observed_epoch != BeginObservation()) return;
         if (!actor || !now) {

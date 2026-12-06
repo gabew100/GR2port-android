@@ -36,9 +36,13 @@ int main() {
     const auto before_pause = state.BeginObservation();
     state.SetHost(false);
     assert(!state.Epoch(false, 1001) && !state.Epoch(true, 1001));
+    assert(!state.AcceptsSession(session));
     state.SetHost(true);
     state.Observe(before_pause, 1002, actor);
-    assert(!state.Epoch(true, 1002) && state.Epoch(false, 1002) != session);
+    const auto resumed_session = state.Epoch(false, 1002);
+    assert(!state.Epoch(true, 1002) && resumed_session != session);
+    assert(!state.AcceptsSession(session) && !state.AcceptsSession(0));
+    assert(state.AcceptsSession(resumed_session));
     state.Observe(state.BeginObservation(), 1003, actor);
     assert(state.Epoch(true, 1003));
     const auto after_resume = state.Epoch(true, 1003);
@@ -46,6 +50,7 @@ int main() {
     assert(state.Epoch(true, 1004) == after_resume); // Repeated lifecycle events are idempotent.
     state.SetPresentation(false);
     state.SetPresentation(true);
+    assert(!state.AcceptsSession(resumed_session));
     state.Observe(after_resume, 1005, actor);
     assert(!state.Epoch(true, 1005)); // Old instance cannot activate its replacement.
     state.Observe(state.BeginObservation(), 1010, actor);
