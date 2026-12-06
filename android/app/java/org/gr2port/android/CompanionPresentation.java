@@ -9,6 +9,7 @@ import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
+import android.graphics.Insets;
 import android.graphics.Matrix;
 import android.graphics.RectF;
 import android.graphics.Typeface;
@@ -35,6 +36,8 @@ import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.FrameLayout;
@@ -227,13 +230,49 @@ final class CompanionPresentation extends Presentation {
         if (window != null) {
             window.setBackgroundDrawable(new ColorDrawable(INK));
             window.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE |
-                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_FULLSCREEN);
-            window.getDecorView().setSystemUiVisibility(
-                    View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |
-                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            // Only this Presentation owns these insets; the game's SDL window is independent.
+            window.setDecorFitsSystemWindows(false);
         }
-        root = column();
+        root = new LinearLayout(getContext()) {
+            private int lastSafeWidth = -1, lastSafeHeight = -1;
+
+            @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                int width = MeasureSpec.getSize(widthSpec) - getPaddingLeft() - getPaddingRight();
+                int height = MeasureSpec.getSize(heightSpec) - getPaddingTop() - getPaddingBottom();
+                boolean boundedMap = tab == MAP_TAB && brand != null && zoomInButton != null &&
+                        MeasureSpec.getMode(widthSpec) == MeasureSpec.EXACTLY &&
+                        MeasureSpec.getMode(heightSpec) == MeasureSpec.EXACTLY;
+                if (boundedMap && (width != lastSafeWidth || height != lastSafeHeight)) {
+                    // A transient bar can disappear. Try the gauges again when the usable area changes.
+                    float density = getResources().getDisplayMetrics().density;
+                    float scale = Math.max(1f, getResources().getConfiguration().fontScale);
+                    boolean wrapsGauges = scale >= 1.3f && width / density / scale < 270 &&
+                            height / density / scale < 330;
+                    brand.setVisibility(wrapsGauges ? View.GONE : View.VISIBLE);
+                }
+                lastSafeWidth = width;
+                lastSafeHeight = height;
+                super.onMeasure(widthSpec, heightSpec);
+                if (boundedMap && brand.getVisibility() == View.VISIBLE &&
+                        zoomInButton.getMeasuredHeight() < dp(48)) {
+                    // Keep the map actions usable before spending the remaining height on gauges.
+                    brand.setVisibility(View.GONE);
+                    super.onMeasure(widthSpec, heightSpec);
+                }
+            }
+        };
+        root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(INK);
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            // These are absolute physical edges. Don't accumulate them, sum overlapping types,
+            // or reserve a permanently empty navigation bar on an immersive lower display.
+            if (v.getPaddingLeft() != safe.left || v.getPaddingTop() != safe.top ||
+                    v.getPaddingRight() != safe.right || v.getPaddingBottom() != safe.bottom)
+                v.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+            return insets;
+        });
         createHeader();
         rule(root);
 
@@ -264,6 +303,14 @@ final class CompanionPresentation extends Presentation {
         }
         root.addView(nav);
         setContentView(root);
+        if (window != null) {
+            // setContentView installs the decor before we request its (possibly pending) controller.
+            WindowInsetsController bars = window.getInsetsController();
+            if (bars != null) {
+                bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                bars.hide(WindowInsets.Type.systemBars());
+            }
+        }
         showPage(initialTab);
     }
 

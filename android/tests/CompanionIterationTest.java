@@ -6,11 +6,15 @@ package org.gr2port.android;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
+import android.graphics.Insets;
+import android.graphics.Rect;
 import android.hardware.display.DisplayManager;
+import android.view.DisplayCutout;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.TextView;
@@ -675,6 +679,63 @@ public class CompanionIterationTest {
     @Config(qualifiers = "w320dp-h360dp-mdpi")
     public void worldMapControlsFitOnShortDisplay() throws Exception {
         assertWorldMapControlsFit(320, 360);
+    }
+
+    @Test
+    @Config(sdk = {33, 35}, qualifiers = "w320dp-h360dp-mdpi")
+    public void systemBarsAndCutoutProtectTheLowerDisplayWithoutAccumulatingPadding() throws Exception {
+        ViewGroup root = (ViewGroup) get("root");
+        openMap(32 | 64 | 256, 100L);
+        // Use a physical left cutout; it stays on the left when text direction changes.
+        DisplayCutout cutout = new DisplayCutout.Builder().setSafeInsets(Insets.of(18, 0, 0, 0))
+                .setBoundingRectLeft(new Rect(0, 120, 18, 170)).build();
+        WindowInsets withBars = new WindowInsets.Builder()
+                .setDisplayCutout(cutout)
+                .setInsets(WindowInsets.Type.statusBars(), Insets.of(0, 12, 0, 0))
+                .setInsets(WindowInsets.Type.navigationBars(), Insets.of(8, 0, 0, 16)).build();
+        root.dispatchApplyWindowInsets(withBars);
+        assertSafeMapLayout(root, 18, 12, 0, 16);
+        root.dispatchApplyWindowInsets(withBars);
+        assertSafeMapLayout(root, 18, 12, 0, 16);
+        root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+        // Transient bars are gone: keep only the cutout, not old or summed padding.
+        WindowInsets withoutBars = new WindowInsets.Builder(withBars)
+                .setInsets(WindowInsets.Type.systemBars(), Insets.NONE)
+                .setVisible(WindowInsets.Type.systemBars(), false).build();
+        root.dispatchApplyWindowInsets(withoutBars);
+        assertSafeMapLayout(root, 18, 0, 0, 0);
+        root.dispatchApplyWindowInsets(new WindowInsets.Builder().build());
+        assertSafeMapLayout(root, 0, 0, 0, 0);
+    }
+
+    private void assertSafeMapLayout(ViewGroup root, int left, int top, int right, int bottom)
+            throws Exception {
+        root.measure(View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY));
+        root.layout(0, 0, 320, 360);
+        assertEquals(left, root.getPaddingLeft());
+        assertEquals(top, root.getPaddingTop());
+        assertEquals(right, root.getPaddingRight());
+        assertEquals(bottom, root.getPaddingBottom());
+        for (String key : new String[]{"quickMenuButton", "worldMapButton", "zoomInButton",
+                "zoomOutButton", "centerMapButton", "selectMapButton"}) {
+            assertInsideSafeContent(root, (View) get(key), key, left, top, right, bottom);
+        }
+        for (Button tab : (Button[]) get("tabs")) {
+            Rect bounds = assertInsideSafeContent(root, tab, tab.getContentDescription().toString(),
+                    left, top, right, bottom);
+            assertEquals(360 - bottom, bounds.bottom);
+        }
+    }
+
+    private static Rect assertInsideSafeContent(ViewGroup root, View control, String name,
+            int left, int top, int right, int bottom) {
+        Rect bounds = new Rect(0, 0, control.getWidth(), control.getHeight());
+        root.offsetDescendantRectToMyCoords(control, bounds);
+        assertTrue(name + " should remain reachable: " + bounds, control.getVisibility() == View.VISIBLE
+                && bounds.width() >= 48 && bounds.height() >= 48 && bounds.left >= left
+                && bounds.top >= top && bounds.right <= 320 - right && bounds.bottom <= 360 - bottom);
+        return bounds;
     }
 
     private void assertWorldMapControlsFit(int width, int height) throws Exception {
