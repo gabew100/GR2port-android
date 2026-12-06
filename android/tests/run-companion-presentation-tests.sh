@@ -13,10 +13,13 @@ javac -encoding UTF-8 -cp "$ANDROID_JAR:$ROBOLECTRIC_CLASSPATH" -d "$build" \
     android/app/java/org/gr2port/android/CompanionPresentation.java \
     android/app/java/org/gr2port/android/CompanionUiState.java \
     android/app/java/org/gr2port/android/CompanionSavedPhotos.java \
+    android/app/java/org/gr2port/android/CompanionTalismanInventory.java \
     android/tests/CompanionIterationTest.java \
     android/tests/CompanionSavedPhotosTest.java \
-    android/tests/CompanionPhotoReviewTest.java
+    android/tests/CompanionTalismanInventoryTest.java \
+    android/tests/CompanionPhotoReviewTest.java \
+    android/tests/CompanionInventoryPresentationTest.java
 java -cp "$build:$ROBOLECTRIC_CLASSPATH:$ANDROID_JAR" \
     org.junit.runner.JUnitCore org.gr2port.android.CompanionIterationTest \
-    org.gr2port.android.CompanionSavedPhotosTest \
-    org.gr2port.android.CompanionPhotoReviewTest
+    org.gr2port.android.CompanionSavedPhotosTest org.gr2port.android.CompanionTalismanInventoryTest \
+    org.gr2port.android.CompanionPhotoReviewTest org.gr2port.android.CompanionInventoryPresentationTest

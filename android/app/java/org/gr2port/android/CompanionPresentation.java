@@ -223,6 +223,12 @@ final class CompanionPresentation extends Presentation {
     private long missionWaypointRequest, missionWaypointUntil, missionWaypointNoticeUntil;
     private boolean clearingMissionWaypoint;
     private boolean powerUp;
+    private static final int INVENTORY_PAGE_SIZE = 16;
+    private boolean inventoryOpen;
+    private int inventoryPage, inventoryShape, inventorySkill, inventoryPicker, inventoryPickerPage;
+    private long inventorySelected;
+    private JSONObject inventorySource;
+    private CompanionTalismanInventory inventoryModel;
     private int selectedTalisman, selectedUpgrade;
     private JSONObject missionText, skillText;
     private Bitmap[] gearArt;
@@ -1778,8 +1784,14 @@ final class CompanionPresentation extends Presentation {
         filters.addView(talismans);
         filters.addView(upgrades, spacedButton());
         append(liveJournal, filters, 12);
-        if (powerUp) renderUpgrades();
-        else renderTalismans();
+        if (powerUp) {
+            renderUpgrades();
+        } else {
+            append(liveJournal, button(inventoryOpen ? "Back to equipped" : "Browse inventory",
+                    () -> showInventory(!inventoryOpen)), 7);
+            if (inventoryOpen) renderInventory();
+            else renderTalismans();
+        }
     }
 
     private void selectGear(boolean upgrades) {
@@ -1860,6 +1872,184 @@ final class CompanionPresentation extends Presentation {
                 detail.addView(label(text.optString("detail").replace('\n', ' '), 13, MUTED));
         }
         if (!hasSkill) detail.addView(label("No skill recorded", 14, MUTED));
+    }
+
+    private void showInventory(boolean show) {
+        inventoryOpen = show;
+        inventoryPicker = 0;
+        inventorySelected = 0;
+        refreshInventory();
+    }
+
+    private void refreshInventory() {
+        renderLiveJournal();
+        scroll.scrollTo(0, 0);
+    }
+
+    private CompanionTalismanInventory inventorySnapshot() {
+        if (inventorySource != journal || inventoryModel == null) {
+            inventorySource = journal;
+            inventoryModel = CompanionTalismanInventory.fromJournal(journal);
+        }
+        return inventoryModel;
+    }
+
+    private String inventoryShapeName(int shape) {
+        return shape >= 1 && shape <= SHAPES.length ? SHAPES[shape - 1] : "Shape " + shape;
+    }
+
+    private String inventorySkillName(int skill) {
+        JSONObject skills = skillText == null ? null : skillText.optJSONObject("skills");
+        JSONObject text = skills == null ? null : skills.optJSONObject(Integer.toString(skill));
+        String name = text == null ? "" : text.optString("name");
+        return name.isEmpty() ? "Skill " + skill : name;
+    }
+
+    private String inventoryName(CompanionTalismanInventory.Item item) {
+        JSONObject names = skillText == null ? null : skillText.optJSONObject("names");
+        return names == null || item.nameId == 0 ? "" : names.optString(Integer.toString(item.nameId));
+    }
+
+    private String inventoryState(CompanionTalismanInventory.Item item) {
+        String state = item.worn == CompanionTalismanInventory.Worn.EQUIPPED ? "Equipped" :
+                item.worn == CompanionTalismanInventory.Worn.NOT_EQUIPPED ? "Not equipped" :
+                "Equipment status unknown";
+        return item.protectedItem ? state + " · Protected" : state;
+    }
+
+    private Bitmap inventoryArt(CompanionTalismanInventory.Item item) {
+        return item.hasKnownShape() && item.color >= 0 && item.color < ART_COLORS
+                ? art(STONE_ART + (item.shape - 1) * ART_COLORS + item.color) : null;
+    }
+
+    private void chooseInventoryFilter(boolean shape, int value) {
+        if (shape) inventoryShape = value;
+        else inventorySkill = value;
+        inventoryPage = inventoryPickerPage = inventoryPicker = 0;
+        refreshInventory();
+    }
+
+    private void renderInventoryPicker(CompanionTalismanInventory inventory) {
+        boolean shape = inventoryPicker == 1;
+        liveJournal.addView(heading(shape ? "Filter by shape" : "Filter by skill", 19));
+        boolean[] observed = new boolean[shape ? 16 : 256];
+        for (CompanionTalismanInventory.Item item : inventory.items) {
+            if (shape) observed[item.shape] = true;
+            else for (int id : item.skills) observed[id] = true;
+        }
+        ArrayList<Integer> options = new ArrayList<>();
+        options.add(0);
+        for (int i = 1; i < observed.length; i++) if (observed[i]) options.add(i);
+        int last = (options.size() - 1) / INVENTORY_PAGE_SIZE;
+        inventoryPickerPage = Math.min(inventoryPickerPage, last);
+        int start = inventoryPickerPage * INVENTORY_PAGE_SIZE;
+        for (int n = start; n < Math.min(start + INVENTORY_PAGE_SIZE, options.size()); n++) {
+            int id = options.get(n);
+            String name = id == 0 ? (shape ? "All shapes" : "All skills") :
+                    shape ? inventoryShapeName(id) : inventorySkillName(id);
+            Button choice = button(name, () -> chooseInventoryFilter(shape, id));
+            choice.setTag("inventory-option-" + id);
+            boolean selected = (shape ? inventoryShape : inventorySkill) == id;
+            choice.setSelected(selected);
+            styleButton(choice, selected);
+            append(liveJournal, choice, 4);
+        }
+        inventoryPager(true, last);
+        append(liveJournal, button("Back to inventory", () -> {
+            inventoryPicker = 0;
+            refreshInventory();
+        }), 7);
+    }
+
+    private void inventoryPager(boolean picker, int last) {
+        if (last < 1) return;
+        int current = picker ? inventoryPickerPage : inventoryPage;
+        LinearLayout pages = horizontal();
+        Button previous = button("Previous", () -> {
+            if (picker) inventoryPickerPage--; else inventoryPage--;
+            refreshInventory();
+        });
+        Button next = button("Next", () -> {
+            if (picker) inventoryPickerPage++; else inventoryPage++;
+            refreshInventory();
+        });
+        previous.setEnabled(current > 0);
+        next.setEnabled(current < last);
+        pages.addView(previous, weight());
+        pages.addView(next, weight());
+        append(liveJournal, pages, 7);
+        append(liveJournal, label("Page " + (current + 1) + " of " + (last + 1), 13, MUTED), 2);
+    }
+
+    private void renderInventoryDetail(CompanionTalismanInventory.Item item) {
+        String name = inventoryName(item);
+        LinearLayout detail = detailPanel();
+        detail.addView(heading(name.isEmpty() ? talismanNumber(item.slot) : name, 20));
+        detail.addView(label("Slot " + item.slot + " · " + inventoryShapeName(item.shape), 14, PAPER));
+        detail.addView(label(inventoryState(item), 14, GOLD));
+        if (name.isEmpty()) detail.addView(label("Item name unavailable", 13, MUTED));
+        if (inventoryArt(item) == null) detail.addView(label("Item art unavailable", 13, MUTED));
+        renderTalismanSkills(detail, new JSONArray(item.skills));
+        append(liveJournal, detail, 9);
+        append(liveJournal, button("Back to inventory", () -> {
+            inventorySelected = 0;
+            refreshInventory();
+        }), 7);
+    }
+
+    private void renderInventory() {
+        CompanionTalismanInventory inventory = inventorySnapshot();
+        if (inventory.status != CompanionTalismanInventory.Status.AVAILABLE) {
+            inventorySelected = 0;
+            String reason = inventory.status == CompanionTalismanInventory.Status.INVALID
+                    ? "Inventory sample incomplete or invalid" : "Waiting for inventory data";
+            append(liveJournal, label(reason, 15, MUTED), 10);
+            return;
+        }
+        if (inventorySelected != 0) {
+            for (CompanionTalismanInventory.Item item : inventory.items) {
+                if (item.fingerprint == inventorySelected) {
+                    renderInventoryDetail(item);
+                    return;
+                }
+            }
+            inventorySelected = 0;
+            append(liveJournal, label("The selected talisman changed or is no longer recorded.", 14, MUTED), 8);
+        }
+        if (inventory.items.isEmpty()) {
+            inventoryPage = 0;
+            append(liveJournal, label("No talismans recorded in inventory", 15, MUTED), 10);
+            return;
+        }
+        if (inventoryPicker != 0) {
+            renderInventoryPicker(inventory);
+            return;
+        }
+        liveJournal.addView(heading("Inventory", 19));
+        append(liveJournal, button("Shape: " + (inventoryShape == 0 ? "All" : inventoryShapeName(inventoryShape)),
+                () -> { inventoryPicker = 1; inventoryPickerPage = 0; refreshInventory(); }), 4);
+        append(liveJournal, button("Skill: " + (inventorySkill == 0 ? "All" : inventorySkillName(inventorySkill)),
+                () -> { inventoryPicker = 2; inventoryPickerPage = 0; refreshInventory(); }), 4);
+        var rows = inventory.filter(inventoryShape, inventorySkill);
+        int last = Math.max(0, rows.size() - 1) / INVENTORY_PAGE_SIZE;
+        inventoryPage = Math.max(0, Math.min(inventoryPage, last));
+        int begin = inventoryPage * INVENTORY_PAGE_SIZE;
+        String count = rows.isEmpty() ? "No matches for these filters" :
+                (begin + 1) + "–" + Math.min(rows.size(), begin + INVENTORY_PAGE_SIZE) +
+                " of " + rows.size() + (rows.size() == 1 ? " talisman" : " talismans");
+        append(liveJournal, label(count, 14, MUTED), 6);
+        for (int i = begin; i < Math.min(rows.size(), begin + INVENTORY_PAGE_SIZE); i++) {
+            CompanionTalismanInventory.Item item = rows.get(i);
+            String name = inventoryName(item);
+            String meta = "Slot " + item.slot + " · " + inventoryShapeName(item.shape) +
+                    " · " + inventoryState(item);
+            Button row = gearRow(name.isEmpty() ? talismanNumber(item.slot) : name, meta,
+                    inventoryArt(item), item.hasKnownShape() ? SHAPE_SYMBOLS[item.shape - 1] : "",
+                    false, () -> { inventorySelected = item.fingerprint; refreshInventory(); });
+            row.setTag("inventory-slot-" + item.slot);
+            append(liveJournal, row, 2);
+        }
+        inventoryPager(false, last);
     }
 
     private void renderUpgrades() {
