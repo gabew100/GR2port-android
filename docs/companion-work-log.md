@@ -81,7 +81,7 @@ An unchecked item may have verified partial work; complete it only when its orig
 | C01 | Partial | Android prefers one positively reported built-in secondary display, rejects known external sinks, and does not switch when the pinned display sleeps. After removal, only a uniquely identified built-in can rebind. Forty-five pure routing cases and SDK app compilation passed. | Verify Thor's advertised metadata. If unavailable, a unique known-size display is only a cold-start Thor heuristic, not hardware identity. No external display picker yet. |
 | C03 | Partial | Live Missions refreshes retain the visible exact row and pixel offset. A pressed row defers replacement and retires stale actions. Twenty-four Android cases passed jointly with the Map details reveal. | Verify real touch and TalkBack focus preservation on Thor; rebuilt elements do not promise retained focus. |
 
-Latest verification at `ad12411b4`: 74 pure UI and 88 input ownership checks, 229 Robolectric Companion checks and
+Latest verification: 74 pure UI, 88 input ownership and 45 display routing checks, 271 Robolectric Companion checks and
 12 launcher cases passed locally, along with native ownership, preview sizing,
 journal scope and marker snapshot fixtures. Android Java/D8/aapt2 compilation,
 Android ARM64 NDK r30 and affected desktop source checks passed. Full hosted
