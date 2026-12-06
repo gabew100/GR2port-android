@@ -21,6 +21,68 @@ EM_AARCH64 = 183
 PT_LOAD = 1
 FFMPEG_LIBRARIES = ("libavformat.so", "libavfilter.so", "libavcodec.so", "libswscale.so",
                     "libswresample.so", "libavutil.so")
+ANDROID = "{http://schemas.android.com/apk/res/android}"
+PRODUCTION_ID = "org.gr2port.android"
+COMPANION_QA_ID = "org.gr2port.android.companionqa"
+COMPANION_QA_LABEL = "GR2port Companion QA"
+
+
+def configure_manifest(tree, version_code, version_name, unsigned_release=False, companion_qa=False):
+    root = tree.getroot()
+    app = root.find("application")
+    if companion_qa:
+        if unsigned_release:
+            raise ValueError("Companion QA is a debug-only package")
+        if root.get("package") != PRODUCTION_ID or ANDROID + "sharedUserId" in root.attrib:
+            raise ValueError("Unexpected base package or shared user ID for Companion QA")
+        # Retain the actual Java/JNI namespace, not relative names under the QA ID.
+        # Fail closed if a new component or process needs an isolation review.
+        expected = {PRODUCTION_ID + "." + name
+                    for name in ("SetupActivity", "GameActivity", "RestartActivity")}
+        seen = set()
+        for component in app:
+            if component.tag != "activity":
+                raise ValueError(f"Unsupported QA manifest component: {component.tag}")
+            name = component.get(ANDROID + "name", "")
+            name = PRODUCTION_ID + name if name.startswith(".") else name
+            if name not in expected or name in seen:
+                raise ValueError(f"Unexpected QA activity: {name}")
+            seen.add(name)
+            component.set(ANDROID + "name", name)
+            is_launcher = name == PRODUCTION_ID + ".SetupActivity"
+            if component.get(ANDROID + "exported") != ("true" if is_launcher else "false"):
+                raise ValueError(f"Unexpected QA activity export: {name}")
+            # Play and restart intents are explicit. Only advertise the launcher,
+            # never register a second handler for production app links or actions.
+            filters = component.findall("intent-filter")
+            if is_launcher and len(filters) == 1:
+                entries = [(child.tag, child.get(ANDROID + "name")) for child in filters[0]]
+                if sorted(entries) == [("action", "android.intent.action.MAIN"),
+                                       ("category", "android.intent.category.LAUNCHER")]:
+                    continue
+            if is_launcher or filters:
+                raise ValueError(f"Unexpected QA intent filter: {name}")
+        if seen != expected:
+            raise ValueError("Missing QA activity")
+        for element in (app, *app.findall("activity")):
+            if (not element.get(ANDROID + "process", ":").startswith(":")
+                    or ANDROID + "taskAffinity" in element.attrib):
+                raise ValueError("Explicit external process or task affinity in QA manifest")
+        root.set("package", COMPANION_QA_ID)
+        app.set(ANDROID + "label", COMPANION_QA_LABEL)
+    root.set(ANDROID + "versionCode", str(version_code))
+    root.set(ANDROID + "versionName", version_name)
+    if unsigned_release:
+        app.set(ANDROID + "debuggable", "false")
+
+
+def verify_qa_badging(badging):
+    lines = badging.splitlines()
+    if (not any(line.startswith(f"package: name='{COMPANION_QA_ID}' ") for line in lines)
+            or f"application-label:'{COMPANION_QA_LABEL}'" not in lines
+            or not any(line.startswith(f"launchable-activity: name='{PRODUCTION_ID}.SetupActivity' ")
+                       for line in lines)):
+        raise ValueError("Linked APK was not the expected isolated Companion QA app")
 
 
 def verify_native_library(path):
@@ -71,8 +133,11 @@ def main():
     parser.add_argument("--libcxx", type=Path, help="NDK libc++_shared.so if the game links it")
     parser.add_argument("--ffmpeg-dir", type=Path, help="FFmpeg install prefix for Android ARM64")
     parser.add_argument("--openal", type=Path, help="Android ARM64 libopenal.so")
-    parser.add_argument("--unsigned-release", action="store_true",
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--unsigned-release", action="store_true",
                         help="Build a non-debuggable, aligned APK for external signing")
+    mode.add_argument("--companion-qa", action="store_true",
+                      help="Build a separately installable debug APK with isolated app data")
     parser.add_argument("--version-name", default="0.1-dev")
     parser.add_argument("--version-code", type=int, default=1)
     parser.add_argument("--license-bundle", type=Path, help="Additional third-party license notices")
@@ -131,7 +196,8 @@ def main():
         subprocess.run(command, env=env, check=True)
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    debug_key = args.output.parent / "gr2-game-debug.keystore"
+    debug_key = args.output.parent / ("gr2-companion-qa-debug.keystore" if args.companion_qa
+                                      else "gr2-game-debug.keystore")
     password = "pass:android"
     if not args.unsigned_release and not debug_key.exists():
         run(keytool, "-genkeypair", "-keystore", debug_key, "-storepass", "android",
@@ -167,13 +233,13 @@ def main():
         android_ns = "http://schemas.android.com/apk/res/android"
         ElementTree.register_namespace("android", android_ns)
         manifest_tree = ElementTree.parse(app / "AndroidManifest.xml")
-        root = manifest_tree.getroot()
-        root.set(f"{{{android_ns}}}versionCode", str(args.version_code))
-        root.set(f"{{{android_ns}}}versionName", args.version_name)
-        if args.unsigned_release:
-            root.find("application").set(f"{{{android_ns}}}debuggable", "false")
+        configure_manifest(manifest_tree, args.version_code, args.version_name,
+                           args.unsigned_release, args.companion_qa)
         manifest_tree.write(manifest, encoding="utf-8", xml_declaration=True)
         run(aapt, "link", "-I", platform, "--manifest", manifest, "-o", unaligned, resources)
+        if args.companion_qa:
+            verify_qa_badging(subprocess.check_output(
+                [aapt, "dump", "badging", unaligned], env=env, text=True, encoding="utf-8"))
         with ZipFile(unaligned, "a", compression=ZIP_STORED) as apk:
             apk.write(work / "classes.dex", "classes.dex")
             for artwork in ("splash.jpg", "logo.png"):

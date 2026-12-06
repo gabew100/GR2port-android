@@ -71,6 +71,7 @@ jobs:
         run: |
           bash android/tests/run-companion-ui-tests.sh
           python3 android/tests/test_companion_map_trace.py
+          python3 -B android/tests/test_companion_qa_package.py
       - name: Test Companion native preview, waypoint and game text
         run: |
           g++ -std=c++20 -pthread -Isrc android/tests/CompanionPreviewQueueTest.cpp \
@@ -185,6 +186,7 @@ jobs:
       - name: Package and verify Turnip APK
         env:
           RELEASE: ${{ inputs.release }}
+          COMPANION_QA: ${{ github.event_name == 'push' && github.ref == 'refs/heads/android/companion-iteration' }}
           VERSION_NAME: ${{ inputs.version_name }}
           VERSION_CODE: ${{ inputs.version_code }}
         run: |
@@ -211,6 +213,9 @@ jobs:
           if [[ "$RELEASE" == true ]]; then
             apk=out/android-app/gr2port-turnip-unsigned.apk
             common+=(--unsigned-release --version-name "$VERSION_NAME" --version-code "$VERSION_CODE")
+          elif [[ "$COMPANION_QA" == true ]]; then
+            apk=out/android-app/gr2port-companion-qa.apk
+            common+=(--companion-qa)
           fi
           python3 android/scripts/package_game.py "${common[@]}" --turnip-driver out/libvulkan_freedreno.so \
             --hooks-dir out/android-game-configure/adrenotools/src/hook --output "$apk"

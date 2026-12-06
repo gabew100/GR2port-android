@@ -36,6 +36,9 @@ An unchecked item may have verified partial work; complete it only when its orig
 | B14 | Partial | `90f056b75`: Camera confirms the PNG only after writing, closing and reopening the final file. Repeat requests and tab navigation are handled separately from previews. C++ fixture covers receipts and filesystem errors. | Open an actual saved PNG on Thor; gallery, sharing and guest Picture Roll are separate. |
 | H06 | Build scheduling adjusted | `90f056b75`: Companion push CI lets the running build finish and coalesces queued pushes. Android CI includes native cancellation, preview and capture receipt fixtures. | Verify the latest hosted APK and desktop completion. Other target branches and release behavior are unchanged. |
 
+| C08 | Partial | `21d6e7926`: mission, district and talisman labels use the selected console language. Native fixture covers regional fallback, missing and malformed tables, and UTF-8; NDK r30 syntax check passed. | Companion controls and messages still need translations. Verify actual localized assets and fonts on Thor. |
+| A03 / H07 | Isolated packaging prepared | Android packager has a QA-only application ID; production manifest remains unchanged. Four host tests passed and SDK 36 aapt2 confirmed the expected ID, label and launcher. Companion push builds target that isolated APK. | Confirm the hosted APK and run the physical fixtures using copied saves; existing stage/benchmark tools still target production. |
+
 Latest verification: 70 logic checks, 38 Robolectric tests, two SQL trace-query
 tests and four native queue cases passed, plus Java/D8/aapt2, six ARM64 and
 five Windows syntax checks. Device and full APK results are separate.

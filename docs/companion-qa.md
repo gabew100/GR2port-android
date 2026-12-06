@@ -38,6 +38,18 @@ anything, verify the target device, APK application ID, and QA save destination,
 no one is using the device. If isolation or a matching fixture cannot be verified, leave the
 row unrun. Never attach APK signing material, game dumps, or saves to the report.
 
+Push builds on `android/companion-iteration` package `gr2port-companion-qa.apk` with a
+separate debug app ID (`org.gr2port.android.companionqa`) and launcher label
+**GR2port Companion QA**. For a locally linked ARM64 build, use the usual
+`android/scripts/package_game.py` inputs plus `--companion-qa` instead of
+`--unsigned-release`. Confirm the expected ID before installation with
+`aapt2 dump badging gr2port-companion-qa.apk` and verify its checksum against the
+same build's artifact. Use fresh imports and copies of saves in QA app storage.
+The existing `stage_game.py` and `thor_benchmark.py` commands target the
+production app ID; do not run them for this isolated QA until explicitly made
+package-aware. CI debug keys may differ between runs; never uninstall or replace
+the production app to resolve a signing mismatch.
+
 The locations below are fixture suggestions from the port plan and checked-in benchmark routes.
 They're not claims that these checks have passed on Thor. Record the verified scene at run time
 and choose an equivalent fixture if a marker, activity, or camera mode is unavailable.
