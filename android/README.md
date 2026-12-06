@@ -184,8 +184,11 @@ The runner also accepts a local decrypted Apollo CUSA04943 ZIP as an optional co
 
 After a freeze or crash, reopen the GR2port launcher and choose **Saves & Logs → Share Game Log → Latest game log**.
 If you have already restarted the game once, choose **Previous game log**. Avoid restarting again
-before sharing, as only the two most recent session logs are kept. Android opens its share
-sheet for the selected log. The launcher keeps the logs on your device until you choose to share one.
+before sharing, as only the two most recent session logs are kept. Android shares
+`gr2port-public-log.txt`, a report built from selected graphics settings, GPU/driver details
+and recognized render failure events. It does not include the raw log, file paths, game data,
+environment values, or Vulkan device IDs and dumps. The original log stays on your device.
+An older or abruptly ended session may not contain any recognized public diagnostics.
 
 ## Drive the AYN Thor from ADB
 

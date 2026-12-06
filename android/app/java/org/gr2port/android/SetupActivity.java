@@ -277,7 +277,7 @@ public final class SetupActivity extends Activity {
         Path latest = GameLogs.path(files, false);
         Path previous = GameLogs.path(files, true);
         AlertDialog.Builder dialog = new AlertDialog.Builder(this)
-                .setTitle("Share Game Log");
+                .setTitle("Share Public Game Log");
         boolean hasLatest = GameLogs.available(latest);
         boolean hasPrevious = GameLogs.available(previous);
         if (!hasLatest && !hasPrevious) {
@@ -348,9 +348,9 @@ public final class SetupActivity extends Activity {
                     Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
                             .putExtra(Intent.EXTRA_STREAM, uri)
                             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    send.setClipData(ClipData.newUri(getContentResolver(), "GR2port game log", uri));
+                    send.setClipData(ClipData.newUri(getContentResolver(), "GR2port public game log", uri));
                     try {
-                        startActivity(Intent.createChooser(send, "Share Game Log"));
+                        startActivity(Intent.createChooser(send, "Share Public Game Log"));
                     } catch (ActivityNotFoundException error) {
                         Toast.makeText(this, "No app can share this file.", Toast.LENGTH_LONG).show();
                     }

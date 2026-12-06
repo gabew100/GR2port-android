@@ -8,5 +8,6 @@ build=$(mktemp -d)
 trap 'rm -rf -- "$build"' EXIT
 javac --release 11 -d "$build" \
     android/app/java/org/gr2port/android/GameLogs.java \
+    android/app/java/org/gr2port/android/PublicGameLog.java \
     android/tests/GameLogsTest.java
 java -cp "$build" org.gr2port.android.GameLogsTest "$build/logs"

@@ -3,6 +3,7 @@
 
 package org.gr2port.android;
 
+import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -39,11 +40,11 @@ final class GameLogs {
         }
     }
 
-    static synchronized Path snapshot(Path log, Path directory) throws IOException {
+    static synchronized Path publicSnapshot(Path log, Path directory) throws IOException {
         Files.createDirectories(directory);
-        Path copy = Files.createTempFile(directory, "gr2port-log-", ".txt");
-        try {
-            Files.copy(log, copy, StandardCopyOption.REPLACE_EXISTING);
+        Path copy = Files.createTempFile(directory, "gr2port-public-log-", ".txt");
+        try (BufferedWriter output = Files.newBufferedWriter(copy)) {
+            PublicGameLog.write(log, output);
             return copy;
         } catch (IOException error) {
             Files.deleteIfExists(copy);

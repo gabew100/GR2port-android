@@ -21,7 +21,7 @@ import java.util.regex.Pattern;
 public final class GameLogProvider extends ContentProvider {
     private static final String AUTHORITY = "org.gr2port.android.game-logs";
     private static final String MIME_TYPE = "text/plain";
-    private static final Pattern SNAPSHOT_NAME = Pattern.compile("gr2port-log-[0-9]+\\.txt");
+    private static final Pattern SNAPSHOT_NAME = Pattern.compile("gr2port-public-log-[0-9]+\\.txt");
 
     static Uri snapshot(Context context, Path log) throws IOException {
         File directory = directory(context);
@@ -32,13 +32,13 @@ public final class GameLogProvider extends ContentProvider {
                 if (file.lastModified() < expired) file.delete();
             }
         }
-        Path copy = GameLogs.snapshot(log, directory.toPath());
+        Path copy = GameLogs.publicSnapshot(log, directory.toPath());
         return new Uri.Builder().scheme("content").authority(AUTHORITY)
                 .appendPath(copy.getFileName().toString()).build();
     }
 
     private static File directory(Context context) {
-        return new File(context.getCacheDir(), "shared-game-logs");
+        return new File(context.getCacheDir(), "shared-public-game-logs");
     }
 
     private File resolve(Uri uri) {
@@ -65,7 +65,7 @@ public final class GameLogProvider extends ContentProvider {
             for (int i = 0; i < columns.length; i++) {
                 switch (columns[i]) {
                 case OpenableColumns.DISPLAY_NAME:
-                    row[i] = "gr2port-log.txt";
+                    row[i] = "gr2port-public-log.txt";
                     break;
                 case OpenableColumns.SIZE:
                     row[i] = file.length();
