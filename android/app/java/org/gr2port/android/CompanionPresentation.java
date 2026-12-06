@@ -11,6 +11,7 @@ import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Insets;
 import android.graphics.Matrix;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
@@ -35,6 +36,7 @@ import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -240,9 +242,15 @@ final class CompanionPresentation extends Presentation {
     private long observedJournalGeneration;
     private CompanionUiState.MissionFilter missionFilter = CompanionUiState.MissionFilter.ALL;
     private String trackedMission = "";
+    private boolean missionTrackedObserved;
     private long waypointRevision;
     private String missionWaypointMessage = "";
     private TextView missionWaypointNotice;
+    private TextView missionTrackedWaypoint;
+    private String mapMissionDetailsTarget = "", missionDetailsFromMap = "";
+    private boolean missionDetailsNeedsScroll;
+    private ViewTreeObserver missionDetailsObserver;
+    private ViewTreeObserver.OnPreDrawListener missionDetailsPreDraw;
     private final ArrayList<MissionWaypointButton> missionWaypointButtons = new ArrayList<>();
 
     private static final class MissionWaypointButton {
@@ -528,6 +536,7 @@ final class CompanionPresentation extends Presentation {
 
     @Override protected void onStop() {
         stopped = true;
+        clearMissionDetailsReveal();
         closeMissionSearch();
         clearInventoryComparison(false);
         clearLoadout();
@@ -649,6 +658,7 @@ final class CompanionPresentation extends Presentation {
         boolean knownBoundary = observedJournalGeneration != 0;
         observedJournalGeneration = generation;
         if (!knownBoundary) return;
+        clearMissionDetailsReveal();
         closeMissionSearch();
         // A queued bitmap or a retained map from the previous session is not a first frame.
         mapFrameSeenThisVisit = false;
@@ -663,6 +673,7 @@ final class CompanionPresentation extends Presentation {
         missionWaypointMessage = "";
         missionWaypointNoticeUntil = 0;
         trackedMission = "";
+        missionTrackedObserved = false;
         waypointRevision = 0;
         journal = new JSONObject();
         journalPayload = "{}";
@@ -811,7 +822,7 @@ final class CompanionPresentation extends Presentation {
         mapObjective.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
         mapObjective.setVisibility(View.GONE);
         missionRow.addView(context, weight());
-        missionRow.addView(button("Mission details", () -> showPage(MISSIONS_TAB)), spacedButton());
+        missionRow.addView(button("Mission details", this::showMapMissionDetails), spacedButton());
         strip.addView(missionRow, new LinearLayout.LayoutParams(-1, -2));
         strip.addView(mapObjective, new LinearLayout.LayoutParams(-1, -2));
         mapPanel.addView(strip);
@@ -1620,7 +1631,21 @@ final class CompanionPresentation extends Presentation {
     }
 
     private void showPage(int index) {
+        showPage(index, "");
+    }
+
+    private void showMapMissionDetails() {
+        if (tab != MAP_TAB || stopped || mapHostPaused) return;
+        showPage(MISSIONS_TAB, mapMissionDetailsTarget);
+    }
+
+    private void showPage(int index, String missionFromMap) {
         if (index == tab) return;
+        clearMissionDetailsReveal();
+        if (index == MISSIONS_TAB && !missionFromMap.isEmpty()) {
+            missionDetailsFromMap = missionFromMap;
+            missionDetailsNeedsScroll = true;
+        }
         closeMissionSearch();
         if (index != MAP_TAB) {
             mapFrameSeenThisVisit = false;
@@ -1656,6 +1681,7 @@ final class CompanionPresentation extends Presentation {
         objectiveHistoryToggle = null;
         earlierObjectives = null;
         missionWaypointNotice = null;
+        missionTrackedWaypoint = null;
         missionWaypointButtons.clear();
         journalStatus = null;
         cameraPreview = null;
@@ -1670,6 +1696,8 @@ final class CompanionPresentation extends Presentation {
                 missionWaypointNotice = label("", 14, GOLD);
                 missionWaypointNotice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
                 append(body, missionWaypointNotice, 6);
+                missionTrackedWaypoint = label("", 14, GOLD);
+                append(body, missionTrackedWaypoint, 6);
                 updateMissionWaypointUi();
             }
             liveJournal = column();
@@ -1686,6 +1714,7 @@ final class CompanionPresentation extends Presentation {
         updateMapFrameState();
         updateMapHeader();
         updateMapMission();
+        updateTrackedMissionSummary();
         if (missionObjectiveButton != null)
             missionObjectiveButton.setEnabled(journalLive && gameState >= 0);
         updateCameraControls();
@@ -1797,10 +1826,13 @@ final class CompanionPresentation extends Presentation {
         journalPayload = data;
         if (!journal.has("waypointRevision") && waypointRevision == 0) {
             // Older samples had no revision; never trust one after a versioned observation.
-            if (journal.opt("selectedMission") instanceof String)
-                trackedMission = CompanionUiState.canonicalMissionId(journal.optString("selectedMission"));
-        } else {
-            applyWaypointObservation(journal, "waypointRevision");
+            String raw = journal.optString("selectedMission");
+            String selected = CompanionUiState.canonicalMissionId(raw);
+            missionTrackedObserved = journal.opt("selectedMission") instanceof String &&
+                    (raw.isEmpty() || !selected.isEmpty());
+            if (missionTrackedObserved) trackedMission = selected;
+        } else if (!applyWaypointObservation(journal, "waypointRevision")) {
+            missionTrackedObserved = false;
         }
         updateJournalStatus();
         updateMapMission();
@@ -1895,10 +1927,18 @@ final class CompanionPresentation extends Presentation {
             if (!ready.isEmpty()) next = ready.iterator().next();
         }
         String selected = CompanionUiState.missionToShow(current, trackedMission, next);
+        boolean liveDetails = journalLive && gameState >= 0 && !mapHostPaused &&
+                (!current.isEmpty() || trackedMission.isEmpty() || missionTrackedObserved);
+        String nextDetailsTarget = liveDetails ? selected : "";
+        if (!mapMissionDetailsTarget.equals(nextDetailsTarget)) {
+            cancelMissionDetailsPreDraw();
+            missionDetailsNeedsScroll = false;
+        }
+        mapMissionDetailsTarget = nextDetailsTarget;
         boolean reported = journal.has("CurrentMissionName") || journal.has("ReadyMissionName") ||
                 journal.has("availableMissions");
         String context = !current.isEmpty() ? "Mission in progress" :
-                !trackedMission.isEmpty() ? "Tracked mission" :
+                !trackedMission.isEmpty() ? missionTrackedObserved ? "Tracked mission" : "Last recorded waypoint" :
                 !next.isEmpty() ? "Ready to start" : "";
         setText(mapContext, !selected.isEmpty() && !journalLive ? "Last recorded mission" : context);
         mapContext.setVisibility(mapContext.length() == 0 ? View.GONE : View.VISIBLE);
@@ -1941,6 +1981,8 @@ final class CompanionPresentation extends Presentation {
 
     private void renderLiveJournal() {
         if (liveJournal == null) return;
+        cancelMissionDetailsPreDraw();
+        if (!journalLive || gameState < 0) clearMissionDetailsReveal();
         ++missionSearchRender;
         liveJournal.removeAllViews();
         missionObjectiveButton = null;
@@ -2007,8 +2049,10 @@ final class CompanionPresentation extends Presentation {
             }
             updateMissionObjectiveText();
             append(liveJournal, card, 14);
+            revealMissionAfterLayout(current, card);
         }
         if (journalLive && gameState >= 0) append(liveJournal, searchControl("Search live missions", () -> {
+            clearMissionDetailsReveal();
             missionSearchOpen = true;
             refreshMissionSearch();
         }), 8);
@@ -2019,6 +2063,12 @@ final class CompanionPresentation extends Presentation {
             append(liveJournal, title, 14);
             rule(liveJournal);
             appendReadyMission(trackedMission);
+        }
+        // A map jump must not silently change the user's ready-mission filter.
+        if (journalLive && gameState >= 0 && !missionDetailsFromMap.equals(trackedMission) &&
+                ready.contains(missionDetailsFromMap) && !missionFilter.includes(missionDetailsFromMap)) {
+            append(liveJournal, label("From the map", 13, GOLD), 14);
+            appendReadyMission(missionDetailsFromMap);
         }
         boolean readyListKnown = journal.optJSONArray("availableMissions") != null;
         if (!readyListKnown && journal.length() != 0) {
@@ -2043,6 +2093,40 @@ final class CompanionPresentation extends Presentation {
             shown = true;
         }
         if (!shown) append(liveJournal, label("No ready missions in this filter", 14, MUTED), 10);
+    }
+
+    private void clearMissionDetailsReveal() {
+        missionDetailsFromMap = "";
+        missionDetailsNeedsScroll = false;
+        cancelMissionDetailsPreDraw();
+    }
+
+    private void cancelMissionDetailsPreDraw() {
+        if (missionDetailsPreDraw != null && missionDetailsObserver.isAlive())
+            missionDetailsObserver.removeOnPreDrawListener(missionDetailsPreDraw);
+        missionDetailsPreDraw = null;
+        missionDetailsObserver = null;
+    }
+
+    private void revealMissionAfterLayout(String id, View row) {
+        if (!missionDetailsNeedsScroll || !missionDetailsFromMap.equals(id)) return;
+        cancelMissionDetailsPreDraw();
+        missionDetailsObserver = scroll.getViewTreeObserver();
+        missionDetailsPreDraw = new ViewTreeObserver.OnPreDrawListener() {
+            @Override public boolean onPreDraw() {
+                if (missionDetailsPreDraw != this) return true;
+                cancelMissionDetailsPreDraw();
+                missionDetailsNeedsScroll = false;
+                if (stopped || tab != MISSIONS_TAB || !journalLive || mapHostPaused || gameState < 0 ||
+                        !mapMissionDetailsTarget.equals(id) || row.getParent() != liveJournal) return true;
+                Rect bounds = new Rect();
+                row.getDrawingRect(bounds);
+                scroll.offsetDescendantRectToMyCoords(row, bounds);
+                scroll.scrollTo(0, bounds.top - scroll.getPaddingTop()); // Never request input/IME focus.
+                return true;
+            }
+        };
+        missionDetailsObserver.addOnPreDrawListener(missionDetailsPreDraw);
     }
 
     // Unlike the live Missions home, this opt-in view must not use cached journal IDs or title aliases.
@@ -2180,6 +2264,7 @@ final class CompanionPresentation extends Presentation {
             }
             Button control = button(filter.label, () -> {
                 if (missionFilter != filter) {
+                    clearMissionDetailsReveal();
                     missionFilter = filter;
                     renderLiveJournal();
                 }
@@ -2202,6 +2287,7 @@ final class CompanionPresentation extends Presentation {
         row.addView(info, weight());
         row.addView(missionWaypointButton(id, name, false), spacedButton());
         append(liveJournal, row, 3);
+        revealMissionAfterLayout(id, row);
         rule(liveJournal);
     }
 
@@ -2226,8 +2312,17 @@ final class CompanionPresentation extends Presentation {
         if (missionWaypointNotice == null) return;
         missionWaypointNotice.setVisibility(missionWaypointMessage.isEmpty() ? View.GONE : View.VISIBLE);
         setText(missionWaypointNotice, missionWaypointMessage);
+        updateTrackedMissionSummary();
         boolean enabled = canRequestMissionWaypoint();
         for (MissionWaypointButton button : missionWaypointButtons) updateMissionWaypointButton(button, enabled);
+    }
+
+    private void updateTrackedMissionSummary() {
+        if (missionTrackedWaypoint == null) return;
+        boolean show = journalLive && gameState >= 0 && !mapHostPaused &&
+                missionTrackedObserved && !trackedMission.isEmpty();
+        setText(missionTrackedWaypoint, show ? "Tracked waypoint: " + missionLabel(trackedMission) : "");
+        missionTrackedWaypoint.setVisibility(show ? View.VISIBLE : View.GONE);
     }
 
     private void updateMissionWaypointButton(MissionWaypointButton control, boolean enabled) {
@@ -2256,6 +2351,9 @@ final class CompanionPresentation extends Presentation {
         if (revision > waypointRevision) {
             waypointRevision = revision;
             trackedMission = selected;
+            missionTrackedObserved = true;
+        } else if (revision == waypointRevision && trackedMission.equals(selected)) {
+            missionTrackedObserved = true;
         }
         return true;
     }
@@ -3349,8 +3447,9 @@ final class CompanionPresentation extends Presentation {
         activityForeground = foreground;
         mapHostPaused = !foreground;
         if (!foreground) mapFrameSeenThisVisit = false;
-        if (!foreground && missionSearchOpen) {
+        if (!foreground && (missionSearchOpen || !missionDetailsFromMap.isEmpty())) {
             closeMissionSearch();
+            clearMissionDetailsReveal();
             renderLiveJournal();
         }
         updateMarkerInspector();
@@ -3366,6 +3465,8 @@ final class CompanionPresentation extends Presentation {
         }
         updateViewfinderCommandAvailability();
         if (nativeMapStatus != null) updateMapFrameState();
+        if (mapMission != null) updateMapMission();
+        updateTrackedMissionSummary();
         updateCameraControls();
         updateHostPolling();
     }
