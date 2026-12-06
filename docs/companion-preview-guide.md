@@ -29,6 +29,8 @@ In **Gear > Power Up**, select a category and tap **Mark next upgrade** if the g
 
 **Guides** cycles through Off, Thirds, Square 1:1 and Cinema 2.39:1. The lines and crop guides change only the preview, never the saved PNG. The preview defaults to one frame per second. Tap **Preview: 1 fps** to request up to four while the in-game camera is open and supplying frames. This affects the lower-screen preview, not the gameplay frame-rate target.
 
+Use **Expand live view** to give the image more of the lower screen without changing its proportions. Back and Save screenshot stay within reach; the larger view uses the same preview and never changes the saved PNG.
+
 ## Which build?
 
 This guide covers the development branch `android/companion-iteration`, not a public release. The [first hosted QA APK](https://github.com/gabew100/GR2port-android/actions/runs/47586692237/artifacts/15961678631) is from **`e61dde826`**, an **older** commit. Do not use it to verify every feature above. Check the source commit of an APK before using it to verify a specific change.

@@ -156,6 +156,8 @@ final class CompanionPresentation extends Presentation {
     private LinearLayout root, mapPanel, body, liveJournal;
     private ScrollView scroll;
     private LinearLayout brand;
+    private FrameLayout screenContent;
+    private LinearLayout navigation;
     private LinearLayout mapInfoStrip;
     private Button mapLayoutToggle;
     // Presentation-only, shared by visits to Map but never applied to the game's HUD or other tabs.
@@ -198,6 +200,13 @@ final class CompanionPresentation extends Presentation {
     private final ArrayList<String> galleryReceipts = new ArrayList<>();
     private TextView cameraCaption;
     private Button cameraButton, hideButton, rollButton, captureButton, framingButton;
+    // A presentation-only rearrangement. Both layouts use the same FIT_CENTER frame and bitmap.
+    private boolean cameraExpanded;
+    private FrameLayout cameraPreviewSlot, cameraPreviewFrame, expandedPreviewSlot;
+    private LinearLayout expandedCameraPanel;
+    private Button expandCameraButton, expandedCaptureButton;
+    private TextView expandedScreenshotStatus;
+    private String expandedScreenshotMessage = "";
     private boolean smootherFraming;
     // nativeAction only enqueues a controller input; its busy flag clearing is not a guest receipt.
     private long cameraToggleDeadline;
@@ -408,7 +417,7 @@ final class CompanionPresentation extends Presentation {
         createHeader();
         rule(root);
 
-        FrameLayout content = new FrameLayout(getContext());
+        FrameLayout content = screenContent = new FrameLayout(getContext());
         root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
         createMapPanel();
         content.addView(mapPanel, new FrameLayout.LayoutParams(-1, -1));
@@ -456,7 +465,7 @@ final class CompanionPresentation extends Presentation {
         content.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
 
         rule(root);
-        LinearLayout nav = horizontal();
+        LinearLayout nav = navigation = horizontal();
         nav.setBackgroundColor(BAR);
         for (int i = 0; i < tabs.length; i++) {
             final int page = i;
@@ -587,6 +596,7 @@ final class CompanionPresentation extends Presentation {
     }
 
     @Override protected void onStop() {
+        setCameraExpanded(false);
         stopped = true;
         clearMissionDetailsReveal();
         closeMissionSearch();
@@ -1725,6 +1735,7 @@ final class CompanionPresentation extends Presentation {
             setNativeMapVisible(false);
         }
         if (index != CAMERA_TAB) {
+            setCameraExpanded(false);
             leavePhotoReviewPage();
             smootherFraming = false;
             framingButton = null;
@@ -1755,6 +1766,8 @@ final class CompanionPresentation extends Presentation {
         journalStatus = null;
         cameraPreview = null;
         cameraStatus = null;
+        cameraPreviewSlot = cameraPreviewFrame = null;
+        expandCameraButton = null;
         for (int i = 0; i < tabs.length; i++) styleTab(i, i == tab);
         if (tab == MISSIONS_TAB || tab == GEAR_TAB) {
             body.addView(heading(tabText.label(tab), 31));
@@ -3233,7 +3246,9 @@ final class CompanionPresentation extends Presentation {
         body.addView(heading(tabText.label(CAMERA_TAB), 31));
         rule(body);
         LinearLayout content = compact() ? column() : horizontal();
-        FrameLayout image = new FrameLayout(getContext());
+        FrameLayout image = cameraPreviewFrame = new FrameLayout(getContext());
+        cameraPreviewSlot = new FrameLayout(getContext());
+        cameraPreviewSlot.addView(image, new FrameLayout.LayoutParams(-1, -1));
         image.setBackgroundColor(0xff09090f);
         cameraPreview = new CompanionCompositionPreview(getContext());
         cameraPreview.setGuide(compositionGuide);
@@ -3252,12 +3267,19 @@ final class CompanionPresentation extends Presentation {
         cameraButton = button("Open camera", () -> requestCameraAction(preview, CAMERA));
         styleButton(cameraButton, true);
         actions.addView(cameraButton, new LinearLayout.LayoutParams(-1, -2));
+        expandCameraButton = button("Expand live view", () -> {
+            if (preview == cameraPreview) setCameraExpanded(true);
+        });
+        append(actions, expandCameraButton, 5);
         hideButton = button("Hide viewfinder", this::requestViewfinderCommand);
-        captureButton = button("Save screenshot", this::requestScreenshot);
+        captureButton = button("Save screenshot", () -> {
+            if (!cameraExpanded) requestScreenshot();
+        });
         rollButton = button("Picture roll", () -> requestCameraAction(preview, ROLL));
         append(actions, hideButton, 5);
         append(actions, captureButton, 5);
-        screenshotStatus = label("Port PNGs are separate from the game’s picture roll.", 13, MUTED);
+        expandedScreenshotMessage = "";
+        screenshotStatus = label("Port PNGs are separate from the game's picture roll.", 13, MUTED);
         screenshotStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         append(actions, screenshotStatus, 3);
         reviewLatest = button("Review latest photo", () -> {
@@ -3288,10 +3310,10 @@ final class CompanionPresentation extends Presentation {
         cameraStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         append(actions, cameraStatus, 5);
         if (compact()) {
-            content.addView(image, new LinearLayout.LayoutParams(-1, dp(170)));
+            content.addView(cameraPreviewSlot, new LinearLayout.LayoutParams(-1, dp(170)));
             append(content, actions, 9);
         } else {
-            content.addView(image, new LinearLayout.LayoutParams(0, dp(198), 1.4f));
+            content.addView(cameraPreviewSlot, new LinearLayout.LayoutParams(0, dp(198), 1.4f));
             LinearLayout.LayoutParams space = weight();
             space.setMarginStart(dp(12));
             content.addView(actions, space);
@@ -3349,11 +3371,82 @@ final class CompanionPresentation extends Presentation {
         try {
             screenshotRequest = nativeLatestScreenshot();
             if (screenshotRequest != 0) {
-                setText(screenshotStatus, "Saving PNG…");
+                setScreenshotStatus("Saving PNG…", "Saving PNG…");
                 pollScreenshot();
             }
         } catch (UnsatisfiedLinkError ignored) { }
         nextCameraFrame = 0;
+    }
+
+    private void createExpandedCameraPanel() {
+        expandedCameraPanel = column();
+        expandedCameraPanel.setBackgroundColor(INK);
+        expandedCameraPanel.setAccessibilityPaneTitle("Expanded live view");
+        expandedCameraPanel.setVisibility(View.GONE);
+        expandedPreviewSlot = new FrameLayout(getContext());
+        expandedCameraPanel.addView(expandedPreviewSlot, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout footer = column();
+        footer.setPadding(dp(6), 0, dp(6), dp(6));
+        expandedScreenshotStatus = label("", 12, PAPER);
+        expandedScreenshotStatus.setGravity(Gravity.CENTER);
+        // A receipt must not move the preview or the buttons while the player is framing a shot.
+        expandedScreenshotStatus.setLines(1);
+        expandedScreenshotStatus.setEllipsize(TextUtils.TruncateAt.END);
+        expandedScreenshotStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        footer.addView(expandedScreenshotStatus);
+        LinearLayout controls = horizontal();
+        controls.setBaselineAligned(false);
+        controls.addView(button("Back to Camera", () -> setCameraExpanded(false)), weight());
+        expandedCaptureButton = button("Save screenshot", () -> {
+            if (canSaveExpandedScreenshot(SystemClock.elapsedRealtime())) requestScreenshot();
+        });
+        LinearLayout.LayoutParams shutterSpace = weight();
+        shutterSpace.setMarginStart(dp(6));
+        controls.addView(expandedCaptureButton, shutterSpace);
+        footer.addView(controls);
+        expandedCameraPanel.addView(footer);
+        screenContent.addView(expandedCameraPanel, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    private void setCameraExpanded(boolean expanded) {
+        if (expanded == cameraExpanded || (expanded && (stopped || !activityForeground ||
+                tab != CAMERA_TAB || cameraPreviewFrame == null || reviewedPhoto != null))) return;
+        if (expandedCameraPanel == null) createExpandedCameraPanel();
+        cameraExpanded = expanded;
+        // Reparent the existing image and labels, without touching preview cadence, the pending
+        // native request, bitmap pixels, game input, or the saved-photo capture path.
+        FrameLayout from = expanded ? cameraPreviewSlot : expandedPreviewSlot;
+        FrameLayout to = expanded ? expandedPreviewSlot : cameraPreviewSlot;
+        from.removeView(cameraPreviewFrame);
+        to.addView(cameraPreviewFrame, new FrameLayout.LayoutParams(-1, -1));
+        brand.setVisibility(expanded ? View.GONE : View.VISIBLE);
+        navigation.setVisibility(expanded ? View.GONE : View.VISIBLE);
+        scroll.setVisibility(expanded ? View.GONE : View.VISIBLE);
+        cameraPreviewStatus.setAccessibilityLiveRegion(expanded
+                ? View.ACCESSIBILITY_LIVE_REGION_POLITE : View.ACCESSIBILITY_LIVE_REGION_NONE);
+        if (expanded) {
+            setText(expandedScreenshotStatus, expandedScreenshotMessage);
+            updateExpandedCapture(SystemClock.elapsedRealtime());
+        } else {
+            cameraCaption.setVisibility(View.VISIBLE);
+        }
+        expandedCameraPanel.setVisibility(expanded ? View.VISIBLE : View.GONE);
+    }
+
+    private boolean hasCurrentCameraFrame(long now) {
+        return cameraPictureEpoch != 0 && cameraPreview != null && cameraPreview.getDrawable() != null &&
+                CompanionUiState.freshFrame(cameraFrameTime, now, MAP_TIMEOUT_MS);
+    }
+
+    private boolean canSaveExpandedScreenshot(long now) {
+        return cameraExpanded && !stopped && activityForeground && tab == CAMERA_TAB &&
+                reviewedPhoto == null && canSaveScreenshot() && hasCurrentCameraFrame(now);
+    }
+
+    private void updateExpandedCapture(long now) {
+        if (!cameraExpanded) return;
+        cameraCaption.setVisibility(hasCurrentCameraFrame(now) ? View.VISIBLE : View.GONE);
+        expandedCaptureButton.setEnabled(canSaveExpandedScreenshot(now));
     }
 
     private void updateCameraControls() {
@@ -3363,11 +3456,12 @@ final class CompanionPresentation extends Presentation {
                 cameraToggleDeadline == 0;
         setText(cameraButton, camera ? "Put away camera" : "Open camera");
         cameraButton.setEnabled(ready && activityForeground && (camera || state(STATE_LIVE_CONTROLS)));
+        expandCameraButton.setEnabled(activityForeground && !stopped && reviewedPhoto == null);
         hideButton.setVisibility(camera ? View.VISIBLE : View.GONE);
         setText(hideButton, state(STATE_VIEWFINDER_HIDDEN) ? "Show viewfinder" : "Hide viewfinder");
         hideButton.setEnabled(ready && camera && viewfinderCommandsArmed);
-        captureButton.setEnabled(cameraPictureEpoch != 0 && !state(STATE_BUSY) &&
-                viewfinderRequest == 0 && viewfinderCommandsArmed && screenshotRequest == 0);
+        captureButton.setEnabled(canSaveScreenshot());
+        updateExpandedCapture(SystemClock.elapsedRealtime());
         rollButton.setEnabled(ready && camera && activityForeground);
         framingButton.setVisibility(camera ? View.VISIBLE : View.GONE);
         framingButton.setEnabled(canFrameCamera());
@@ -3392,14 +3486,24 @@ final class CompanionPresentation extends Presentation {
         }
     }
 
+    private boolean canSaveScreenshot() {
+        return screenshotRequest == 0 && viewfinderCommandsArmed && cameraPictureEpoch != 0 &&
+                !state(STATE_BUSY) && viewfinderRequest == 0;
+    }
+
+    private void setScreenshotStatus(String regular, String expanded) {
+        setText(screenshotStatus, regular);
+        expandedScreenshotMessage = expanded;
+        if (cameraExpanded) setText(expandedScreenshotStatus, expanded);
+    }
+
     private void requestScreenshot() {
-        if (screenshotRequest != 0 || !viewfinderCommandsArmed || cameraPictureEpoch == 0 ||
-                state(STATE_BUSY) || viewfinderRequest != 0) return;
+        if (!canSaveScreenshot()) return;
         try {
             screenshotRequest = nativeRequestScreenshot();
         } catch (UnsatisfiedLinkError ignored) { }
-        setText(screenshotStatus, screenshotRequest == 0 ? "Screenshot unavailable. Try again." :
-                "Saving PNG…");
+        if (screenshotRequest == 0) setScreenshotStatus("Screenshot unavailable. Try again.", "Try saving again.");
+        else setScreenshotStatus("Saving PNG…", "Saving PNG…");
         updateCameraControls();
     }
 
@@ -3409,9 +3513,12 @@ final class CompanionPresentation extends Presentation {
         if (filename == null) return;
         screenshotRequest = 0;
         boolean valid = CompanionSavedPhotos.validReceipt(filename);
-        setText(screenshotStatus, !valid ? "Screenshot not saved. Try again." :
-                "Saved to GR2port screenshots: " + filename);
-        if (valid) rememberPhoto(filename);
+        if (valid) {
+            setScreenshotStatus("Saved to GR2port screenshots: " + filename, "PNG saved.");
+            rememberPhoto(filename);
+        } else {
+            setScreenshotStatus("Screenshot not saved. Try again.", "PNG not saved.");
+        }
         updateCameraControls();
     }
 
@@ -3567,7 +3674,7 @@ final class CompanionPresentation extends Presentation {
     }
 
     private void openSavedPhoto(String filename) {
-        if (stopped || tab != CAMERA_TAB || cameraPreview == null || (!photoReceipts.contains(filename)
+        if (stopped || cameraExpanded || tab != CAMERA_TAB || cameraPreview == null || (!photoReceipts.contains(filename)
                 && !(galleryOpen && galleryReceipts.contains(filename))))
             return;
         clearCameraActionFeedback();
@@ -3827,6 +3934,7 @@ final class CompanionPresentation extends Presentation {
 
     void setActivityForeground(boolean foreground) {
         if (!foreground) {
+            setCameraExpanded(false);
             cancelMissionAnchor();
             missionListTouch = false;
             if (missionRefreshDeferred) renderLiveJournal();
@@ -3966,6 +4074,7 @@ final class CompanionPresentation extends Presentation {
             setText(cameraCaption, age < 1000 ? "Live preview · <1s old" :
                     age < 2000 ? "Live preview · 1s old" : "Live preview · 2s old");
         }
+        updateExpandedCapture(now);
     }
 
     private void retireCameraPreviewRequest() {
