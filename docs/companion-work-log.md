@@ -38,6 +38,8 @@ An unchecked item may have verified partial work; complete it only when its orig
 | C08 | Partial | `21d6e7926`: mission, district and talisman labels use the selected console language. Native fixture covers regional fallback, missing and malformed tables, and UTF-8; NDK r30 syntax check passed. | Companion controls and messages still need translations. Verify actual localized assets and fonts on Thor. |
 | A03 / H07 | Isolated packaging prepared | Android packager has a QA-only application ID; production manifest remains unchanged. Four host tests passed and SDK 36 aapt2 confirmed the expected ID, label and launcher. Companion push builds target that isolated APK. | Confirm the hosted APK and run the physical fixtures using copied saves; QA-only staging has four mocked tests; the benchmark still targets production. |
 | B08 | Partial | Opening the Camera requires a fresh, observed active-player control tick, with the pause menu closed. Backgrounding and teardown retire queued SDL input; the already-open Camera can still be put away without a player tick. Host tests cover lease age, actor changes and late observations; the view checks keep capture eligibility separate. | Verify actual title/loading/cutscene transitions on Thor and add independent renderable-picture and camera eligibility observations. |
+| C09 | Partial | `af591e77b`: fixed a 38 dp map target under overlapping cutout and system bar insets. Actual map/navigation bounds remain inside the safe rectangle with 48 dp map targets in new 320×360 dp API 33/35 tests. All 47 presentation tests passed. | Verify on Thor and extend text-expansion and non-Map checks. |
+| H06 | Hosted dependency retry | [Android build #97](https://github.com/gabew100/GR2port-android/actions/runs/47585318137) was rate limited by Maven Central before Robolectric ran. Hosted preflight now uses the Maven Central mirror and a cache keyed to pinned inputs. Checksums and workflow syntax verified; test gates remain enabled. | Verify cold hosted preflight and the exact-tip APK. |
 
 Latest verification: 70 logic checks, 38 Robolectric tests, two SQL trace-query
 tests and four native queue cases passed, plus Java/D8/aapt2, six ARM64 and
@@ -45,7 +47,7 @@ five Windows syntax checks. Device and full APK results are separate.
 This batch passed 74 logic checks, 44 Robolectric tests, 2 trace tests,
 6 native preview/receipt checks, the native waypoint mailbox suite and
 the Android and Windows compile checks. None is a physical-device result.
-Next: B08 real readiness and B10 Quick Menu touch transition ownership.
+Next: finish B10 Quick Menu transition ownership, then continue independent readiness and UI coverage.
 C08 localization audit identified game-language lookup and per-entry fallback
 as a separate first change, before translating the app's own control labels.
 

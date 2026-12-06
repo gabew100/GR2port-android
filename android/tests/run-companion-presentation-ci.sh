@@ -10,6 +10,9 @@ build=$(mktemp -d)
 trap 'rm -rf -- "$build"' EXIT
 
 maven=("${MAVEN_BIN:-mvn}" -B -C -ntp -f companion-presentation-deps.xml)
+if [[ -n "${GR2_MAVEN_SETTINGS:-}" ]]; then
+    maven+=(--settings "$GR2_MAVEN_SETTINGS")
+fi
 dep_plugin=org.apache.maven.plugins:maven-dependency-plugin:3.7.0
 "${maven[@]}" "$dep_plugin:copy-dependencies" "-DoutputDirectory=$build/classpath"
 mkdir "$build/android"

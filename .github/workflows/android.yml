@@ -65,6 +65,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: maven
+          cache-dependency-path: |
+            android/tests/companion-presentation-deps.xml
+            android/tests/companion-ci-maven-settings.xml
       - name: Test Android launcher save transfers
         run: bash android/tests/run-save-transfer-tests.sh
       - name: Test Companion UI logic and trace queries
@@ -92,6 +96,8 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
       - name: Test Companion Android presentation
+        env:
+          GR2_MAVEN_SETTINGS: ${{ github.workspace }}/android/tests/companion-ci-maven-settings.xml
         run: |
           ANDROID_JAR="$ANDROID_SDK_ROOT/platforms/android-36/android.jar" \
             bash android/tests/run-companion-presentation-ci.sh
