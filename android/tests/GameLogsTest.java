@@ -60,7 +60,11 @@ public final class GameLogsTest {
                 + "GR2port: GPU memory at the last frame: 900 MB in use of a budget of 900 MB, "
                 + "900 MB of it the renderer's; 0 buffers live, 0 freed so far TOKEN=secret\n"
                 + "[Render.Vulkan] <Error> (private-thread) device_lost.cpp:526 ReportFault: "
-                + "GR2port: fault address 0xdeadbeef; private buffer name\n";
+                + "GR2port: fault address 0xdeadbeef; private buffer name\n"
+                + "[Render.Vulkan] <Error> (private-thread) device_lost.cpp:504 ReportFault: "
+                + "GR2port: fault \"Exception type 0xc3: TRANSLATION_FAULT at level 3. VA: 0xdeadbeef. "
+                + "Access type 0x2: Read. Source id 0x100: Shader core 0. Group 0.\", "
+                + "1 addresses, 1 vendor records, a vendor binary of 0 bytes\n";
         Files.writeString(latest, source);
         GameLogs.keepPrevious(root);
         check(Files.readString(latest).equals(source), "startup still has the original device-loss marker");
@@ -80,12 +84,13 @@ public final class GameLogsTest {
                 "Last submitted renderer frame: 2011", "Last recorded renderer frame: 2012",
                 "Frame 2011 (game frame 2537, world): 1600 draws, 127 casters, 5470665 indices, 31 passes",
                 "GPU memory: 1585 / 4096 MiB (1585 MiB renderer)", "GPU buffers: 1515 live, 7815 freed",
-                "GPU checkpoints: unavailable"}) {
+                "GPU checkpoints: unavailable", "GPU fault: TRANSLATION_FAULT (level 3, Read)"}) {
             check(report.contains(expected), "missing permitted diagnostic: " + expected);
         }
         for (String secret : new String[] {"private-", "private.zip", "private/path", "@",
                 "0xa867", "0xdeadbeef", "0x00112233", "TOKEN=", "secret", "frame 88",
-                "no GPU has what the renderer needs", "777 ms", "Frame 77", "900 / 900", "fault address"}) {
+                "no GPU has what the renderer needs", "777 ms", "Frame 77", "900 / 900", "fault address",
+                "Source id", "Shader core", "0xc3"}) {
             check(!report.contains(secret), "unexpected material in public report: " + secret);
         }
 
@@ -103,6 +108,33 @@ public final class GameLogsTest {
         String rendererReport = Files.readString(GameLogs.publicSnapshot(latest, shareDir));
         check(rendererReport.contains("GPU: Adreno (TM) 740"), "renderer GPU works without Crash Catcher");
         check(!rendererReport.contains("private/driver"), "renderer driver string is not copied");
+
+        Files.writeString(latest, "[Config] <Info> (GR2port:Main) start_report.cpp:126 LogStart: "
+                + "GR2port: settings GR2port: {\"extras\":{\"frame_generation\":true},"
+                + "\"upscaler\":\"gsr2\",\"render_size\":\"720p (480p internal)\","
+                + "\"shadow_distance\":50,\"gpu_crash_catcher\":false}\n"
+                + "[Render.Vulkan] <Info> (Thread-5) device.cpp:461 CreateDevice: "
+                + "GR2port: renderer device Mali-G615 MC2 (queue family 0), checkpoints false, "
+                + "fault information true, dynamic blend false, driver Mali-G615 MC2 "
+                + "v1.r44p1-01eac0.private-build-id\n");
+        String startupReport = Files.readString(GameLogs.publicSnapshot(latest, shareDir));
+        for (String expected : new String[] {"GPU: Mali-G615 MC2", "Driver: ArmProprietary",
+                "Driver release: r44p1", "upscaler: gsr2", "render_size: 720p (480p internal)",
+                "shadow_distance: 50", "gpu_crash_catcher: false"}) {
+            check(startupReport.contains(expected), "missing startup diagnostic: " + expected);
+        }
+        check(!startupReport.contains("private-build-id") && !startupReport.contains("frame_generation"),
+                "public startup report excludes driver build IDs and nested settings");
+
+        Files.writeString(latest, "[Render.Vulkan] <Info> (Thread-5) device.cpp:461 CreateDevice: "
+                + "GR2port: renderer device Turnip Adreno (TM) 740 (queue family 0), checkpoints false, "
+                + "fault information false, dynamic blend true, driver turnip Mesa driver "
+                + "Mesa 26.2.5 (git-private-build-id)\n");
+        String mesaReport = Files.readString(GameLogs.publicSnapshot(latest, shareDir));
+        check(mesaReport.contains("GPU: Turnip Adreno (TM) 740")
+                && mesaReport.contains("Driver: MesaTurnip") && mesaReport.contains("Driver release: 26.2.5"),
+                "Turnip exports its GPU name and Mesa release");
+        check(!mesaReport.contains("private-build-id"), "Mesa build IDs stay out of public reports");
 
         Files.writeString(latest, "raw-only secret\n" + "a".repeat(25_000) + "\n");
         Files.write(latest, new byte[] {(byte) 0xc3}, StandardOpenOption.APPEND);

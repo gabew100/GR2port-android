@@ -35,8 +35,13 @@ final class PublicGameLog {
             "^GR2port: GPU memory at the last frame: " + NUMBER + " MB in use of a budget of "
                     + NUMBER + " MB, " + NUMBER + " MB of it the renderer's; " + NUMBER
                     + " buffers live, " + NUMBER + " freed so far$");
-    private static final Pattern VULKAN_LINE = Pattern.compile(
-            "^\\[Render\\.Vulkan\\] <(?:Trace|Debug|Info|Warning|Error|Critical)> "
+    private static final Pattern MALI_TRANSLATION_FAULT = Pattern.compile(
+            "^GR2port: fault \"Exception type 0x[0-9a-fA-F]{1,8}: TRANSLATION_FAULT at level "
+                    + "([0-4])\\. VA: 0x[0-9a-fA-F]{1,16}\\. Access type 0x[0-9a-fA-F]{1,8}: "
+                    + "(Read|Write)\\. [^\"\\r\\n]*\", [0-9]+ addresses, [0-9]+ vendor records, "
+                    + "a vendor binary of [0-9]+ bytes$");
+    private static final Pattern LOG_LINE = Pattern.compile(
+            "^\\[(Render\\.Vulkan|Config)\\] <(?:Trace|Debug|Info|Warning|Error|Critical)> "
                     + "\\([^\\r\\n]{0,96}\\) ([a-z_]+\\.cpp):[0-9]{1,6} [a-zA-Z0-9_]+: (.*)$");
     private static final Pattern GPU = Pattern.compile(
             "^GR2port catcher: the picked GPU: \"([^\"\\r\\n]{1,128})\", [A-Za-z]+, "
@@ -44,9 +49,18 @@ final class PublicGameLog {
                     + "Vulkan ([0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,4}), driver version "
                     + "(0x[0-9a-f]{1,8}), driver ([A-Za-z0-9]+) .*");
     private static final Pattern GPU_MODEL = Pattern.compile(
-            "^(?:Adreno(?: \\(TM\\))? [0-9]{3,4}|(?:Mali|Immortalis)-G[0-9]{2,3}(?: MC[0-9]{1,2})?)$");
+            "^(?:(?:Turnip )?Adreno(?: \\(TM\\))? [0-9]{3,4}"
+                    + "|(?:Mali|Immortalis|PanVK)-G[0-9]{2,3}(?: MC[0-9]{1,2})?)$");
     private static final Pattern RENDERER_GPU = Pattern.compile(
-            "^GR2port: renderer device ([^\\r\\n]{1,128}) \\(queue family [0-9]{1,3}\\), checkpoints .*");
+            "^GR2port: renderer device ([^\\r\\n]{1,128}) \\(queue family [0-9]{1,3}\\), "
+                    + "checkpoints (?:true|false), fault information (?:true|false), "
+                    + "dynamic blend (?:true|false), driver (.*)$");
+    private static final Pattern ARM_RELEASE = Pattern.compile(
+            "^(?:Mali|Immortalis)-G[0-9]{2,3}(?: MC[0-9]{1,2})? "
+                    + "v[0-9]{1,3}\\.(r[0-9]{1,3}p[0-9]{1,3})(?:[-. ].*)?$");
+    private static final Pattern MESA_RELEASE = Pattern.compile(
+            "^(panvk|turnip Mesa driver) Mesa ([0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}"
+                    + "(?:-devel|-rc[0-9]{1,3})?)(?: .*)?$");
     private static final Pattern DRIVER = Pattern.compile(
             "^(?:QualcommProprietary|ArmProprietary|MesaTurnip|MesaPanvk|ImaginationProprietary"
                     + "|ImaginationOpenSourceMesa|SamsungProprietary|MesaV3dv)$");
@@ -61,12 +75,17 @@ final class PublicGameLog {
         setting("upscaler", "\"(?:off|gsr2|fsr3|fsr4|dlss|xess)\""),
         setting("upscale_quality", "\"(?:native|quality|balanced|performance|ultra_performance)\""),
         setting("shadow_quality", "\"(?:original|medium|low|off|max)\""),
-        setting("fog_quality", "\"(?:original|medium|low)\""),
+        setting("fog_quality", "\"(?:original|medium|low|off)\""),
+        setting("render_size", "\"(?:544p|720p|900p|1080p|1440p|4K|5K|8K|Adaptive 720p"
+                + "|Adaptive 1080p|720p \\(480p internal\\))\""),
+        setting("shadow_distance", "[0-9]{1,3}"),
         setting("frame_generation", "true|false"),
         setting("second_screen_companion", "true|false"),
         setting("gpu_crash_catcher", "true|false")
     };
     private static final String SETTINGS_PREFIX = "GR2port catcher: settings ";
+    private static final String START_SETTINGS_PREFIX = "GR2port: settings GR2port: ";
+    private static final Pattern JSON_TOKEN = Pattern.compile("\"(?:[^\"\\\\]|\\\\.)*+\"|[{}\\[\\],]");
     private static final String[] INIT_ERRORS = {
         "GR2port: no Vulkan loader", "GR2port: no surface extensions",
         "GR2port: no Vulkan instance", "GR2port: no custom Vulkan surface",
@@ -78,6 +97,42 @@ final class PublicGameLog {
 
     private static Pattern setting(String key, String values) {
         return Pattern.compile("[{,]\"(" + key + ")\":(" + values + ")(?=[,}])");
+    }
+
+    private static void addSettings(String json, Map<String, String> details) {
+        Matcher tokens = JSON_TOKEN.matcher(json);
+        int depth = 0;
+        while (tokens.find()) {
+            char token = json.charAt(tokens.start());
+            if (token == '{' || token == '[') {
+                ++depth;
+            } else if (token == '}' || token == ']') {
+                --depth;
+            }
+            if (depth == 1 && (token == '{' || token == ',')) {
+                for (Pattern setting : SETTINGS) {
+                    Matcher value = setting.matcher(json).region(tokens.start(), json.length());
+                    if (value.lookingAt()) {
+                        details.put(value.group(1), value.group(2).replace("\"", ""));
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    private static void addRendererGpu(Matcher renderer, Map<String, String> details) {
+        if (GPU_MODEL.matcher(renderer.group(1)).matches()) details.put("GPU", renderer.group(1));
+        String driver = renderer.group(2);
+        Matcher arm = ARM_RELEASE.matcher(driver);
+        Matcher mesa = MESA_RELEASE.matcher(driver);
+        if (arm.matches()) {
+            details.put("Driver", "ArmProprietary");
+            details.put("Driver release", arm.group(1));
+        } else if (mesa.matches()) {
+            details.put("Driver", "panvk".equals(mesa.group(1)) ? "MesaPanvk" : "MesaTurnip");
+            details.put("Driver release", mesa.group(2));
+        }
     }
 
     // These messages originate in device_lost.cpp. Match the entire native format:
@@ -99,6 +154,12 @@ final class PublicGameLog {
                     + ("the world".equals(frame.group(3)) ? "world" : "screen only") + "): "
                     + frame.group(4) + " draws, " + frame.group(5) + " casters, "
                     + frame.group(6) + " indices, " + frame.group(7) + " passes");
+            return;
+        }
+        Matcher fault = MALI_TRANSLATION_FAULT.matcher(message);
+        if (fault.matches()) {
+            details.put("GPU fault", "TRANSLATION_FAULT (level " + fault.group(1) + ", "
+                    + fault.group(2) + ")");
             return;
         }
         Matcher memory = LOSS_MEMORY.matcher(message);
@@ -124,10 +185,16 @@ final class PublicGameLog {
                 Files.newInputStream(source), StandardCharsets.UTF_8))) {
             for (String line; (line = reader.readLine()) != null;) {
                 if (line.length() > MAX_LINE_CHARS) continue;
-                Matcher record = VULKAN_LINE.matcher(line);
+                Matcher record = LOG_LINE.matcher(line);
                 if (!record.matches()) continue;
-                String file = record.group(1);
-                String message = record.group(2);
+                String file = record.group(2);
+                String message = record.group(3);
+                if ("Config".equals(record.group(1))) {
+                    if ("start_report.cpp".equals(file) && message.startsWith(START_SETTINGS_PREFIX)) {
+                        addSettings(message.substring(START_SETTINGS_PREFIX.length()), details);
+                    }
+                    continue;
+                }
                 String event = null;
                 if ("device_lost.cpp".equals(file)) {
                     if ("GR2port: the device is lost".equals(message)) {
@@ -141,9 +208,7 @@ final class PublicGameLog {
                 } else if ("device.cpp".equals(file)) {
                     // This startup record is present even when GPU Crash Catcher is disabled.
                     Matcher renderer = RENDERER_GPU.matcher(message);
-                    if (renderer.matches() && GPU_MODEL.matcher(renderer.group(1)).matches()) {
-                        details.put("GPU", renderer.group(1));
-                    }
+                    if (renderer.matches()) addRendererGpu(renderer, details);
                     for (String label : INIT_ERRORS) {
                         if (message.equals(label) || message.startsWith(label + ": ")) {
                             event = label;
@@ -159,11 +224,7 @@ final class PublicGameLog {
                         details.put("Driver version", gpu.group(3));
                         if (DRIVER.matcher(gpu.group(4)).matches()) details.put("Driver", gpu.group(4));
                     } else if (message.startsWith(SETTINGS_PREFIX)) {
-                        String json = message.substring(SETTINGS_PREFIX.length());
-                        for (Pattern pattern : SETTINGS) {
-                            Matcher value = pattern.matcher(json);
-                            if (value.find()) details.put(value.group(1), value.group(2).replace("\"", ""));
-                        }
+                        addSettings(message.substring(SETTINGS_PREFIX.length()), details);
                     } else if (stall.matches()) {
                         if (stall.group(1) != null) {
                             event = (stall.group(1).startsWith("the GPU") ? "GPU frame stalled: "

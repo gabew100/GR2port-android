@@ -187,7 +187,8 @@ If you have already restarted the game once, choose **Previous game log**. Avoid
 before sharing, as only the two most recent session logs are kept. Android shares
 `gr2port-public-log.txt`, a report built from selected graphics settings, GPU/driver details
 and recognized render failure events. For a Vulkan device loss it also keeps the reporting
-operation, frame timing and draw counts, and aggregate GPU memory and buffer counts.
+operation, frame timing and draw counts, aggregate GPU memory and buffer counts, and the
+fault class, level and access type for recognized Mali translation faults.
 It does not include the raw log, fault addresses, file paths, game data,
 environment values, or Vulkan device IDs and dumps. The original log stays on your device.
 An older or abruptly ended session may not contain any recognized public diagnostics.
