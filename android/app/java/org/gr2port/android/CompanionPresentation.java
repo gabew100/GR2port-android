@@ -159,6 +159,19 @@ final class CompanionPresentation extends Presentation {
     private TextView cameraPreviewStatus, cameraStatus;
     private TextView screenshotStatus;
     private long screenshotRequest;
+    // Only confirmed port PNG receipts, never the guest Picture Roll or device photo library.
+    private final ArrayList<String> photoReceipts = new ArrayList<>();
+    private final java.util.HashMap<String, Bitmap> photoThumbs = new java.util.HashMap<>();
+    private final ArrayList<java.util.concurrent.Future<?>> thumbJobs = new ArrayList<>();
+    private final java.util.concurrent.ThreadPoolExecutor photoWorker =
+            new java.util.concurrent.ThreadPoolExecutor(1, 1, 0L, java.util.concurrent.TimeUnit.SECONDS,
+                    new java.util.concurrent.LinkedBlockingQueue<>());
+    private java.util.concurrent.Future<?> reviewJob;
+    private String reviewedPhoto;
+    private long reviewGeneration;
+    private LinearLayout photoShelf, photoStrip, cameraActions;
+    private Button backToLive, reviewLatest;
+    private TextView cameraCaption;
     private Button cameraButton, hideButton, rollButton, captureButton;
     private final int initialTab;
     private int tab = -1;
@@ -441,6 +454,7 @@ final class CompanionPresentation extends Presentation {
         handler.removeCallbacksAndMessages(null);
         worker.shutdownNow();
         frameWorker.shutdownNow();
+        photoWorker.shutdownNow();
         super.onStop();
     }
 
@@ -1241,6 +1255,7 @@ final class CompanionPresentation extends Presentation {
             setNativeMapVisible(false);
         }
         if (index != CAMERA_TAB) {
+            leavePhotoReviewPage();
             retireCameraPreviewRequest();
             cameraFrameTime = 0;
             nextCameraFrame = 0;
@@ -1941,11 +1956,12 @@ final class CompanionPresentation extends Presentation {
         cameraPreviewStatus = label("Waiting for game view", 14, MUTED);
         cameraPreviewStatus.setGravity(Gravity.CENTER);
         image.addView(cameraPreviewStatus, new FrameLayout.LayoutParams(-1, -1));
-        TextView caption = overlayLabel("Game view", 12, PAPER);
+        cameraCaption = overlayLabel("Game view", 12, PAPER);
         FrameLayout.LayoutParams captionSpace = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START);
         captionSpace.setMargins(dp(6), 0, 0, dp(6));
-        image.addView(caption, captionSpace);
+        image.addView(cameraCaption, captionSpace);
         LinearLayout actions = column();
+        cameraActions = actions;
         cameraButton = button("Open camera", () -> send(CAMERA, ""));
         styleButton(cameraButton, true);
         actions.addView(cameraButton, new LinearLayout.LayoutParams(-1, -2));
@@ -1957,13 +1973,10 @@ final class CompanionPresentation extends Presentation {
         screenshotStatus = label("Port PNGs are separate from the game’s picture roll.", 13, MUTED);
         screenshotStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         append(actions, screenshotStatus, 3);
-        try {
-            screenshotRequest = nativeLatestScreenshot();
-            if (screenshotRequest != 0) {
-                setText(screenshotStatus, "Saving PNG…");
-                pollScreenshot();
-            }
-        } catch (UnsatisfiedLinkError ignored) { }
+        reviewLatest = button("Review latest photo", () -> {
+            if (!photoReceipts.isEmpty()) openSavedPhoto(photoReceipts.get(0));
+        });
+        append(actions, reviewLatest, 5);
         append(actions, rollButton, 5);
         cameraStatus = label("", 13, GOLD);
         cameraStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -1978,6 +1991,25 @@ final class CompanionPresentation extends Presentation {
             content.addView(actions, space);
         }
         append(body, content, 14);
+        backToLive = button("Back to live view", this::returnToLiveCamera);
+        append(body, backToLive, 6);
+        backToLive.setVisibility(View.GONE);
+        photoShelf = column();
+        photoShelf.addView(heading("Session photos", 18));
+        android.widget.HorizontalScrollView stripScroll =
+                new android.widget.HorizontalScrollView(getContext());
+        photoStrip = horizontal();
+        stripScroll.addView(photoStrip);
+        photoShelf.addView(stripScroll);
+        append(body, photoShelf, 8);
+        rebuildPhotoStrip();
+        try {
+            screenshotRequest = nativeLatestScreenshot();
+            if (screenshotRequest != 0) {
+                setText(screenshotStatus, "Saving PNG…");
+                pollScreenshot();
+            }
+        } catch (UnsatisfiedLinkError ignored) { }
         nextCameraFrame = 0;
     }
 
@@ -2012,6 +2044,157 @@ final class CompanionPresentation extends Presentation {
         screenshotRequest = 0;
         setText(screenshotStatus, filename.isEmpty() ? "Screenshot not saved. Try again." :
                 "Saved to GR2port screenshots: " + filename);
+        if (!filename.isEmpty()) rememberPhoto(filename);
+        updateCameraControls();
+    }
+
+    private void rememberPhoto(String filename) {
+        if (photoReceipts.contains(filename)) return; // The native receipt also survives tab rebuilds.
+        photoReceipts.add(0, filename);
+        if (photoReceipts.size() > 8) photoThumbs.remove(photoReceipts.remove(photoReceipts.size() - 1));
+        if (tab == CAMERA_TAB && photoStrip != null) rebuildPhotoStrip();
+    }
+
+    private void cancelPhotoThumbnails() {
+        for (java.util.concurrent.Future<?> job : thumbJobs) job.cancel(false);
+        thumbJobs.clear();
+        photoWorker.purge();
+    }
+
+    private void rebuildPhotoStrip() {
+        cancelPhotoThumbnails();
+        photoStrip.removeAllViews();
+        photoShelf.setVisibility(photoReceipts.isEmpty() ? View.GONE : View.VISIBLE);
+        reviewLatest.setVisibility(photoReceipts.isEmpty() ? View.GONE : View.VISIBLE);
+        for (int i = 0; i < photoReceipts.size(); i++) {
+            String file = photoReceipts.get(i);
+            FrameLayout item = new FrameLayout(getContext());
+            item.setBackgroundColor(PANEL);
+            item.setFocusable(true);
+            item.setContentDescription(i == 0 ? "Review latest saved photo" : "Review saved photo " + (i + 1));
+            item.setOnClickListener(v -> openSavedPhoto(file));
+            LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(dp(80), dp(54));
+            if (i != 0) slot.setMarginStart(dp(6));
+            photoStrip.addView(item, slot);
+            ImageView thumb = new ImageView(getContext());
+            thumb.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            thumb.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            item.addView(thumb, new FrameLayout.LayoutParams(-1, -1));
+            Bitmap cached = photoThumbs.get(file);
+            if (cached != null) {
+                thumb.setImageBitmap(cached);
+                continue;
+            }
+            TextView placeholder = label("Photo " + (i + 1), 12, MUTED);
+            placeholder.setGravity(Gravity.CENTER);
+            placeholder.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            item.addView(placeholder, new FrameLayout.LayoutParams(-1, -1));
+            LinearLayout strip = photoStrip;
+            thumbJobs.add(photoWorker.submit(() -> {
+                Bitmap result = CompanionSavedPhotos.thumbnail(getContext(), file);
+                handler.post(() -> {
+                    if (stopped || tab != CAMERA_TAB || photoStrip != strip || item.getParent() != strip)
+                        return;
+                    if (result != null) {
+                        photoThumbs.put(file, result);
+                        thumb.setImageBitmap(result);
+                        placeholder.setVisibility(View.GONE);
+                    } else {
+                        setText(placeholder, "No preview");
+                    }
+                });
+            }));
+        }
+    }
+
+    private void openSavedPhoto(String filename) {
+        if (stopped || tab != CAMERA_TAB || cameraPreview == null || !photoReceipts.contains(filename))
+            return;
+        retireCameraPreviewRequest();
+        cameraFrameTime = 0;
+        reviewedPhoto = filename;
+        long generation = ++reviewGeneration;
+        cancelPhotoReviewJob();
+        cameraActions.setVisibility(View.GONE);
+        backToLive.setVisibility(View.VISIBLE);
+        setText(cameraCaption, "Saved photo");
+        cameraPreview.setContentDescription("Saved photo: " + filename);
+        cameraPreview.setImageDrawable(null);
+        setText(cameraPreviewStatus, "Opening saved photo…");
+        cameraPreviewStatus.setVisibility(View.VISIBLE);
+        ImageView target = cameraPreview;
+        if (target.getWidth() > 0 && target.getHeight() > 0) {
+            decodePhotoReview(generation, filename, target);
+        } else {
+            target.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+                @Override public void onLayoutChange(View v, int l, int t, int r, int b,
+                                                      int ol, int ot, int or, int ob) {
+                    if (r == l || b == t) return;
+                    target.removeOnLayoutChangeListener(this);
+                    if (currentReview(generation, filename, target)) decodePhotoReview(generation, filename, target);
+                }
+            });
+        }
+    }
+
+    private void decodePhotoReview(long generation, String filename, ImageView target) {
+        final int width = target.getWidth(), height = target.getHeight();
+        reviewJob = photoWorker.submit(() -> {
+            Bitmap result = CompanionSavedPhotos.review(getContext(), filename, width, height);
+            handler.post(() -> publishPhotoReview(generation, filename, target, result));
+        });
+    }
+
+    private boolean currentReview(long generation, String filename, ImageView target) {
+        return !stopped && tab == CAMERA_TAB && reviewGeneration == generation &&
+                target == cameraPreview && filename.equals(reviewedPhoto);
+    }
+
+    private void publishPhotoReview(long generation, String filename, ImageView target, Bitmap result) {
+        if (!currentReview(generation, filename, target)) return;
+        target.setImageBitmap(result);
+        if (result == null) {
+            if (photoThumbs.remove(filename) != null) rebuildPhotoStrip();
+            setText(cameraPreviewStatus, "Saved photo unavailable. The file may have been moved or deleted.");
+            cameraPreviewStatus.setVisibility(View.VISIBLE);
+        } else {
+            cameraPreviewStatus.setVisibility(View.GONE);
+        }
+    }
+
+    private void cancelPhotoReviewJob() {
+        if (reviewJob != null) {
+            reviewJob.cancel(false);
+            reviewJob = null;
+            photoWorker.purge();
+        }
+    }
+
+    private void leavePhotoReviewPage() {
+        ++reviewGeneration;
+        reviewedPhoto = null;
+        cancelPhotoReviewJob();
+        cancelPhotoThumbnails();
+        photoStrip = null;
+        photoShelf = null;
+        backToLive = null;
+        reviewLatest = null;
+        cameraActions = null;
+        cameraCaption = null;
+    }
+
+    private void returnToLiveCamera() {
+        if (tab != CAMERA_TAB || cameraPreview == null || reviewedPhoto == null) return;
+        ++reviewGeneration;
+        reviewedPhoto = null;
+        cancelPhotoReviewJob();
+        cameraPreview.setContentDescription("Game view");
+        cameraPreview.setImageDrawable(null);
+        setText(cameraCaption, "Game view");
+        backToLive.setVisibility(View.GONE);
+        cameraActions.setVisibility(View.VISIBLE);
+        nextCameraFrame = 0;
+        updateCameraPreview(SystemClock.elapsedRealtime());
         updateCameraControls();
     }
 
@@ -2081,7 +2264,7 @@ final class CompanionPresentation extends Presentation {
     }
 
     private void updateCameraPreview(long now) {
-        if (cameraPreview == null) return;
+        if (cameraPreview == null || reviewedPhoto != null) return;
         if (gameState < 0 || !CompanionUiState.freshFrame(cameraFrameTime, now, MAP_TIMEOUT_MS)) {
             if (cameraFrameTime != 0) {
                 cameraPreview.setImageDrawable(null);
@@ -2106,7 +2289,7 @@ final class CompanionPresentation extends Presentation {
     }
 
     private void pollCamera(long now) {
-        if (cameraLoading) return;
+        if (cameraLoading || reviewedPhoto != null) return;
         if (cameraRequest != 0 && now - cameraRequestTime >= MAP_TIMEOUT_MS) {
             retireCameraPreviewRequest();
             nextCameraFrame = now + CAMERA_INTERVAL_MS;
@@ -2135,7 +2318,7 @@ final class CompanionPresentation extends Presentation {
 
     private void publishCameraFrame(long request, Bitmap result, long availableAt, long now) {
         cameraLoading = false;
-        if (stopped || gameState < 0 || cameraPreview == null ||
+        if (stopped || reviewedPhoto != null || gameState < 0 || cameraPreview == null ||
                 cameraRequest != request || result == null) return;
         cameraRequest = 0;
         if (!CompanionUiState.freshFrame(availableAt, now, MAP_TIMEOUT_MS)) {

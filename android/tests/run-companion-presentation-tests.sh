@@ -12,6 +12,11 @@ trap 'rm -rf -- "$build"' EXIT
 javac -encoding UTF-8 -cp "$ANDROID_JAR:$ROBOLECTRIC_CLASSPATH" -d "$build" \
     android/app/java/org/gr2port/android/CompanionPresentation.java \
     android/app/java/org/gr2port/android/CompanionUiState.java \
-    android/tests/CompanionIterationTest.java
+    android/app/java/org/gr2port/android/CompanionSavedPhotos.java \
+    android/tests/CompanionIterationTest.java \
+    android/tests/CompanionSavedPhotosTest.java \
+    android/tests/CompanionPhotoReviewTest.java
 java -cp "$build:$ROBOLECTRIC_CLASSPATH:$ANDROID_JAR" \
-    org.junit.runner.JUnitCore org.gr2port.android.CompanionIterationTest
+    org.junit.runner.JUnitCore org.gr2port.android.CompanionIterationTest \
+    org.gr2port.android.CompanionSavedPhotosTest \
+    org.gr2port.android.CompanionPhotoReviewTest
