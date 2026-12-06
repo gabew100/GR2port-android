@@ -53,16 +53,16 @@ An unchecked item may have verified partial work; complete it only when its orig
 | G06 | Partial | Lower display stops repeated polling and map demand on backgrounding, releases its keep-awake flag, retires transient preview input, and resumes on fresh frames. Saved-photo review and intentional screenshot receipt remain separate. Lifecycle fixtures and the existing presentation tests passed. | Measure actual suspended/idle renderer load and power on Thor; verify physical holds and wake transitions. |
 | F10 | Partial | Gear can mark the next level for each live, verified category below its current cap. Plans are read-only and expire with stale or changed levels. Eight API 33/35 cases passed. | The source does not yet establish upgrade costs or affordability; verify actual values and plans on a copied save. |
 | D01 / C05 | Partial | The dedicated District map has a read-only Markers inspector. Its visible item list uses only the exact captured frame and its crop, offers ordinary accessible Android controls, and reports missing or incomplete data. Synthetic cold, stale, crop, 320 dp and large-text checks passed. | Verify Thor TalkBack focus and rendered targets; native categories, exact labels, and explicit waypoint actions are not exposed by this inspector. |
+| B12 | Partial | The known v1.11 title boundary invalidates native and Java journal/metric data and guards late callbacks with a process-local generation. Already claimed game work is not reported as undone. Synthetic and host fixtures passed, including the old-journal gems display. | A title transition is not a save ID or load completion proof. In-session slot changes, partial per-section data and live save fixtures remain open. |
 
-Latest verification: 70 logic checks, 38 Robolectric tests, two SQL trace-query
-tests and four native queue cases passed, plus Java/D8/aapt2, six ARM64 and
-five Windows syntax checks. Device and full APK results are separate.
-This batch passed 74 logic checks, 44 Robolectric tests, 2 trace tests,
-6 native preview/receipt checks, the native waypoint mailbox suite and
-the Android and Windows compile checks. None is a physical-device result.
-Next: separate rendering readiness from live controls, then extend inspector and view-state coverage.
-C08 localization audit identified game-language lookup and per-entry fallback
-as a separate first change, before translating the app's own control labels.
+Latest verification: 74 pure state checks, 121 Robolectric Companion checks and
+12 launcher cases passed locally, along with native ownership, preview sizing,
+journal scope and marker snapshot fixtures. Android Java/D8/aapt2 compilation,
+Android ARM64 NDK r30 and affected desktop source checks passed. Full hosted
+APK, runtime and physical Thor results remain separate.
+
+Next: confirm the isolated APK, handle per-section journal availability, and
+continue verified marker actions, controls, and camera workflow.
 
 ## Checklist index
 

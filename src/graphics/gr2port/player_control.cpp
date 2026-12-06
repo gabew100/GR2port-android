@@ -19,6 +19,7 @@
 #include <nlohmann/json.hpp>
 #include "core/memory.h"
 #include "graphics/gr2port/companion_control_readiness.h"
+#include "graphics/gr2port/companion_journal_scope.h"
 #include "graphics/gr2port/companion_map_transition.h"
 #include "graphics/gr2port/mission_waypoint_mailbox.h"
 #endif
@@ -66,6 +67,8 @@ Clock::time_point journal_sampled_at;
 bool journal_refresh_requested = false;
 Clock::time_point map_sampled_at;
 std::string journal;
+Detail::CompanionJournalScope journal_scope;
+u64 metrics_generation = 0, journal_generation = 0;
 // Journal samples and acknowledged waypoint changes share this event order under metrics_mutex.
 u64 waypoint_revision = 0;
 std::atomic<bool> companion_active{false};
@@ -1536,33 +1539,43 @@ Metrics SampleMetrics(VAddr controls, Detail::CompanionControlReadiness::Actor& 
     return result;
 }
 
-void UpdateMetrics(VAddr controls, bool valid_control_style, u64 observed_epoch) {
+void UpdateMetrics(VAddr controls, bool valid_control_style, u64 observed_epoch, u64 generation) {
+    if (!generation) return;
     const auto now = Clock::now();
     std::unique_lock lock(metrics_mutex, std::try_to_lock);
-    if (!lock || now - sampled_at < std::chrono::milliseconds(100)) return;
+    if (!lock || now - sampled_at < std::chrono::milliseconds(100) ||
+        journal_scope.Read().Observation() != generation) return;
     const auto produced_ms = MapBootMilliseconds();
     auto* memory = Core::Memory::Instance();
     if (!memory) return;
     Detail::CompanionControlReadiness::Actor ready_actor{};
     {
         Core::MemoryManager::GuestCopyScope guest_copy(memory);
-        metrics = SampleMetrics(controls, ready_actor);
+        auto next = SampleMetrics(controls, ready_actor);
         sampled_at = now;
-        if (!metrics.position_valid || now - map_sampled_at >= std::chrono::milliseconds(750)) {
+        if (!valid_control_style) ready_actor = {};
+        // Do not re-open a scope after title based on lingering Savedata/HUD globals alone.
+        if (!journal_scope.ObservePlayer(generation, static_cast<bool>(ready_actor))) return;
+        metrics = std::move(next);
+        const bool first_sample = metrics_generation != generation;
+        metrics_generation = generation;
+        if (first_sample || !metrics.position_valid ||
+            now - map_sampled_at >= std::chrono::milliseconds(750)) {
             scene_markers = SampleMapMarkers(metrics);
             map_sampled_at = now;
         }
     }
     {
         std::lock_guard ready_lock(readiness_mutex);
-        if (!valid_control_style) ready_actor = {};
         control_readiness.Observe(observed_epoch, produced_ms, ready_actor);
     }
-    if (journal_refresh_requested || now - journal_sampled_at >= std::chrono::seconds(1)) {
+    if (journal_generation != generation || journal_refresh_requested ||
+        now - journal_sampled_at >= std::chrono::seconds(1)) {
         auto objective = companion_active.load(std::memory_order_relaxed) ?
                              SampleMissionObjective(memory) : std::string{};
         Core::MemoryManager::GuestCopyScope guest_copy(memory);
         journal = SampleJournal(std::move(objective));
+        journal_generation = generation;
         journal_sampled_at = now;
         journal_refresh_requested = false;
     }
@@ -1652,6 +1665,7 @@ void UpdateMissionWaypoint() {
 
 void PS4_SYSV_ABI OnControls(u32, const Hooks::Registers* registers, u64) {
 #ifdef __ANDROID__
+    const u64 observed_generation = journal_scope.Read().Observation();
     const u64 observed_epoch = companion_active.load(std::memory_order_relaxed) ? [] {
         std::lock_guard lock(readiness_mutex);
         return control_readiness.BeginObservation();
@@ -1662,7 +1676,7 @@ void PS4_SYSV_ABI OnControls(u32, const Hooks::Registers* registers, u64) {
 #ifdef __ANDROID__
     if (companion_active.load(std::memory_order_relaxed)) {
         UpdateMetrics(registers->rdi, type < Input::GameFunctions::TypeCount && style <= 2,
-                      observed_epoch);
+                      observed_epoch, observed_generation);
         UpdateMissionWaypoint();
     }
     UpdateCompanionMap(registers->rdi);
@@ -1683,14 +1697,33 @@ void PS4_SYSV_ABI OnControls(u32, const Hooks::Registers* registers, u64) {
 #ifdef __ANDROID__
 Metrics ReadMetrics() {
     std::lock_guard lock(metrics_mutex);
-    if (Clock::now() - sampled_at > std::chrono::seconds(2)) return {};
+    if (!journal_scope.Read().Accepts(metrics_generation) ||
+        Clock::now() - sampled_at > std::chrono::seconds(2)) return {};
     return metrics;
 }
 
 Journal ReadJournal() {
     std::lock_guard lock(metrics_mutex);
-    return {journal.empty() ? "{}" : journal,
-            Clock::now() - journal_sampled_at <= std::chrono::seconds(3)};
+    const auto scope = journal_scope.Read();
+    if (!scope.Accepts(journal_generation) || journal.empty() || journal == "{}")
+        return {"{}", false, scope.generation};
+    return {journal, Clock::now() - journal_sampled_at <= std::chrono::seconds(3),
+            scope.generation};
+}
+
+u64 JournalGeneration() {
+    return journal_scope.Read().generation;
+}
+
+void SetCompanionTitleActive(bool active) {
+    using Phase = Detail::CompanionJournalScope::Phase;
+    if ((journal_scope.Read().phase == Phase::Title) == active) return;
+    std::scoped_lock lock(readiness_mutex, mission_waypoint_mutex);
+    if (!journal_scope.SetTitle(active) || !active) return;
+    // Cached samples are tagged with the old generation. Do not block title or re-enter
+    // metrics_mutex while a journal sampler may be calling back into guest code.
+    control_readiness.InvalidateControls();
+    mission_waypoints.Stop(); // Only unclaimed work is canceled; never undo a guest setter.
 }
 
 void SetCompanionHostForeground(bool active) {
@@ -1909,7 +1942,8 @@ int MapWaypointResult(u64 request) {
 u64 RequestMissionWaypoint(std::string mission, bool clear) {
     if (!IsMissionId(mission)) return 0;
     std::lock_guard lock(mission_waypoint_mutex);
-    if (!companion_active.load(std::memory_order_relaxed)) return 0;
+    if (!companion_active.load(std::memory_order_relaxed) ||
+        journal_scope.Read().phase != Detail::CompanionJournalScope::Phase::Gameplay) return 0;
     return mission_waypoints.Submit(std::move(mission), clear, Clock::now());
 }
 

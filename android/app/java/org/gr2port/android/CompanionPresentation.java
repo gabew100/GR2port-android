@@ -104,6 +104,7 @@ final class CompanionPresentation extends Presentation {
     private static native int nativeState();
     private static native String nativeMetrics();
     private static native String nativeJournal();
+    private static native long nativeJournalGeneration();
     private static native void nativeSetActive(boolean active);
     private static native byte[] nativeTalismanText();
     private static native byte[] nativeMissionText();
@@ -215,6 +216,7 @@ final class CompanionPresentation extends Presentation {
     private String journalPayload = "{}";
     private boolean journalLive;
     private int gameDataGeneration;
+    private long observedJournalGeneration;
     private CompanionUiState.MissionFilter missionFilter = CompanionUiState.MissionFilter.ALL;
     private String trackedMission = "";
     private long waypointRevision;
@@ -572,6 +574,7 @@ final class CompanionPresentation extends Presentation {
     }
 
     private void pollCompanionData(long now) {
+        refreshJournalGeneration();
         if (journalLoading || now < nextJournalSample) return;
         journalLoading = true;
         nextJournalSample = now + JOURNAL_INTERVAL_MS;
@@ -591,10 +594,60 @@ final class CompanionPresentation extends Presentation {
         if (live) loadPageAssets(now);
     }
 
+    private void refreshJournalGeneration() {
+        try {
+            observeJournalGeneration(nativeJournalGeneration());
+        } catch (UnsatisfiedLinkError ignored) { }
+    }
+
+    private void observeJournalGeneration(long generation) {
+        if (generation <= observedJournalGeneration) return;
+        boolean knownBoundary = observedJournalGeneration != 0;
+        observedJournalGeneration = generation;
+        if (!knownBoundary) return;
+        // An observed title entry retires previous guest information, but does not identify a
+        // save or prove a load finished. The user's navigation preferences remain independent.
+        gameDataGeneration++;
+        nextJournalSample = 0;
+        cancelMapObjective();
+        cancelMissionWaypointBeforeCommit();
+        missionWaypointRequest = 0;
+        missionWaypointMessage = "";
+        missionWaypointNoticeUntil = 0;
+        trackedMission = "";
+        waypointRevision = 0;
+        journal = new JSONObject();
+        journalPayload = "{}";
+        journalLive = false;
+        clearInventoryComparison(false);
+        validateUpgradeTargets(null);
+        inventorySelected = 0;
+        updateMetrics(null);
+        updateHeaderGems(); // The old visible value may have come from the journal, not metrics.
+        updateState();
+        if (tab == MISSIONS_TAB || tab == GEAR_TAB) renderLiveJournal();
+    }
+
     private void publishCompanionData(int generation, String journalResult, String metricsResult) {
         if (stopped) return;
         journalLoading = false;
+        refreshJournalGeneration();
         if (generation != gameDataGeneration) return;
+        if (journalResult != null && journalResult.length() >= 2 && journalResult.charAt(1) == ':') {
+            int split = journalResult.indexOf(':', 2);
+            if (split < 0) return;
+            try {
+                long sample = Long.parseLong(journalResult.substring(2, split));
+                if (sample == 0 || sample != observedJournalGeneration) return;
+            } catch (NumberFormatException invalid) {
+                return;
+            }
+            journalResult = journalResult.charAt(0) + journalResult.substring(split + 1);
+        } else if (observedJournalGeneration != 0) {
+            // Older unstamped samples are not authoritative once a native session is known.
+            if (journalResult == null) updateJournal(null);
+            return;
+        }
         if (gameState < 0 && journalResult != null && journalResult.startsWith("1"))
             journalResult = "0" + journalResult.substring(1);
         updateJournal(journalResult);

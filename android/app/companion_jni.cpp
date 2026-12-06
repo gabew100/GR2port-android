@@ -258,10 +258,16 @@ Java_org_gr2port_android_CompanionPresentation_nativeMetrics(JNIEnv* env, jclass
     return env->NewStringUTF(payload.c_str());
 }
 
+extern "C" JNIEXPORT jlong JNICALL
+Java_org_gr2port_android_CompanionPresentation_nativeJournalGeneration(JNIEnv*, jclass) {
+    return static_cast<jlong>(Gr2Port::PlayerControl::JournalGeneration());
+}
+
 extern "C" JNIEXPORT jstring JNICALL
 Java_org_gr2port_android_CompanionPresentation_nativeJournal(JNIEnv* env, jclass) {
     const auto journal = Gr2Port::PlayerControl::ReadJournal();
-    const std::string payload = (journal.live ? "1" : "0") + journal.data;
+    const auto payload = (journal.live ? "1:" : "0:") + std::to_string(journal.generation) +
+                         ":" + journal.data;
     return env->NewStringUTF(payload.c_str());
 }
 

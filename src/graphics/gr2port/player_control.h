@@ -48,9 +48,12 @@ Metrics ReadMetrics();
 struct Journal {
     std::string data;
     bool live = false;
+    u64 generation = 0; // Anonymous process-local title generation, not a save/slot identity.
 };
 
 Journal ReadJournal();
+u64 JournalGeneration();
+void SetCompanionTitleActive(bool active);
 enum class MapAction : u32 {
     None,
     Left,

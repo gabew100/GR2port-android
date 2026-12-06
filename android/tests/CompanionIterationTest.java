@@ -1141,6 +1141,32 @@ public class CompanionIterationTest {
         assertTrue(track.isEnabled());
     }
 
+    @Test public void titleBoundaryRetiresRecordedGearAndRejectsOldJournalCallbacks() throws Exception {
+        page(2);
+        set("gameState", 0);
+        call("observeJournalGeneration", new Class<?>[]{long.class}, 3L);
+        int before = (int) get("gameDataGeneration");
+        Class<?>[] publish = {int.class, String.class, String.class};
+        call("publishCompanionData", publish, before, "1:3:{\"gems\":17}", null);
+        assertEquals("17", text("gemsValue"));
+        assertTrue((boolean) get("journalLive"));
+        call("observeJournalGeneration", new Class<?>[]{long.class}, 4L);
+        assertFalse((boolean) get("journalLive"));
+        assertEquals("{}", get("journalPayload"));
+        assertNotEquals("17", text("gemsValue"));
+
+        int after = (int) get("gameDataGeneration");
+        call("publishCompanionData", publish, before, "1:3:{\"gems\":33}", null);
+        call("publishCompanionData", publish, after, "1:3:{\"gems\":37}", null);
+        assertFalse((boolean) get("journalLive"));
+        assertEquals("{}", get("journalPayload"));
+        call("publishCompanionData", publish, after, "1:4:{\"gems\":41}", null);
+        assertTrue((boolean) get("journalLive"));
+        assertEquals("41", text("gemsValue"));
+        call("publishCompanionData", publish, after, null, null);
+        assertFalse((boolean) get("journalLive"));
+    }
+
     @Test public void unknownAreaDoesNotReuseOldLocation() throws Exception {
         metrics("{\"area\":\"cc_a_root\",\"values\":[70,100,100,50,100,100]}");
         assertEquals("Auldnoir", text("areaStatus"));

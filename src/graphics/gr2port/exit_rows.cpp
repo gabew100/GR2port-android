@@ -796,6 +796,10 @@ u64 PS4_SYSV_ABI OnReadInput(u64 input) {
 }
 
 u64 PS4_SYSV_ABI OnUpdateTitle(u64 menu) {
+#ifdef __ANDROID__
+    // The guest title update is authoritative even when our optional menu row was never made.
+    PlayerControl::SetCompanionTitleActive(true);
+#endif
     Row& row = g_title;
     if (!row.made) {
         return Core::Recompiled::Call(g_update_title, menu);
@@ -853,7 +857,12 @@ u64 PS4_SYSV_ABI OnEndTitle(u64 menu) {
         g_title_badge_rise = 0.0f;
     }
     End(g_title);
-    return Core::Recompiled::Call(g_end_title, menu);
+    const u64 result = Core::Recompiled::Call(g_end_title, menu);
+#ifdef __ANDROID__
+    // Ending the title is not evidence that any save loaded. Wait for a fresh player sample.
+    PlayerControl::SetCompanionTitleActive(false);
+#endif
+    return result;
 }
 
 template <typename Function>
