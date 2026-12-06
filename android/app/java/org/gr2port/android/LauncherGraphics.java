@@ -31,6 +31,9 @@ import org.json.JSONObject;
 
 public final class LauncherGraphics extends DialogFragment {
     private static final String EDITS = "edits";
+    private static final String COMPANION_ONLY = "companion-only";
+    // Native row IDs and choice indices come from the current settings table, never the launcher.
+    private static final String COMPANION_LABEL = "Second Screen Companion";
     private static final int PICK_DRIVER = 1;
     private static DriverImport activeDriverImport;
     private final ArrayList<Button> buttons = new ArrayList<>();
@@ -44,6 +47,18 @@ public final class LauncherGraphics extends DialogFragment {
     private AlertDialog choiceDialog;
 
     private static native String readSettings(String path, String edits, boolean save);
+
+    static LauncherGraphics companion() {
+        LauncherGraphics dialog = new LauncherGraphics();
+        Bundle args = new Bundle();
+        args.putBoolean(COMPANION_ONLY, true);
+        dialog.setArguments(args);
+        return dialog;
+    }
+
+    private boolean companionOnly() {
+        return getArguments() != null && getArguments().getBoolean(COMPANION_ONLY);
+    }
 
     @Override
     public Dialog onCreateDialog(Bundle saved) {
@@ -70,7 +85,13 @@ public final class LauncherGraphics extends DialogFragment {
         list.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(list);
         content.addView(scroll, new LinearLayout.LayoutParams(-1, -2));
-        if (GpuDrivers.supportsCustomDrivers(activity)) {
+        if (companionOnly()) {
+            TextView hint = new TextView(activity);
+            hint.setText("Show the map and mission tracker on the AYN Thor's lower screen. "
+                    + "During play, tap the top screen with four fingers to toggle it.");
+            list.addView(hint);
+        }
+        if (!companionOnly() && GpuDrivers.supportsCustomDrivers(activity)) {
             driverButton = addSetting(list, this::showDriverChoices);
             driverStatus = new TextView(activity);
             driverStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -80,7 +101,8 @@ public final class LauncherGraphics extends DialogFragment {
         buttons.clear();
         rows = query(edits, false);
         if (rows == null) {
-            showError("Graphics settings could not be read.");
+            showError(companionOnly() ? "Companion setting unavailable."
+                    : "Graphics settings could not be read.");
         } else {
             for (int index = 0; index < rows.length(); ++index) {
                 final int position = index;
@@ -89,7 +111,7 @@ public final class LauncherGraphics extends DialogFragment {
             updateLabels();
         }
         return new AlertDialog.Builder(activity)
-                .setTitle("Graphics Settings")
+                .setTitle(companionOnly() ? "Companion" : "Graphics Settings")
                 .setView(content)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton("Save", null)
@@ -233,13 +255,26 @@ public final class LauncherGraphics extends DialogFragment {
 
     private JSONArray query(JSONArray changes, boolean save) {
         try {
-            System.loadLibrary("gr2port");
             File config = new File(getActivity().getFilesDir(), "GR2port/config.json");
-            String result = readSettings(config.getAbsolutePath(), changes.toString(), save);
-            return result == null ? null : new JSONArray(result);
+            String result = loadSettings(config.getAbsolutePath(), changes.toString(), save);
+            if (result == null) return null;
+            JSONArray all = new JSONArray(result);
+            if (!companionOnly()) return all;
+            for (int i = 0; i < all.length(); ++i) {
+                JSONObject row = all.optJSONObject(i);
+                if (row != null && COMPANION_LABEL.equals(row.optString("label"))) {
+                    return new JSONArray().put(row);
+                }
+            }
+            return null;
         } catch (JSONException | LinkageError error) {
             return null;
         }
+    }
+
+    private static String loadSettings(String path, String edits, boolean save) {
+        System.loadLibrary("gr2port");
+        return readSettings(path, edits, save);
     }
 
     private void showChoices(int position) {

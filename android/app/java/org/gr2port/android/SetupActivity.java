@@ -204,14 +204,13 @@ public final class SetupActivity extends Activity {
                 menuButton("System Language", false, this::showLanguage));
         addPair(content, menuButton("Button Prompts", false, this::showPrompts),
                 menuButton("Save Data", false, this::showSaves));
-        Button cheats = menuButton("Cheats", false, this::showCheats);
+        addPair(content, menuButton("Cheats", false, this::showCheats),
+                menuButton("Companion", false, this::showCompanion));
         ShortcutManager shortcuts = getSystemService(ShortcutManager.class);
         if (shortcuts != null && shortcuts.isRequestPinShortcutSupported()) {
             Button shortcut = menuButton("Add Play shortcut", false, () -> pinPlayShortcut(shortcuts));
             shortcut.setContentDescription("Add Play shortcut to home screen");
-            addPair(content, cheats, shortcut);
-        } else {
-            add(content, cheats, 8);
+            add(content, shortcut, 8);
         }
         View rule = new View(this);
         rule.setBackgroundColor(LINE);
@@ -255,7 +254,8 @@ public final class SetupActivity extends Activity {
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         addPair(content, menuButton("Graphics Settings", false, this::showGraphics),
                 menuButton("System Language", false, this::showLanguage));
-        button(content, "Save Data", 8, this::showSaves);
+        addPair(content, menuButton("Save Data", false, this::showSaves),
+                menuButton("Companion", false, this::showCompanion));
         baseButton.requestFocus();
     }
 
@@ -268,6 +268,12 @@ public final class SetupActivity extends Activity {
     private void showGraphics() {
         if (getFragmentManager().findFragmentByTag("graphics") == null) {
             new LauncherGraphics().show(getFragmentManager(), "graphics");
+        }
+    }
+
+    private void showCompanion() {
+        if (getFragmentManager().findFragmentByTag("graphics") == null) {
+            LauncherGraphics.companion().show(getFragmentManager(), "graphics");
         }
     }
 

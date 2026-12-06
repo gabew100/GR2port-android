@@ -31,3 +31,4 @@ ROBOLECTRIC_CLASSPATH=$(find "$build/classpath" -name '*.jar' | LC_ALL=C sort | 
 # Prevent test execution from implicitly downloading another SDK or switching versions.
 export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:-} -Drobolectric.offline=true -Drobolectric.dependency.dir=$build/android"
 bash run-companion-presentation-tests.sh
+bash run-companion-launcher-tests.sh
