@@ -6,6 +6,7 @@
 #include <cstddef>
 #ifdef __ANDROID__
 #include <string>
+#include "graphics/gr2port/companion_district_pinch_frame.h"
 #include "graphics/gr2port/companion_projected_markers.h"
 #endif
 
@@ -88,6 +89,11 @@ u32 CompanionMapDisplay();
 // Reads only host-owned geometry of the requested displayed district frame. nullopt is
 // unavailable/stale, not a verified empty list; duplicate IDs and truncation are explicit.
 std::optional<ProjectedMarkerSnapshot> ReadProjectedMapMarkers(u64 page, u64 view, u64 projection);
+// Value-only; query the image actually displayed. Unavailable for other map modes or zooms.
+// A future opt-in gesture consumer can turn on metadata capture before requesting a fresh frame.
+void SetDistrictPinchMetadataRequested(bool requested);
+std::optional<DisplayedDistrictPinchFrame> ReadDisplayedDistrictPinchFrame(
+    u64 page, u64 view, u64 projection);
 bool SendCompanionMapAction(MapAction action);
 // None means a hit-tested Quick Menu tap at (x,y); buttons use World/Menu/Back/Select.
 u64 RequestMapTransition(MapAction action, u64 page, u64 view, u64 projection, float x, float y);

@@ -222,6 +222,7 @@ u64 companion_map_page_generation = 0;
 u64 companion_map_view_generation = 0;
 u64 companion_map_projection_revision = 0;
 unsigned companion_map_surface = 0;
+std::atomic<bool> district_pinch_metadata_requested{false};
 constexpr size_t MaxMapMarkers = Detail::ProjectedMarkerSourceLimit;
 constexpr size_t MapProjectionHistory = 64;
 constexpr u64 MapProjectionMaxAgeMs = Detail::ProjectedMarkerMaxAgeMs;
@@ -230,6 +231,7 @@ struct MapProjection {
     std::mutex snapshot_mutex;
     Scene::CompanionMapFrameStamp stamp;
     unsigned surface = 0;
+    std::optional<DisplayedDistrictPinchFrame> district_pinch;
     std::array<VAddr, QuickMenuRows> selectable_quick_rows{};
     bool readable = false;
     bool all_geometry_finite = false;
@@ -279,9 +281,9 @@ using PausePageFactory = VAddr PS4_SYSV_ABI (*)(VAddr, s32);
 using MenuSoundRoutine = void PS4_SYSV_ABI (*)(float, u32, u64);
 MenuSoundRoutine play_menu_sound = nullptr;
 constexpr auto MapBrowseTime = std::chrono::seconds(5);
-constexpr float DistrictNormalZoom = 1.4f;
+constexpr float DistrictNormalZoom = Detail::DistrictExtensionMinZoom;
 constexpr float DistrictDefaultZoom = 3.90625f;
-constexpr float DistrictMaxZoom = 6.4f;
+constexpr float DistrictMaxZoom = Detail::DistrictExtensionMaxZoom;
 constexpr float MapViewportUnits = 20.0f;
 
 bool ReadGuestBytes(VAddr address, void* result, size_t size) {
@@ -433,12 +435,20 @@ bool ReadMapMarkerRange(VAddr page, VAddr& begin, VAddr& end) {
            (end - begin) % sizeof(VAddr) == 0;
 }
 
-void RememberMapProjection(VAddr page, Scene::CompanionMapFrameStamp stamp, unsigned surface) {
+Detail::MarkerFrame MarkerFrameFromStamp(const Scene::CompanionMapFrameStamp& stamp) {
+    return {stamp.page_generation, stamp.view_generation, stamp.projection_revision,
+            stamp.produced_at_ms,
+            (stamp.view_state & MapViewStateMask) == std::to_underlying(MapDisplay::DistrictReady)};
+}
+
+void RememberMapProjection(VAddr page, Scene::CompanionMapFrameStamp stamp, unsigned surface,
+                           u64 draw_session) {
     using namespace MenuKit;
     auto& projection = companion_map_projections[stamp.projection_revision % MapProjectionHistory];
     std::lock_guard lock(projection.snapshot_mutex);
     projection.stamp = stamp;
     projection.surface = surface;
+    projection.district_pinch.reset();
     projection.selectable_quick_rows.fill(0);
     if (projection.surface & 4) {
         const VAddr quick = Read<VAddr>(page + MapPageQuickMenu);
@@ -453,9 +463,17 @@ void RememberMapProjection(VAddr page, Scene::CompanionMapFrameStamp stamp, unsi
     projection.all_geometry_finite = true;
     if (!(stamp.view_state & std::to_underlying(MapDisplay::DistrictReady))) return;
     VAddr begin = 0, end = 0;
-    if (!ReadMapMarkerRange(page, begin, end)) return;
-    const float scale = Read<float>(page + DistrictScale) * Read<float>(page + MapPageZoom) /
-                        MapViewportUnits;
+    const bool readable_markers = ReadMapMarkerRange(page, begin, end);
+    if (!readable_markers && !draw_session) return;
+    const float district_scale = Read<float>(page + DistrictScale);
+    const float actual_zoom = Read<float>(page + MapPageZoom);
+    if (surface == 1 && draw_session) {
+        projection.district_pinch = Detail::CaptureDistrictPinchFrame(
+            MarkerFrameFromStamp(stamp), surface, draw_session, Read<MapPoint>(page + DistrictPan),
+            Read<MapPoint>(page + DistrictPanLimits), actual_zoom, district_scale);
+    }
+    if (!readable_markers) return;
+    const float scale = district_scale * actual_zoom / MapViewportUnits;
     if (!std::isfinite(scale) || scale <= 0) return;
     for (VAddr entry = begin; entry < end; entry += sizeof(VAddr)) {
         const VAddr marker = Read<VAddr>(entry);
@@ -496,12 +514,6 @@ bool ProjectionIsCurrent(const Scene::CompanionMapFrameStamp& displayed,
            displayed.view_generation == current.view_generation && displayed.produced_at_ms &&
            now_ms >= displayed.produced_at_ms &&
            now_ms - displayed.produced_at_ms < MapProjectionMaxAgeMs;
-}
-
-Detail::MarkerFrame MarkerFrameFromStamp(const Scene::CompanionMapFrameStamp& stamp) {
-    return {stamp.page_generation, stamp.view_generation, stamp.projection_revision,
-            stamp.produced_at_ms,
-            (stamp.view_state & MapViewStateMask) == std::to_underlying(MapDisplay::DistrictReady)};
 }
 
 MapAction HandleMapTap(VAddr page, VAddr hud, const MapTap& tap, int& result) {
@@ -918,6 +930,8 @@ void UpdateCompanionMap(VAddr controls) {
     }
     const VAddr taken = Game(ItemPoolTaken) + u64{pool} * sizeof(u32);
     const u32 first = Read<u32>(taken);
+    const u64 draw_session = district_pinch_metadata_requested.load(std::memory_order_relaxed)
+                                 ? CompanionInputEpoch(false) : 0;
     DrawCompanionMap(companion_map_page);
     const u64 item_range = u64{first} << 32 | Read<u32>(taken);
     Write(input, input_data);
@@ -941,7 +955,7 @@ void UpdateCompanionMap(VAddr controls) {
                          surface}, Clock::now());
     }
     ObserveObjectiveDraw(objective_select_id, stamp);
-    RememberMapProjection(companion_map_page, stamp, surface);
+    RememberMapProjection(companion_map_page, stamp, surface, draw_session);
     companion_map_display.store(display, std::memory_order_relaxed);
     companion_map_seen.store(now.time_since_epoch().count(), std::memory_order_relaxed);
 }
@@ -1783,6 +1797,28 @@ bool CompanionMapOpen() {
 
 u32 CompanionMapDisplay() {
     return companion_map_display.load(std::memory_order_relaxed);
+}
+
+void SetDistrictPinchMetadataRequested(bool requested) {
+    district_pinch_metadata_requested.store(requested, std::memory_order_relaxed);
+}
+
+std::optional<DisplayedDistrictPinchFrame> ReadDisplayedDistrictPinchFrame(
+    u64 page, u64 view, u64 projection) {
+    if (!page || !view || !projection ||
+        !district_pinch_metadata_requested.load(std::memory_order_relaxed)) return {};
+    std::optional<DisplayedDistrictPinchFrame> shown;
+    {
+        auto& slot = companion_map_projections[projection % MapProjectionHistory];
+        std::unique_lock lock(slot.snapshot_mutex, std::try_to_lock);
+        if (!lock || !slot.district_pinch) return {};
+        shown = slot.district_pinch;
+    }
+    const auto current = MarkerFrameFromStamp(CurrentCompanionMapFrameStamp());
+    if (!Detail::MatchesDistrictPinchFrame(*shown, current, page, view, projection,
+                                            CompanionInputEpoch(false), MapBootMilliseconds()))
+        return {};
+    return shown;
 }
 
 std::optional<ProjectedMarkerSnapshot> ReadProjectedMapMarkers(u64 page, u64 view, u64 projection) {
