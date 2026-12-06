@@ -654,6 +654,43 @@ Java_org_gr2port_android_CompanionPresentation_nativeCancelMapDrag(JNIEnv*, jcla
 }
 
 extern "C" JNIEXPORT jlong JNICALL
+Java_org_gr2port_android_CompanionPresentation_nativeRequestMapTransition(
+    JNIEnv*, jclass, jint action, jlong page, jlong view, jlong projection, jfloat x, jfloat y) {
+    auto map_action = MapAction::None;
+    switch (action) {
+    case -1:
+        if (!std::isfinite(x) || !std::isfinite(y)) return 0;
+        break;
+    case static_cast<int>(CompanionAction::MapWorld): map_action = MapAction::World; break;
+    case static_cast<int>(CompanionAction::MapMenu): map_action = MapAction::Menu; break;
+    case static_cast<int>(CompanionAction::MapBack): map_action = MapAction::Back; break;
+    case static_cast<int>(CompanionAction::MapSelect): map_action = MapAction::Select; break;
+    default: return 0;
+    }
+    if (page <= 0 || view <= 0 || projection <= 0 ||
+        !Gr2Port::PlayerControl::CompanionInputEpoch(false)) return 0;
+    return Gr2Port::PlayerControl::RequestMapTransition(map_action, page, view, projection, x, y);
+}
+
+extern "C" JNIEXPORT jlongArray JNICALL
+Java_org_gr2port_android_CompanionPresentation_nativeMapTransitionResult(JNIEnv* env, jclass,
+                                                                         jlong request) {
+    const auto reply = Gr2Port::PlayerControl::MapTransitionResult(request);
+    if (!reply.status) return nullptr;
+    const jlong fields[]{reply.status, static_cast<jlong>(reply.page), static_cast<jlong>(reply.view),
+                         static_cast<jlong>(reply.projection)};
+    const auto result = env->NewLongArray(4);
+    if (result) env->SetLongArrayRegion(result, 0, 4, fields);
+    return result;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_gr2port_android_CompanionPresentation_nativeCancelMapTransition(JNIEnv*, jclass,
+                                                                         jlong request) {
+    Gr2Port::PlayerControl::CancelMapTransition(request);
+}
+
+extern "C" JNIEXPORT jlong JNICALL
 Java_org_gr2port_android_CompanionPresentation_nativeRequestMapObjective(JNIEnv*, jclass, jlong page,
                                                                        jlong view) {
     return Gr2Port::PlayerControl::RequestMapObjective(page, view);

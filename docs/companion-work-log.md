@@ -40,6 +40,7 @@ An unchecked item may have verified partial work; complete it only when its orig
 | B08 | Partial | Opening the Camera requires a fresh, observed active-player control tick, with the pause menu closed. Backgrounding and teardown retire queued SDL input; the already-open Camera can still be put away without a player tick. Host tests cover lease age, actor changes and late observations; the view checks keep capture eligibility separate. | Verify actual title/loading/cutscene transitions on Thor and add independent renderable-picture and camera eligibility observations. |
 | C09 | Partial | `af591e77b`: fixed a 38 dp map target under overlapping cutout and system bar insets. Actual map/navigation bounds remain inside the safe rectangle with 48 dp map targets in new 320×360 dp API 33/35 tests. All 47 presentation tests passed. | Verify on Thor and extend text-expansion and non-Map checks. |
 | H06 | Hosted dependency retry | [Android build #97](https://github.com/gabew100/GR2port-android/actions/runs/47585318137) was rate limited by Maven Central before Robolectric ran. Hosted preflight now uses the Maven Central mirror and a cache keyed to pinned inputs. Checksums and workflow syntax verified; test gates remain enabled. | Verify cold hosted preflight and the exact-tip APK. |
+| B10 | Partial | Quick Menu touches and view buttons share a single native command token. The actual guest edge, resulting view generation and captured frame determine when input resumes. Regression checks cover duplicate touches, tap then drag, missing and same-view replies, and objective return from World. | Confirm native row effects and physical controller interactions on Thor; no-switch rows are not reported as successful transitions. |
 
 Latest verification: 70 logic checks, 38 Robolectric tests, two SQL trace-query
 tests and four native queue cases passed, plus Java/D8/aapt2, six ARM64 and
@@ -47,7 +48,7 @@ five Windows syntax checks. Device and full APK results are separate.
 This batch passed 74 logic checks, 44 Robolectric tests, 2 trace tests,
 6 native preview/receipt checks, the native waypoint mailbox suite and
 the Android and Windows compile checks. None is a physical-device result.
-Next: finish B10 Quick Menu transition ownership, then continue independent readiness and UI coverage.
+Next: separate rendering readiness from live controls, then extend inspector and view-state coverage.
 C08 localization audit identified game-language lookup and per-entry fallback
 as a separate first change, before translating the app's own control labels.
 

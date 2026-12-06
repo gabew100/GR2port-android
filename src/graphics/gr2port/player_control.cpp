@@ -19,6 +19,7 @@
 #include <nlohmann/json.hpp>
 #include "core/memory.h"
 #include "graphics/gr2port/companion_control_readiness.h"
+#include "graphics/gr2port/companion_map_transition.h"
 #include "graphics/gr2port/mission_waypoint_mailbox.h"
 #endif
 
@@ -123,6 +124,13 @@ struct MapTap {
     Clock::time_point expires{};
 };
 std::optional<MapTap> companion_tap;
+// Also protected by companion_drag_mutex: admitting one view transition immediately excludes
+// further taps, buttons and pan input. The normal pause-map controller path is separate.
+using MapTransition = Detail::MapTransitionMailbox<Clock>;
+MapTransition transition;
+MapAction transition_action = MapAction::None;
+MapPoint transition_point{};
+u64 transition_session{};
 u64 last_map_tap = 0;
 int map_tap_result = -1;
 std::mutex mission_waypoint_mutex;
@@ -209,6 +217,7 @@ Scene::CompanionMapFrameStamp companion_map_current_stamp{};
 u64 companion_map_page_generation = 0;
 u64 companion_map_view_generation = 0;
 u64 companion_map_projection_revision = 0;
+unsigned companion_map_surface = 0;
 constexpr size_t MaxMapMarkers = 512;
 constexpr size_t MapProjectionHistory = 64;
 constexpr u64 MapProjectionMaxAgeMs = 500;
@@ -226,6 +235,8 @@ struct ProjectedMapMarker {
 
 struct MapProjection {
     Scene::CompanionMapFrameStamp stamp;
+    unsigned surface = 0;
+    std::array<VAddr, QuickMenuRows> selectable_quick_rows{};
     bool readable = false;
     size_t count = 0;
     std::array<ProjectedMapMarker, MaxMapMarkers> markers;
@@ -249,12 +260,15 @@ void InvalidateCompanionMapStamp() {
     companion_map_current_stamp = {};
 }
 
-Scene::CompanionMapFrameStamp PublishCompanionMapStamp(u32 pool, u64 item_range, u32 display) {
+Scene::CompanionMapFrameStamp PublishCompanionMapStamp(u32 pool, u64 item_range, u32 display,
+                                                      unsigned surface) {
     std::lock_guard lock(companion_map_stamp_mutex);
-    if (companion_map_current_stamp.page_generation != companion_map_page_generation ||
+    if (companion_map_surface != surface ||
+        companion_map_current_stamp.page_generation != companion_map_page_generation ||
         (companion_map_current_stamp.view_state & MapViewStateMask) != (display & MapViewStateMask)) {
         ++companion_map_view_generation;
     }
+    companion_map_surface = surface;
     companion_map_current_stamp = {.page_generation = companion_map_page_generation,
                                    .view_generation = companion_map_view_generation,
                                    .produced_at_ms = MapBootMilliseconds(),
@@ -332,6 +346,7 @@ void DestroyCompanionMap() {
     std::lock_guard lock(companion_drag_mutex);
     companion_drag = {};
     companion_tap.reset();
+    transition.Cancel(transition.Current());
     if (map_tap_result == 0) map_tap_result = -1;
 }
 
@@ -361,6 +376,21 @@ bool MapMenuOpen(VAddr page) {
     const VAddr marker = Read<VAddr>(page + MapPageMarkerMenu);
     return (quick && Read<u32>(quick + MapQuickMenuState) > 1) ||
            (marker && (Read<u32>(marker + MapMarkerMenuFlags) & 1));
+}
+
+// Only accept a known stable native view. The two submenus need separate identities even
+// though both advertise MapDisplay::Menu to Android.
+unsigned MapSurface(VAddr page) {
+    using namespace MenuKit;
+    const bool world = (Read<u32>(page + MapPageFlags) & MapPageWorld) != 0;
+    const unsigned base = world ? 2 : 1;
+    const VAddr quick = Read<VAddr>(page + MapPageQuickMenu);
+    const VAddr marker = Read<VAddr>(page + MapPageMarkerMenu);
+    if (marker && (Read<u32>(marker + MapMarkerMenuFlags) & 1)) return base | 8;
+    const u32 quick_state = quick ? Read<u32>(quick + MapQuickMenuState) : 0;
+    if (quick_state == 2) return base | 4;
+    if (quick_state > 1) return 0;
+    return Read<u32>(page + MapPageState) == (world ? WorldMapActive : DistrictMapActive) ? base : 0;
 }
 
 bool SelectQuickMenuRow(VAddr quick, size_t selected) {
@@ -408,10 +438,20 @@ bool ReadMapMarkerRange(VAddr page, VAddr& begin, VAddr& end) {
            (end - begin) % sizeof(VAddr) == 0;
 }
 
-void RememberMapProjection(VAddr page, Scene::CompanionMapFrameStamp stamp) {
+void RememberMapProjection(VAddr page, Scene::CompanionMapFrameStamp stamp, unsigned surface) {
     using namespace MenuKit;
     auto& projection = companion_map_projections[stamp.projection_revision % MapProjectionHistory];
     projection.stamp = stamp;
+    projection.surface = surface;
+    projection.selectable_quick_rows.fill(0);
+    if (projection.surface & 4) {
+        const VAddr quick = Read<VAddr>(page + MapPageQuickMenu);
+        const VAddr entries = quick ? Read<VAddr>(quick + QuickMenuEntries) : 0;
+        for (size_t i = 0; entries && i < QuickMenuRows; ++i) {
+            const VAddr row = entries + i * QuickMenuRowSize;
+            if (Read<u8>(row + 0xd)) projection.selectable_quick_rows[i] = Read<VAddr>(row);
+        }
+    }
     projection.count = 0;
     projection.readable = false;
     if (!(stamp.view_state & std::to_underlying(MapDisplay::DistrictReady))) return;
@@ -481,17 +521,6 @@ MapAction HandleMapTap(VAddr page, VAddr hud, const MapTap& tap, int& result) {
                             (in_district ? std::to_underlying(MapDisplay::DistrictReady) : 0);
     if (actual_view != (projection.stamp.view_state & MapViewStateMask)) return MapAction::None;
 
-    const VAddr quick = Read<VAddr>(page + MapPageQuickMenu);
-    if (in_menu && quick && Read<u32>(quick + MapQuickMenuState) == 2) {
-        // Undo the scale applied to the v1.11 Quick Menu before testing its rows.
-        const float x = QuickMenuAnchor / 2 +
-                        (tap.position[0] - QuickMenuAnchor / 2) / QuickMenuScale;
-        const float y = tap.position[1] / QuickMenuScale;
-        if (x < -.30f || x > -.045f || y < -.073f || y >= .073f) return MapAction::None;
-        const size_t selected = static_cast<size_t>((y + .073f) / .0292f);
-        return SelectQuickMenuRow(quick, selected) ? MapAction::Select : MapAction::None;
-    }
-
     if (!in_district || !projection.readable) return MapAction::None;
     const auto nearest = FindDisplayedMapMarker(projection, tap.position, tap.radius);
     if (!nearest) {
@@ -556,6 +585,35 @@ MapInput CompanionMapInput(MapAction action) {
     return {};
 }
 
+// Called on the guest thread with the input lock held until the pressed edge has been written.
+MapAction PrepareMapTransition(VAddr page, unsigned& source_surface) {
+    using namespace MenuKit;
+    const auto source = transition.Source();
+    const auto& shown = companion_map_projections[source.projection % MapProjectionHistory];
+    const auto current = CurrentCompanionMapFrameStamp();
+    source_surface = MapSurface(page);
+    if (!source_surface ||
+        source.page != shown.stamp.page_generation || source.view != shown.stamp.view_generation ||
+        shown.surface != source_surface ||
+        !ProjectionIsCurrent(shown.stamp, current, source.projection, MapBootMilliseconds())) {
+        return MapAction::None;
+    }
+    if (transition_action != MapAction::None) return transition_action;
+    if (!(source_surface & 4) || !CompanionMapInput(MapAction::Select).held) return MapAction::None;
+
+    // Only the row drawn as eligible may be selected.
+    const auto row = Detail::QuickMenuHit(transition_point[0], transition_point[1],
+                                          QuickMenuAnchor, QuickMenuScale, QuickMenuRows);
+    const VAddr quick = Read<VAddr>(page + MapPageQuickMenu);
+    const VAddr entries = quick ? Read<VAddr>(quick + QuickMenuEntries) : 0;
+    if (!entries || !row || !shown.selectable_quick_rows[*row] ||
+        Read<VAddr>(entries + *row * QuickMenuRowSize) != shown.selectable_quick_rows[*row] ||
+        !SelectQuickMenuRow(quick, *row)) {
+        return MapAction::None;
+    }
+    return MapAction::Select;
+}
+
 MapAction AdvanceMapObjective(VAddr page, MapAction action, Clock::time_point now, u64& select_id) {
     using namespace MenuKit;
     std::lock_guard lock(objective_mutex);
@@ -613,14 +671,64 @@ void ObserveObjectiveDraw(u64 select_id, const Scene::CompanionMapFrameStamp& st
     }
 }
 
+u32 WriteMapInput(VAddr input, MapAction previous, MapAction action) {
+    using namespace MenuKit;
+    const MapInput control = CompanionMapInput(action);
+    const u32 old_buttons = CompanionMapInput(previous).held;
+    const u32 pressed = control.held & ~old_buttons;
+    Write(input + InputPressed, pressed);
+    Write(input + InputHeld, control.held);
+    Write(input + 0x10, old_buttons & ~control.held);
+    Write(input + InputRepeated, pressed);
+    Write(input + 0x98, control.triggers);
+    const auto [x, y] = control.stick;
+    Write(input + 0xe4, std::array{std::max(y, 0.0f), std::max(-y, 0.0f),
+                                  std::max(-x, 0.0f), std::max(x, 0.0f)});
+    Write(input + 0xf8, std::array{x, y, 0.0f, 0.0f});
+    Write<u8>(input + InputEnabled, 1);
+    return pressed;
+}
+
+// Called only when the previous input is released. Once this returns true the guest update will
+// consume the input object this tick. The row mutation and pressed edge are one irreversible
+// operation with respect to both the map-input lock (cancel) and foreground epoch (pause).
+bool DriveMapTransition(VAddr input, Clock::time_point now) {
+    std::lock_guard lock(companion_drag_mutex);
+    if (!transition.Pending(now)) return false;
+    if (!transition.Queued(now)) {
+        WriteMapInput(input, MapAction::None, MapAction::None);
+        return true;
+    }
+    if (!ApplyCompanionInput(transition_session, false, [](void* data) {
+            const VAddr slot = *static_cast<VAddr*>(data);
+            const auto edge_time = Clock::now();
+            unsigned surface = 0;
+            companion_held_action = transition.Queued(edge_time)
+                                        ? PrepareMapTransition(companion_map_page, surface)
+                                        : MapAction::None;
+            const u32 pressed = WriteMapInput(slot, MapAction::None, companion_held_action);
+            if (pressed) {
+                transition.Edge(surface, edge_time);
+                companion_press_until = edge_time + std::chrono::milliseconds(140);
+            } else {
+                transition.Reject();
+            }
+        }, &input)) {
+        transition.Cancel(transition.Current());
+        WriteMapInput(input, MapAction::None, MapAction::None);
+    }
+    return true;
+}
+
 u64 UpdateCompanionMapInput(VAddr input, MapAction tapped_action, Clock::time_point now) {
     u64 objective_select_id = 0;
     using namespace MenuKit;
     const MapAction previous = companion_held_action;
     if (previous == MapAction::None) {
+        if (DriveMapTransition(input, now)) return 0;
+        const VAddr page = companion_map_page;
         companion_held_action = tapped_action != MapAction::None ? tapped_action :
             companion_map_action.exchange(MapAction::None, std::memory_order_relaxed);
-        const VAddr page = companion_map_page;
         companion_held_action = AdvanceMapObjective(page, companion_held_action, now, objective_select_id);
         if (companion_held_action == MapAction::Center) {
             companion_follow_after = {};
@@ -643,20 +751,7 @@ u64 UpdateCompanionMapInput(VAddr input, MapAction tapped_action, Clock::time_po
     } else if (now >= companion_press_until) {
         companion_held_action = MapAction::None;
     }
-    const MapInput control = CompanionMapInput(companion_held_action);
-    const u32 old_buttons = CompanionMapInput(previous).held;
-    const u32 pressed = control.held & ~old_buttons;
-    Write(input + InputPressed, pressed);
-    Write(input + InputHeld, control.held);
-    Write(input + 0x10, old_buttons & ~control.held);
-    Write(input + InputRepeated, pressed);
-    Write(input + 0x98, control.triggers);
-    const auto [x, y] = control.stick;
-    Write(input + 0xe4, std::array{std::max(y, 0.0f), std::max(-y, 0.0f),
-                                  std::max(-x, 0.0f), std::max(x, 0.0f)});
-    Write(input + 0xf8, std::array{x, y, 0.0f, 0.0f});
-    Write<u8>(input + InputEnabled, 1);
-    return pressed ? objective_select_id : 0;
+    return WriteMapInput(input, previous, companion_held_action) ? objective_select_id : 0;
 }
 
 void UpdateCompanionMapView(VAddr page, VAddr controls, Clock::time_point now) {
@@ -832,9 +927,15 @@ void UpdateCompanionMap(VAddr controls) {
         (menu_open ? std::to_underlying(MapDisplay::Menu) : 0) |
         (district_ready ? std::to_underlying(MapDisplay::DistrictReady) : 0) |
         (district_ready && NavigationTarget().value_or(0) ? std::to_underlying(MapDisplay::Waypoint) : 0);
-    const auto stamp = PublishCompanionMapStamp(pool, item_range, display);
+    const unsigned surface = MapSurface(companion_map_page);
+    const auto stamp = PublishCompanionMapStamp(pool, item_range, display, surface);
+    {
+        std::lock_guard lock(companion_drag_mutex);
+        transition.Draw({stamp.page_generation, stamp.view_generation, stamp.projection_revision,
+                         surface}, Clock::now());
+    }
     ObserveObjectiveDraw(objective_select_id, stamp);
-    RememberMapProjection(companion_map_page, stamp);
+    RememberMapProjection(companion_map_page, stamp, surface);
     companion_map_display.store(display, std::memory_order_relaxed);
     companion_map_seen.store(now.time_since_epoch().count(), std::memory_order_relaxed);
 }
@@ -1632,6 +1733,7 @@ void SetCompanionMapRequested(bool requested) {
         std::lock_guard lock(companion_drag_mutex);
         companion_drag = {};
         companion_tap.reset();
+        transition.Cancel(transition.Current());
         if (map_tap_result == 0) map_tap_result = -1;
     }
 }
@@ -1677,15 +1779,63 @@ void CancelMapObjective(u64 id) {
 }
 
 bool SendCompanionMapAction(MapAction action) {
+    std::lock_guard lock(companion_drag_mutex);
+    if (transition.Pending(Clock::now())) return false;
     auto pending = MapAction::None;
     return CompanionMapOpen() && companion_map_action.compare_exchange_strong(
                                      pending, action, std::memory_order_relaxed);
 }
 
+u64 RequestMapTransition(MapAction action, u64 page, u64 view, u64 projection, float x, float y) {
+    if (action != MapAction::None && action != MapAction::Select && action != MapAction::Back &&
+        action != MapAction::Menu && action != MapAction::World) return 0;
+    if (action == MapAction::None &&
+        (!std::isfinite(x) || !std::isfinite(y) || std::abs(x) > .5f || std::abs(y) > .5f)) return 0;
+    std::lock_guard lock(companion_drag_mutex);
+    const auto stamp = CurrentCompanionMapFrameStamp();
+    const u64 session = CompanionInputEpoch(false);
+    if (!session || !page || page != stamp.page_generation || view != stamp.view_generation ||
+        !projection || projection > stamp.projection_revision ||
+        (action == MapAction::None && !(stamp.view_state & std::to_underlying(MapDisplay::Menu))) ||
+        companion_map_action.load(std::memory_order_relaxed) != MapAction::None || map_tap_result == 0) {
+        return 0;
+    }
+    const u64 id = transition.Begin({page, view, projection}, Clock::now());
+    if (id) {
+        transition_action = action;
+        transition_point = {x, y};
+        transition_session = session;
+        companion_drag = {};
+        InterruptMapObjective();
+    }
+    return id;
+}
+
+MapTransitionReply MapTransitionResult(u64 request) {
+    std::lock_guard lock(companion_drag_mutex);
+    if (!CompanionMapOpen() || CompanionInputEpoch(false) != transition_session) {
+        transition.Cancel(request);
+        return {};
+    }
+    const auto reply = transition.Result(request, Clock::now());
+    if (reply.frame.page) {
+        const auto current = CurrentCompanionMapFrameStamp();
+        if (reply.frame.page != current.page_generation || reply.frame.view != current.view_generation)
+            return {};
+    }
+    return {reply.status, reply.frame.page, reply.frame.view, reply.frame.projection};
+}
+
+void CancelMapTransition(u64 request) {
+    std::lock_guard lock(companion_drag_mutex);
+    transition.Cancel(request);
+}
+
 bool DragCompanionMap(float x, float y, bool active) {
     if (!std::isfinite(x) || !std::isfinite(y)) return false;
     std::lock_guard lock(companion_drag_mutex);
-    if (!CompanionMapOpen() || !companion_map_can_drag.load(std::memory_order_relaxed)) {
+    if (!CompanionMapOpen() || !companion_map_can_drag.load(std::memory_order_relaxed) ||
+        transition.Pending(Clock::now())) {
         if (!active) companion_drag = {};
         return false;
     }
@@ -1702,7 +1852,7 @@ void CancelCompanionMapDrag() {
 
 static u64 QueueMapTap(MapTap tap) {
     std::lock_guard lock(companion_drag_mutex);
-    if (!CompanionMapOpen()) return 0;
+    if (!CompanionMapOpen() || transition.Pending(Clock::now())) return 0;
     tap.id = ++last_map_tap;
     tap.expires = Clock::now() + std::chrono::seconds(3);
     companion_tap = tap;

@@ -82,6 +82,14 @@ void SetCompanionMapRequested(bool requested);
 bool CompanionMapOpen();
 u32 CompanionMapDisplay();
 bool SendCompanionMapAction(MapAction action);
+// None means a hit-tested Quick Menu tap at (x,y); buttons use World/Menu/Back/Select.
+u64 RequestMapTransition(MapAction action, u64 page, u64 view, u64 projection, float x, float y);
+struct MapTransitionReply {
+    int status = -2;
+    u64 page = 0, view = 0, projection = 0;
+};
+MapTransitionReply MapTransitionResult(u64 request);
+void CancelMapTransition(u64 request);
 bool DragCompanionMap(float x, float y, bool active);
 void CancelCompanionMapDrag();
 u64 TapCompanionMap(u64 projection_revision, float x, float y, float radius);

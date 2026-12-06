@@ -88,7 +88,6 @@ final class CompanionPresentation extends Presentation {
     private static final long MAP_TIMEOUT_MS = 3000;
     private static final long WORLD_MAP_IDLE_CAPTURE_MS = 80;
     private static final long MAP_INTERACTION_TAIL_MS = 240;
-    private static final long MAP_SWITCH_TIMEOUT_MS = 650;
     private static final long WAYPOINT_NOTICE_MS = 2000;
     private static final long JOURNAL_INTERVAL_MS = 250;
     private static final long CAMERA_INTERVAL_MS = 1000;
@@ -127,6 +126,11 @@ final class CompanionPresentation extends Presentation {
     private static native boolean nativeMapDrag(float x, float y, boolean active);
     private static native void nativeCancelMapDrag();
     private static native long nativeMapTap(long projection, float x, float y, float radius);
+    // The menu tap and explicit view buttons share one acknowledged native transaction.
+    private static native long nativeRequestMapTransition(int action, long page, long view,
+                                                           long projection, float x, float y);
+    private static native long[] nativeMapTransitionResult(long request);
+    private static native void nativeCancelMapTransition(long request);
     private static native long nativeRequestMapObjective(long page, long view);
     private static native long nativeMapObjectiveResult(long request);
     private static native void nativeCancelMapObjective(long request);
@@ -163,8 +167,9 @@ final class CompanionPresentation extends Presentation {
     private boolean nativeMapVisible, nativeMapLoading;
     private long nativeMapRequest, nativeMapRequestTime, nativeMapFrameTime;
     private long mapInteractionUntil;
-    private long mapTransitionUntil;
-    private int mapTransitionFrom;
+    private long mapTransitionRequest, mapTransitionDeadline;
+    private long mapTransitionPage, mapTransitionView, mapTransitionProjection, mapTransitionSettledAt;
+    private boolean mapTransitionSettled;
     private int nativeMapFrameMode, nativeMapRequestMode;
     private long nativeMapFramePage, nativeMapFrameView, nativeMapFrameProjection;
     private boolean mapInputReady;
@@ -424,6 +429,7 @@ final class CompanionPresentation extends Presentation {
     @Override protected void onStop() {
         stopped = true;
         cancelMapObjective();
+        cancelMapTransition();
         viewfinderStarted = false;
         updateViewfinderCommandAvailability();
         retireCameraPreviewRequest();
@@ -663,7 +669,7 @@ final class CompanionPresentation extends Presentation {
         clearMapWaypoint.setVisibility(canClearMapWaypoint() ? View.VISIBLE : View.GONE);
         clearMapWaypoint.setEnabled(mapWaypointRequest == 0);
         if (!hasFrame || !controls) {
-            setText(nativeMapStatus, mapTransitionUntil != 0 ? "Switching map view…" : hasFrame ? "Map paused" :
+            setText(nativeMapStatus, mapTransitionRequest != 0 ? "Switching map view…" : hasFrame ? "Map paused" :
                     gameState < 0 ? "Waiting for game data" : "Waiting for map frame");
             nativeMapStatus.setBackgroundColor(hasFrame ? 0x99111019 : INK);
             nativeMapStatus.setVisibility(View.VISIBLE);
@@ -697,16 +703,14 @@ final class CompanionPresentation extends Presentation {
     }
 
     private void updateMapInput(long now) {
-        if (mapWaypointNoticeCurrent && (mapTransitionUntil != 0 ||
+        if (mapWaypointNoticeCurrent && (mapTransitionRequest != 0 ||
                 !state(STATE_NATIVE_MAP) || !state(STATE_DISTRICT_READY))) {
             // Keep polling the request, but do not carry its banner to another view.
             mapWaypointNoticeCurrent = false;
             setMapNoticeText("");
         }
-        boolean transitionEnded = mapTransitionUntil != 0
-                && (now >= mapTransitionUntil || mapViewIdentity() != mapTransitionFrom);
-        if (transitionEnded) mapTransitionUntil = 0;
-        boolean ready = mapTransitionUntil == 0 && tab == MAP_TAB && nativeMapVisible && state(STATE_NATIVE_MAP) &&
+        boolean transitionEnded = settleMapTransition(now);
+        boolean ready = mapTransitionRequest == 0 && tab == MAP_TAB && nativeMapVisible && state(STATE_NATIVE_MAP) &&
                 CompanionUiState.freshFrame(nativeMapFrameTime, now, CompanionUiState.MAP_INPUT_MS) &&
                 nativeMapFrameMode == mapMode() && isMapFrameCurrent(nativeMapFramePage, nativeMapFrameView);
         if (ready == mapInputReady && !transitionEnded) return;
@@ -728,15 +732,61 @@ final class CompanionPresentation extends Presentation {
         if (nativeMapFramePage != 0) updateMapInput(now);
         if (!mapInputReady) return false;
         mapInteractionUntil = now + MAP_INTERACTION_TAIL_MS;
-        if (!nativeAction(action)) return false;
         if (state(STATE_COMPANION_MAP)
                 && (action == MAP_WORLD || action == MAP_MENU || action == MAP_BACK || action == MAP_SELECT)) {
-            // Fresh captures for the old view are still possible until the game handles the action.
-            mapTransitionFrom = mapViewIdentity();
-            mapTransitionUntil = now + MAP_SWITCH_TIMEOUT_MS;
-            updateMapInput(now);
+            return beginMapTransition(action, nativeMapFramePage, nativeMapFrameView,
+                    nativeMapFrameProjection, 0, 0, now);
         }
+        return nativeAction(action); // Ordinary pause-map navigation keeps its controller path.
+    }
+
+    private boolean beginMapTransition(int action, long page, long view, long projection,
+                                       float x, float y, long now) {
+        if (mapTransitionRequest != 0 || page == 0 || view == 0 || projection == 0) return false;
+        long request = nativeRequestMapTransition(action, page, view, projection, x, y);
+        if (request == 0) return false;
+        mapTransitionRequest = request;
+        mapTransitionDeadline = now + MAP_TIMEOUT_MS;
+        mapTransitionSettled = false;
+        // Do not show the old frame as interactive, even if it was just drawn.
+        retireMapPreviewRequest();
+        updateMapInput(now);
         return true;
+    }
+
+    private boolean settleMapTransition(long now) {
+        if (mapTransitionRequest == 0) return false;
+        if (!mapTransitionSettled) {
+            long[] result = nativeMapTransitionResult(mapTransitionRequest);
+            boolean hasReply = result != null && result.length == 4 && result[0] != 0;
+            if (!hasReply && now < mapTransitionDeadline) return false;
+            if (!hasReply) nativeCancelMapTransition(mapTransitionRequest);
+            mapTransitionPage = hasReply ? result[1] : 0;
+            mapTransitionView = hasReply ? result[2] : 0;
+            mapTransitionProjection = hasReply ? result[3] : 0;
+            mapTransitionSettledAt = now;
+            mapTransitionSettled = true;
+        }
+        if (nativeMapFrameMode != mapMode() ||
+                !CompanionUiState.freshFrame(nativeMapFrameTime, now, CompanionUiState.MAP_INPUT_MS) ||
+                !isMapFrameCurrent(nativeMapFramePage, nativeMapFrameView)) return false;
+        if (mapTransitionPage != 0 && mapTransitionView != 0 && mapTransitionProjection != 0
+                && isMapFrameCurrent(mapTransitionPage, mapTransitionView)) {
+            if (nativeMapFramePage != mapTransitionPage || nativeMapFrameView != mapTransitionView
+                    || nativeMapFrameProjection < mapTransitionProjection) return false;
+        } else if (nativeMapFrameTime <= mapTransitionSettledAt) {
+            // A failure without a usable stamp, or a second hardware-driven transition,
+            // requires a frame strictly newer than that reply, not the pre-command image.
+            return false;
+        }
+        mapTransitionRequest = 0;
+        return true;
+    }
+
+    private void cancelMapTransition() {
+        if (mapTransitionRequest != 0 && !mapTransitionSettled)
+            nativeCancelMapTransition(mapTransitionRequest);
+        mapTransitionRequest = 0;
     }
 
     private void noteMapInteraction() {
@@ -863,7 +913,7 @@ final class CompanionPresentation extends Presentation {
         nativeMapFrameTime = 0;
         nativeMapFramePage = nativeMapFrameView = nativeMapFrameProjection = 0;
         mapInteractionUntil = 0;
-        mapTransitionUntil = 0;
+        cancelMapTransition();
         mapInputReady = false;
         nativeMapView.clearFrame();
         nativeMapStatus.setVisibility(View.VISIBLE);
@@ -932,6 +982,7 @@ final class CompanionPresentation extends Presentation {
         // New views, touches and navigation transitions are not throttled.
         return state(STATE_MAP_WORLD) && nativeMapFrameMode == mode
                 && !nativeMapView.gestureActive && now >= mapInteractionUntil && objectiveUntil == 0
+                && mapTransitionRequest == 0
                 && CompanionUiState.freshFrame(nativeMapFrameTime, now, WORLD_MAP_IDLE_CAPTURE_MS);
     }
 
@@ -979,7 +1030,8 @@ final class CompanionPresentation extends Presentation {
         private final RectF frameBounds = new RectF();
         private final Matrix placement = new Matrix();
         private float lastX, lastY, scale = 1, croppedTop;
-        private long tapProjection;
+        private long tapPage, tapView, tapProjection;
+        private boolean tapWasQuickMenu;
         private boolean gestureActive, singleTouch, dragging, moved, cropHeader;
 
         NativeMapView() {
@@ -1095,7 +1147,10 @@ final class CompanionPresentation extends Presentation {
                 if (!insideVisibleFrame(event)) return false;
                 cancelMapObjective();
                 // Use what was under the player's finger before Kat or the map moved.
+                tapPage = nativeMapFramePage;
+                tapView = nativeMapFrameView;
                 tapProjection = nativeMapFrameProjection;
+                tapWasQuickMenu = state(STATE_MAP_MENU);
                 gestureActive = true;
             } else if (!gestureActive) {
                 // The frame may have recovered while fingers from the old gesture are still down.
@@ -1115,10 +1170,16 @@ final class CompanionPresentation extends Presentation {
                             insideVisibleFrame(event) &&
                             Math.hypot(event.getX() - lastX, event.getY() - lastY) < touchSlop) {
                         float width = frameBounds.width();
-                        long request = nativeMapTap(tapProjection, (event.getX() - frameBounds.centerX()) / width,
-                                (event.getY() - frameBounds.centerY()) / width, dp(23) / width);
-                        if (state(STATE_DISTRICT_READY)) startMapWaypoint(request, false);
-                        if (request != 0) performClick();
+                        float x = (event.getX() - frameBounds.centerX()) / width;
+                        float y = (event.getY() - frameBounds.centerY()) / width;
+                        if (tapWasQuickMenu && state(STATE_COMPANION_MAP) && state(STATE_MAP_MENU)) {
+                            if (beginMapTransition(-1, tapPage, tapView, tapProjection, x, y,
+                                    SystemClock.elapsedRealtime())) performClick();
+                        } else if (!tapWasQuickMenu && state(STATE_DISTRICT_READY)) {
+                            long request = nativeMapTap(tapProjection, x, y, dp(23) / width);
+                            startMapWaypoint(request, false);
+                            if (request != 0) performClick();
+                        }
                     }
                     gestureActive = false;
                     endDrag();
@@ -1971,6 +2032,7 @@ final class CompanionPresentation extends Presentation {
         activityForeground = foreground;
         if (!foreground) {
             cancelMapObjective();
+            cancelMapTransition();
             if (gameState >= 0) gameState &= ~STATE_LIVE_CONTROLS;
         }
         updateViewfinderCommandAvailability();

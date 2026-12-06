@@ -259,6 +259,24 @@ public class CompanionIterationTest {
         static long canceledMissionWaypoint;
         static final java.util.List<String> missionWaypointActions = new java.util.ArrayList<>();
         static long mapPage, mapView, tappedProjection;
+        static long transitionId, cancelledTransition;
+        static long[] transitionReply;
+
+        @Implementation protected static long nativeRequestMapTransition(int action, long page,
+                long view, long projection, float x, float y) {
+            if (page != mapPage || view != mapView || projection == 0) return 0;
+            actions.add(action);
+            return ++transitionId;
+        }
+        @Implementation protected static long[] nativeMapTransitionResult(long id) {
+            if (id != transitionId) return null;
+            long[] reply = transitionReply;
+            transitionReply = null;
+            return reply;
+        }
+        @Implementation protected static void nativeCancelMapTransition(long id) {
+            cancelledTransition = id;
+        }
         static boolean dragAccepted = true;
         static final java.util.List<Integer> actions = new java.util.ArrayList<>();
         @Implementation protected static boolean nativeAction(int action) {
@@ -391,13 +409,17 @@ public class CompanionIterationTest {
     public void waypointNoticeDoesNotCarryOverToAnotherMapView() throws Exception {
         int district = 32 | 64 | 2048 | 4096;
         int world = 32 | 64 | 256 | 4096;
-        openMap(district, 100L);
+        prepareTransitionFrame(30L, 31L, 32L);
+        openMap(district, android.os.SystemClock.elapsedRealtime());
         assertEquals(View.VISIBLE, ((View) get("clearMapWaypoint")).getVisibility());
         call("startMapWaypoint", new Class<?>[]{long.class, boolean.class}, 42L, false);
         assertEquals(View.VISIBLE, ((View) get("waypointConfirmation")).getVisibility());
         assertTrue(((Button) get("worldMapButton")).performClick());
         assertEquals(View.GONE, ((View) get("waypointConfirmation")).getVisibility());
 
+        set("nativeMapFrameView", CancelDragRecorder.mapView = 33L);
+        set("nativeMapFrameProjection", 34L);
+        CancelDragRecorder.transitionReply = new long[]{1L, 30L, 33L, 34L};
         openMap(world, 140L);
         assertEquals(View.GONE, ((View) get("clearMapWaypoint")).getVisibility());
         CancelDragRecorder.waypointResult = 1;
@@ -431,6 +453,7 @@ public class CompanionIterationTest {
         int menuOverWorld = world | 1024;
         int district = 32 | 64 | 2048;
         CancelDragRecorder.actions.clear();
+        CancelDragRecorder.transitionReply = null;
         CancelDragRecorder.objectiveResult = 0;
         set("nativeMapFramePage", CancelDragRecorder.mapPage = 4L);
         set("nativeMapFrameView", CancelDragRecorder.mapView = 8L);
@@ -443,16 +466,22 @@ public class CompanionIterationTest {
         assertFalse((boolean) get("mapInputReady"));
         assertEquals("Switching map view…", text("nativeMapStatus"));
 
+        set("nativeMapFrameView", CancelDragRecorder.mapView = 9L);
+        set("nativeMapFrameProjection", 33L);
+        CancelDragRecorder.transitionReply = new long[]{1L, 4L, 9L, 33L};
         openMap(world, 140L);
         call("pollMapObjective", new Class<?>[]{long.class}, 150L);
         assertEquals(java.util.List.of(17, 17), CancelDragRecorder.actions);
         assertFalse((boolean) get("mapInputReady"));
 
+        set("nativeMapFrameView", CancelDragRecorder.mapView = 10L);
+        set("nativeMapFrameProjection", 34L);
+        CancelDragRecorder.transitionReply = new long[]{1L, 4L, 10L, 34L};
         openMap(district, 180L);
         call("pollMapObjective", new Class<?>[]{long.class}, 190L);
         assertEquals(java.util.List.of(17, 17), CancelDragRecorder.actions);
         assertEquals(4L, CancelDragRecorder.requestedObjectivePage);
-        assertEquals(8L, CancelDragRecorder.requestedObjectiveView);
+        assertEquals(10L, CancelDragRecorder.requestedObjectiveView);
         assertEquals(51L, get("objectiveRequest"));
         openMap(32 | 64 | 1024, 210L, false); // Guest opened its own objective quick menu.
         call("pollMapObjective", new Class<?>[]{long.class}, 219L);
@@ -517,33 +546,69 @@ public class CompanionIterationTest {
         assertEquals(0L, get("objectiveRequest"));
     }
 
-    @Test
-    @Config(shadows = CancelDragRecorder.class)
-    public void acceptedViewSwitchImmediatelyDisablesTheOldMap() throws Exception {
-        int district = 32 | 64 | 2048;
-        int world = 32 | 64 | 256;
-        openMap(district, 100L);
-        assertTrue(((Button) get("worldMapButton")).performClick());
-        assertFalse((boolean) get("mapInputReady"));
-        assertEquals("Switching map view…", text("nativeMapStatus"));
-
-        set("mapTransitionUntil", 750L); // Deterministic clock for the presentation test.
-        openMap(district, 130L, false);
-        assertFalse(((Button) get("zoomInButton")).isEnabled());
-        openMap(world, 160L);
-        assertTrue(((Button) get("zoomInButton")).isEnabled());
+    private void prepareTransitionFrame(long page, long view, long projection) throws Exception {
+        CancelDragRecorder.actions.clear();
+        CancelDragRecorder.transitionReply = null;
+        set("nativeMapFramePage", CancelDragRecorder.mapPage = page);
+        set("nativeMapFrameView", CancelDragRecorder.mapView = view);
+        set("nativeMapFrameProjection", projection);
     }
 
     @Test
     @Config(shadows = CancelDragRecorder.class)
-    public void mapControlsRecoverIfTheGameDoesNotCompleteTheSwitch() throws Exception {
+    public void acceptedViewSwitchWaitsForNativeAckAndMatchingProjection() throws Exception {
         int district = 32 | 64 | 2048;
-        openMap(district, 100L);
+        int world = 32 | 64 | 256;
+        prepareTransitionFrame(61L, 62L, 63L);
+        openMap(district, android.os.SystemClock.elapsedRealtime());
         assertTrue(((Button) get("worldMapButton")).performClick());
-        set("mapTransitionUntil", 750L);
-        openMap(district, 650L, false);
-        call("updateMapInput", new Class<?>[]{long.class}, 750L);
+        assertFalse((boolean) get("mapInputReady"));
+        assertEquals("Switching map view…", text("nativeMapStatus"));
+        openMap(district, 130L, false);
+
+        set("nativeMapFrameView", CancelDragRecorder.mapView = 65L);
+        set("nativeMapFrameProjection", 66L);
+        openMap(world, 140L, false); // Matching bits alone must not unlock.
+        CancelDragRecorder.transitionReply = new long[]{1L, 61L, 65L, 67L};
+        openMap(world, 150L, false);
+        set("nativeMapFrameProjection", 67L);
+        openMap(world, 160L);
         assertTrue(((Button) get("zoomInButton")).isEnabled());
+        assertEquals(java.util.List.of(19), CancelDragRecorder.actions);
+    }
+
+    @Test
+    @Config(shadows = CancelDragRecorder.class)
+    public void menuTapRejectsSecondTapAndDragUntilRealSameViewReply() throws Exception {
+        int menu = 32 | 64 | 1024;
+        prepareTransitionFrame(61L, 62L, 63L);
+        ImageView map = openMap(menu, android.os.SystemClock.elapsedRealtime(), false);
+        assertTrue((boolean) get("mapInputReady"));
+        assertTrue(touch(map, MotionEvent.ACTION_DOWN, 85, 95));
+        assertTrue(touch(map, MotionEvent.ACTION_UP, 85, 95));
+        assertEquals(java.util.List.of(-1), CancelDragRecorder.actions);
+        assertFalse(touch(map, MotionEvent.ACTION_DOWN, 85, 95));
+        assertFalse(touch(map, MotionEvent.ACTION_MOVE, 140, 95));
+        openMap(menu, 140L, false);
+        CancelDragRecorder.transitionReply = new long[]{-4L, 61L, 62L, 64L};
+        openMap(menu, 150L, false);
+        set("nativeMapFrameProjection", 64L);
+        openMap(menu, 160L, false);
+        assertTrue((boolean) get("mapInputReady"));
+        assertEquals(0L, get("mapTransitionRequest"));
+    }
+
+    @Test
+    @Config(shadows = CancelDragRecorder.class)
+    public void mapSwitchWithoutUsableStampMustDiscardTheOldFrame() throws Exception {
+        int district = 32 | 64 | 2048;
+        prepareTransitionFrame(61L, 62L, 63L);
+        openMap(district, 100L);
+        assertTrue((boolean) call("mapAction", new Class<?>[]{int.class, long.class}, 19, 110L));
+        CancelDragRecorder.transitionReply = new long[]{-1L, 0L, 0L, 0L};
+        openMap(district, 120L, false); // Frame was drawn before the failure was observed.
+        set("nativeMapFrameProjection", 64L);
+        openMap(district, 130L);
         assertEquals(View.GONE, ((View) get("nativeMapStatus")).getVisibility());
     }
 
