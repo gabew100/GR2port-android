@@ -103,7 +103,7 @@ body:
     attributes:
       label: Logs, screenshots, or video
       description: |
-        Attach screenshots or recordings if helpful. For crashes, attach an Android logcat capture if possible (adb logcat -d > gr2port-log.txt).
-        Review logs for personal information before uploading.
+        For crashes or freezes, reopen the launcher and use Saves & Logs → Share Game Log.
+        Attach gr2port-diagnostics.zip here. Attach screenshots or recordings if helpful.
     validations:
       required: false

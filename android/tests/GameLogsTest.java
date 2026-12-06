@@ -4,9 +4,15 @@
 package org.gr2port.android;
 
 import java.io.IOException;
+import java.io.StringWriter;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+import java.util.zip.ZipFile;
 
 public final class GameLogsTest {
     public static void main(String[] args) throws Exception {
@@ -71,10 +77,19 @@ public final class GameLogsTest {
         check(Files.readString(previous).equals(source), "the original failing session was archived");
 
         Path shareDir = root.resolve("public-share");
-        Path snapshot = GameLogs.publicSnapshot(previous, shareDir);
-        String report = Files.readString(snapshot);
-        check(snapshot.getFileName().toString().matches("gr2port-public-log-[0-9]+\\.txt"),
-                "public snapshots use their own filename namespace");
+        Files.writeString(latest, catcher + "GR2port catcher: settings {\"upscaler\":\"off\"}\n");
+        Path bundle = publicBundle(root, shareDir);
+        Map<String, String> entries = readBundle(bundle);
+        check(bundle.getFileName().toString().matches("gr2port-diagnostics-[0-9]+\\.zip"),
+                "public bundles use their own filename namespace");
+        check(entries.keySet().equals(Set.of("device.txt", "latest-game-log.txt", "previous-game-log.txt")),
+                "the bundle contains only device details and both public reports");
+        check(entries.get("device.txt").equals("Device: Test Phone\nAndroid: 13 (API 33)\n"
+                + "GR2port build: 0.2.0-test (42)\n"), "the bundle includes device and app details");
+        String latestReport = entries.get("latest-game-log.txt");
+        check(latestReport.contains("upscaler: off") && !latestReport.contains("Vulkan device loss"),
+                "the restarted session is labeled separately from the crash");
+        String report = entries.get("previous-game-log.txt");
         for (String expected : new String[] {"GPU: Mali-G615 MC6", "Vulkan: 1.3.246",
                 "Driver version: 0x1234", "Driver: ArmProprietary", "upscaler: gsr2",
                 "shadow_quality: medium", "frame_generation: true", "GPU frame stalled: 460 ms",
@@ -97,15 +112,20 @@ public final class GameLogsTest {
         Files.writeString(latest, "");
         GameLogs.keepPrevious(root);
         check(Files.readString(previous).equals(source), "an empty run preserves the original archived log");
+        check(readBundle(publicBundle(root, shareDir)).keySet().equals(Set.of("device.txt", "previous-game-log.txt")),
+                "an empty latest log still allows the previous report to be shared");
         Files.writeString(latest, "next session\n");
         GameLogs.keepPrevious(root);
         check(Files.readString(previous).equals("next session\n"), "the latest session replaces the archive");
-        check(Files.readString(snapshot).equals(report), "the shared report stays independent of the archive");
+        check(readBundle(bundle).equals(entries), "the shared ZIP stays independent of subsequent sessions");
+        Files.delete(previous);
+        check(readBundle(publicBundle(root, shareDir)).keySet().equals(Set.of("device.txt", "latest-game-log.txt")),
+                "the first session can be shared before a previous log exists");
 
         Files.writeString(latest, "[Render.Vulkan] <Info> (custom thread) device.cpp:457 Create: "
                 + "GR2port: renderer device Adreno (TM) 740 (queue family 0), checkpoints false, "
                 + "fault information false, dynamic blend true, driver /private/driver\n");
-        String rendererReport = Files.readString(GameLogs.publicSnapshot(latest, shareDir));
+        String rendererReport = render(latest);
         check(rendererReport.contains("GPU: Adreno (TM) 740"), "renderer GPU works without Crash Catcher");
         check(!rendererReport.contains("private/driver"), "renderer driver string is not copied");
 
@@ -117,7 +137,7 @@ public final class GameLogsTest {
                 + "GR2port: renderer device Mali-G615 MC2 (queue family 0), checkpoints false, "
                 + "fault information true, dynamic blend false, driver Mali-G615 MC2 "
                 + "v1.r44p1-01eac0.private-build-id\n");
-        String startupReport = Files.readString(GameLogs.publicSnapshot(latest, shareDir));
+        String startupReport = render(latest);
         for (String expected : new String[] {"GPU: Mali-G615 MC2", "Driver: ArmProprietary",
                 "Driver release: r44p1", "upscaler: gsr2", "render_size: 720p (480p internal)",
                 "shadow_distance: 50", "gpu_crash_catcher: false"}) {
@@ -130,7 +150,7 @@ public final class GameLogsTest {
                 + "GR2port: renderer device Turnip Adreno (TM) 740 (queue family 0), checkpoints false, "
                 + "fault information false, dynamic blend true, driver turnip Mesa driver "
                 + "Mesa 26.2.5 (git-private-build-id)\n");
-        String mesaReport = Files.readString(GameLogs.publicSnapshot(latest, shareDir));
+        String mesaReport = render(latest);
         check(mesaReport.contains("GPU: Turnip Adreno (TM) 740")
                 && mesaReport.contains("Driver: MesaTurnip") && mesaReport.contains("Driver release: 26.2.5"),
                 "Turnip exports its GPU name and Mesa release");
@@ -138,26 +158,53 @@ public final class GameLogsTest {
 
         Files.writeString(latest, "raw-only secret\n" + "a".repeat(25_000) + "\n");
         Files.write(latest, new byte[] {(byte) 0xc3}, StandardOpenOption.APPEND);
-        String emptyReport = Files.readString(GameLogs.publicSnapshot(latest, shareDir));
+        String emptyReport = render(latest);
         check(emptyReport.contains("No recognized public diagnostics"), "empty allowlist has a safe fallback");
         check(!emptyReport.contains("raw-only") && !emptyReport.contains("\uFFFD"),
                 "oversized and invalid text is not copied");
 
         Files.writeString(latest, failure + (warning + "GR2port catcher: [0.000 s] "
                 + "the GPU has not finished a frame for 20 ms. private data\n").repeat(110));
-        String boundedReport = Files.readString(GameLogs.publicSnapshot(latest, shareDir));
+        String boundedReport = render(latest);
         check(boundedReport.contains("Vulkan device loss recorded: yes"), "device-loss summary survives event clipping");
         check(boundedReport.lines().filter(s -> s.startsWith("GPU frame stalled: ")).count() == 96L,
                 "event list is bounded");
 
+        Files.delete(latest);
+        Path failedShare = Files.createDirectory(root.resolve("failed-share"));
         try {
-            GameLogs.publicSnapshot(root.resolve("missing.txt"), root.resolve("failed-share"));
-            throw new AssertionError("missing source unexpectedly shared");
+            publicBundle(root, failedShare);
+            throw new AssertionError("a ZIP was created without any logs");
         } catch (IOException expected) {
-            try (var paths = Files.list(root.resolve("failed-share"))) {
-                check(paths.findAny().isEmpty(), "failed exports leave no partial snapshot");
+            try (var paths = Files.list(failedShare)) {
+                check(paths.findAny().isEmpty(), "failed exports leave no partial ZIP");
             }
         }
+    }
+
+    private static Path publicBundle(Path files, Path shareDir) throws IOException {
+        return GameLogs.publicBundle(files, shareDir, "Test Phone", "13 (API 33)", "0.2.0-test (42)");
+    }
+
+    private static Map<String, String> readBundle(Path bundle) throws IOException {
+        Map<String, String> entries = new LinkedHashMap<>();
+        try (ZipFile zip = new ZipFile(bundle.toFile())) {
+            var allEntries = zip.entries();
+            while (allEntries.hasMoreElements()) {
+                var entry = allEntries.nextElement();
+                try (var input = zip.getInputStream(entry)) {
+                    entries.put(entry.getName(), new String(input.readAllBytes(), StandardCharsets.UTF_8));
+                }
+            }
+            check(entries.size() == zip.size(), "ZIP entry names are unique");
+        }
+        return entries;
+    }
+
+    private static String render(Path log) throws IOException {
+        StringWriter output = new StringWriter();
+        PublicGameLog.write(log, output);
+        return output.toString();
     }
 
     private static void check(boolean condition, String message) {

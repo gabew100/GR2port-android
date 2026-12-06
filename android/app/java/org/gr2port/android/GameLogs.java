@@ -3,11 +3,14 @@
 
 package org.gr2port.android;
 
-import java.io.BufferedWriter;
 import java.io.IOException;
+import java.io.StringWriter;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 final class GameLogs {
     private GameLogs() {}
@@ -40,15 +43,42 @@ final class GameLogs {
         }
     }
 
-    static synchronized Path publicSnapshot(Path log, Path directory) throws IOException {
+    static synchronized Path publicBundle(Path files, Path directory, String device,
+                                          String androidVersion, String appBuild) throws IOException {
+        Path latest = path(files, false);
+        Path previous = path(files, true);
+        boolean hasLatest = available(latest);
+        boolean hasPrevious = available(previous);
+        if (!hasLatest && !hasPrevious) throw new IOException("No game logs are available");
+
         Files.createDirectories(directory);
-        Path copy = Files.createTempFile(directory, "gr2port-public-log-", ".txt");
-        try (BufferedWriter output = Files.newBufferedWriter(copy)) {
-            PublicGameLog.write(log, output);
-            return copy;
+        Path bundle = Files.createTempFile(directory, "gr2port-diagnostics-", ".zip");
+        try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(bundle))) {
+            writeEntry(zip, "device.txt", "Device: " + singleLine(device) + "\n"
+                    + "Android: " + singleLine(androidVersion) + "\n"
+                    + "GR2port build: " + singleLine(appBuild) + "\n");
+            if (hasLatest) writeReport(zip, "latest-game-log.txt", latest);
+            if (hasPrevious) writeReport(zip, "previous-game-log.txt", previous);
         } catch (IOException error) {
-            Files.deleteIfExists(copy);
+            Files.deleteIfExists(bundle);
             throw error;
         }
+        return bundle;
+    }
+
+    private static String singleLine(String value) {
+        return value.replaceAll("[\\p{Cc}\\p{Zl}\\p{Zp}]", " ").strip();
+    }
+
+    private static void writeReport(ZipOutputStream zip, String name, Path log) throws IOException {
+        StringWriter report = new StringWriter();
+        PublicGameLog.write(log, report);
+        writeEntry(zip, name, report.toString());
+    }
+
+    private static void writeEntry(ZipOutputStream zip, String name, String content) throws IOException {
+        zip.putNextEntry(new ZipEntry(name));
+        zip.write(content.getBytes(StandardCharsets.UTF_8));
+        zip.closeEntry();
     }
 }

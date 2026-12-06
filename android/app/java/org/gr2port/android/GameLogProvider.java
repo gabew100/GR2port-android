@@ -6,24 +6,26 @@ package org.gr2port.android;
 import android.content.ContentProvider;
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
+import android.os.Build;
 import android.os.ParcelFileDescriptor;
 import android.provider.OpenableColumns;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
-import java.nio.file.Path;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 public final class GameLogProvider extends ContentProvider {
     private static final String AUTHORITY = "org.gr2port.android.game-logs";
-    private static final String MIME_TYPE = "text/plain";
-    private static final Pattern SNAPSHOT_NAME = Pattern.compile("gr2port-public-log-[0-9]+\\.txt");
+    static final String MIME_TYPE = "application/zip";
+    private static final Pattern SNAPSHOT_NAME = Pattern.compile("gr2port-diagnostics-[0-9]+\\.zip");
 
-    static Uri snapshot(Context context, Path log) throws IOException {
+    static Uri snapshot(Context context) throws IOException {
         File directory = directory(context);
         File[] files = directory.listFiles();
         if (files != null) {
@@ -32,9 +34,18 @@ public final class GameLogProvider extends ContentProvider {
                 if (file.lastModified() < expired) file.delete();
             }
         }
-        Path copy = GameLogs.publicSnapshot(log, directory.toPath());
+        String build = "unknown";
+        try {
+            PackageInfo info = context.getPackageManager().getPackageInfo(context.getPackageName(),
+                    PackageManager.PackageInfoFlags.of(0));
+            build = info.versionName + " (" + info.getLongVersionCode() + ")";
+        } catch (PackageManager.NameNotFoundException ignored) {
+        }
+        File copy = GameLogs.publicBundle(context.getFilesDir().toPath(), directory.toPath(),
+                Build.MODEL, Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")",
+                build).toFile();
         return new Uri.Builder().scheme("content").authority(AUTHORITY)
-                .appendPath(copy.getFileName().toString()).build();
+                .appendPath(copy.getName()).build();
     }
 
     private static File directory(Context context) {
@@ -65,7 +76,7 @@ public final class GameLogProvider extends ContentProvider {
             for (int i = 0; i < columns.length; i++) {
                 switch (columns[i]) {
                 case OpenableColumns.DISPLAY_NAME:
-                    row[i] = "gr2port-public-log.txt";
+                    row[i] = "gr2port-diagnostics.zip";
                     break;
                 case OpenableColumns.SIZE:
                     row[i] = file.length();

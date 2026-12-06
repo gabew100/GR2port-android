@@ -272,35 +272,7 @@ public final class SetupActivity extends Activity {
         baseButton.requestFocus();
     }
 
-    private void showGameLogs() {
-        Path files = getFilesDir().toPath();
-        Path latest = GameLogs.path(files, false);
-        Path previous = GameLogs.path(files, true);
-        AlertDialog.Builder dialog = new AlertDialog.Builder(this)
-                .setTitle("Share Public Game Log");
-        boolean hasLatest = GameLogs.available(latest);
-        boolean hasPrevious = GameLogs.available(previous);
-        if (!hasLatest && !hasPrevious) {
-            dialog.setMessage("No game log yet. Launch the game to create one.")
-                    .setPositiveButton("OK", null).show();
-            return;
-        }
-        List<Path> logs = hasLatest && hasPrevious ? List.of(latest, previous)
-                : List.of(hasLatest ? latest : previous);
-        String[] titles = logs.stream()
-                .map(log -> log.equals(latest) ? "Latest game log" : "Previous game log")
-                .toArray(String[]::new);
-        String[] descriptions = logs.stream()
-                .map(log -> log.equals(latest)
-                        ? "After a crash or freeze, before pressing Play again."
-                        : "If you pressed Play once after the crash or freeze.")
-                .toArray(String[]::new);
-        dialog.setAdapter(dialogChoices(titles, descriptions, 1),
-                        (view, index) -> shareGameLog(logs.get(index)))
-                .setNegativeButton("Cancel", null).show();
-    }
-
-    private ArrayAdapter<String> dialogChoices(String[] titles, String[] descriptions, int dividerBefore) {
+    private ArrayAdapter<String> dialogChoices(String[] titles, int dividerBefore) {
         return new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, titles) {
             @Override
             public View getView(int position, View convertView, ViewGroup parent) {
@@ -323,34 +295,32 @@ public final class SetupActivity extends Activity {
                 title.setTextSize(16);
                 title.setTextColor(PAPER);
                 row.addView(title);
-                if (descriptions != null) {
-                    title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-                    TextView detail = new TextView(SetupActivity.this);
-                    detail.setText(descriptions[position]);
-                    detail.setTextSize(14);
-                    detail.setTextColor(MUTED);
-                    LinearLayout.LayoutParams detailParams = new LinearLayout.LayoutParams(-1, -2);
-                    detailParams.topMargin = dp(4);
-                    row.addView(detail, detailParams);
-                }
                 item.addView(row, new LinearLayout.LayoutParams(-1, -2));
                 return item;
             }
         };
     }
 
-    private void shareGameLog(Path log) {
+    private void shareGameLog() {
+        Path files = getFilesDir().toPath();
+        if (!GameLogs.available(GameLogs.path(files, false))
+                && !GameLogs.available(GameLogs.path(files, true))) {
+            new AlertDialog.Builder(this).setTitle("Share Game Log")
+                    .setMessage("No game log yet. Launch the game to create one.")
+                    .setPositiveButton("OK", null).show();
+            return;
+        }
         LOG_WORKER.execute(() -> {
             try {
-                Uri uri = GameLogProvider.snapshot(getApplicationContext(), log);
+                Uri uri = GameLogProvider.snapshot(getApplicationContext());
                 MAIN.post(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                    Intent send = new Intent(Intent.ACTION_SEND).setType(GameLogProvider.MIME_TYPE)
                             .putExtra(Intent.EXTRA_STREAM, uri)
                             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    send.setClipData(ClipData.newUri(getContentResolver(), "GR2port public game log", uri));
+                    send.setClipData(ClipData.newUri(getContentResolver(), "GR2port diagnostics", uri));
                     try {
-                        startActivity(Intent.createChooser(send, "Share Public Game Log"));
+                        startActivity(Intent.createChooser(send, "Share Diagnostics ZIP"));
                     } catch (ActivityNotFoundException error) {
                         Toast.makeText(this, "No app can share this file.", Toast.LENGTH_LONG).show();
                     }
@@ -587,12 +557,12 @@ public final class SetupActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle("Saves & Logs")
                 .setAdapter(dialogChoices(new String[] {"Export Saves", "Import Save ZIP", "Export Previous Saves",
-                        "Share Game Log"}, null, 3), (dialog, which) -> {
+                        "Share Game Log"}, 3), (dialog, which) -> {
                     switch (which) {
                         case 0: pickSave(EXPORT_SAVES); break;
                         case 1: pickSave(IMPORT_SAVES); break;
                         case 2: pickSave(EXPORT_PREVIOUS); break;
-                        case 3: showGameLogs(); break;
+                        case 3: shareGameLog(); break;
                     }
                 })
                 .setNegativeButton("Close", null).show();
