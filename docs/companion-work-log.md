@@ -123,7 +123,7 @@ continue verified marker actions, controls, and camera workflow.
 - [ ] D01: Marker inspector
 - [ ] D02: Follow Kat and Browse
 - [ ] D03: Marker legend and filters
-- [ ] D04: Readable persistent waypoint
+- [ ] D04: Readable persistent waypoint. Clear now binds to the District frame actually on screen and cannot erase a replacement waypoint; exact marker naming/selection and Thor verification remain open.
 - [ ] D05: Finger-anchored zoom
 - [ ] D06: Direct World district selection
 - [ ] D07: Favourite places

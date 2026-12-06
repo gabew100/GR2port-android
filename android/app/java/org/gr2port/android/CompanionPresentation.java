@@ -139,7 +139,7 @@ final class CompanionPresentation extends Presentation {
     private static native long nativeRequestMapObjective(long page, long view);
     private static native long nativeMapObjectiveResult(long request);
     private static native void nativeCancelMapObjective(long request);
-    private static native long nativeClearMapWaypoint();
+    private static native long nativeClearMapWaypoint(long page, long view, long projection);
     private static native int nativeMapWaypointResult(long request);
     private static native long nativeRequestMissionWaypoint(String mission, boolean clear);
     private static native String nativeMissionWaypointResult(long request);
@@ -759,10 +759,7 @@ final class CompanionPresentation extends Presentation {
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         noticeSpace.setMargins(dp(10), 0, dp(10), dp(42));
         picture.addView(waypointConfirmation, noticeSpace);
-        clearMapWaypoint = button(controlsAcross ? "Clear" : "Clear waypoint", () -> {
-            if (canClearMapWaypoint() && mapWaypointRequest == 0)
-                startMapWaypoint(nativeClearMapWaypoint(), true);
-        });
+        clearMapWaypoint = button(controlsAcross ? "Clear" : "Clear waypoint", this::clearDisplayedMapWaypoint);
         clearMapWaypoint.setContentDescription("Clear waypoint");
         if (controlsAcross) {
             // Keep Clear in the same row so it cannot overlap the zoom controls.
@@ -1142,6 +1139,17 @@ final class CompanionPresentation extends Presentation {
 
     private boolean canClearMapWaypoint() {
         return mapInputReady && state(STATE_DISTRICT_READY) && state(STATE_ACTIVE_WAYPOINT);
+    }
+
+    private void clearDisplayedMapWaypoint() {
+        updateMapInput(SystemClock.elapsedRealtime());
+        if (!canClearMapWaypoint() || mapWaypointRequest != 0) return;
+        if (nativeMapFramePage == 0 || nativeMapFrameView == 0 || nativeMapFrameProjection == 0) {
+            startMapWaypoint(0, true);
+            return;
+        }
+        startMapWaypoint(nativeClearMapWaypoint(nativeMapFramePage, nativeMapFrameView,
+                nativeMapFrameProjection), true);
     }
 
     private void startMapWaypoint(long request, boolean clear) {

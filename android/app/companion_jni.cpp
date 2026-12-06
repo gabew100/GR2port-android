@@ -711,8 +711,10 @@ Java_org_gr2port_android_CompanionPresentation_nativeCancelMapObjective(JNIEnv*,
 }
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_org_gr2port_android_CompanionPresentation_nativeClearMapWaypoint(JNIEnv*, jclass) {
-    return static_cast<jlong>(Gr2Port::PlayerControl::ClearCompanionMapWaypoint());
+Java_org_gr2port_android_CompanionPresentation_nativeClearMapWaypoint(
+    JNIEnv*, jclass, jlong page, jlong view, jlong projection) {
+    if (page <= 0 || view <= 0 || projection <= 0) return 0;
+    return static_cast<jlong>(Gr2Port::PlayerControl::ClearCompanionMapWaypoint(page, view, projection));
 }
 
 extern "C" JNIEXPORT jint JNICALL

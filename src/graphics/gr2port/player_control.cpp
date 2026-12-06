@@ -24,6 +24,7 @@
 #include "graphics/gr2port/companion_available_missions.h"
 #include "graphics/gr2port/companion_control_readiness.h"
 #include "graphics/gr2port/companion_journal_scope.h"
+#include "graphics/gr2port/companion_map_clear.h"
 #include "graphics/gr2port/companion_waypoint_registry.h"
 #include "graphics/gr2port/companion_map_transition.h"
 #include "graphics/gr2port/mission_waypoint_mailbox.h"
@@ -126,7 +127,7 @@ using MapPoint = std::array<float, 2>;
 struct MapTap {
     MapPoint position{};
     float radius = 0;
-    bool clear = false;
+    std::optional<Detail::MapClearSource> clear;
     u64 projection_revision = 0;
     u64 id = 0;
     Clock::time_point expires{};
@@ -212,6 +213,8 @@ constexpr u32 EmptyMarkerKey = 0x811c9dc5;
 constexpr VAddr HudManager = 0x1eed9e0;
 constexpr u64 HudNavigationTarget = 0x278;
 constexpr u64 SceneObjectKey = 0x98;
+static_assert(Detail::MapClearTargetTracker::EmptyKey == EmptyMarkerKey);
+Detail::MapClearTargetTracker map_clear_targets; // controls hook only
 constexpr u64 MapMarkerProjectedPosition = 0x30;
 constexpr u64 MapMarkerPosition = 0x50;
 constexpr u64 MapMarkerReady = 0x78;
@@ -235,6 +238,7 @@ struct MapProjection {
     std::mutex snapshot_mutex;
     Scene::CompanionMapFrameStamp stamp;
     unsigned surface = 0;
+    Detail::MapClearSource clear_source{};
     std::optional<DisplayedDistrictPinchFrame> district_pinch;
     std::array<VAddr, QuickMenuRows> selectable_quick_rows{};
     bool readable = false;
@@ -317,6 +321,7 @@ constexpr VAddr HudMap = 0x1eedf78;
 constexpr VAddr PlayerActor = 0x1f30190;
 
 VAddr ReadHudState();
+VAddr FindKeyNode(VAddr head, u32 key);
 
 std::optional<VAddr> NavigationTarget() {
     const VAddr state = ReadHudState();
@@ -325,7 +330,19 @@ std::optional<VAddr> NavigationTarget() {
     return std::nullopt;
 }
 
+std::optional<Detail::MapClearTargetTracker::Identity> ReadMapClearTarget() {
+    const VAddr state = ReadHudState();
+    VAddr target = 0;
+    u32 key = 0;
+    if (!state || state > UINT64_MAX - HudNavigationTarget ||
+        !ReadGuest(state + HudNavigationTarget, target) || !target ||
+        target > UINT64_MAX - SceneObjectKey || !ReadGuest(target + SceneObjectKey, key) ||
+        !key || key == EmptyMarkerKey) return {};
+    return Detail::MapClearTargetTracker::Identity{state, target, key};
+}
+
 void DestroyCompanionMap() {
+    map_clear_targets.Observe({});
     companion_map_seen.store(0, std::memory_order_relaxed);
     InvalidateCompanionMapStamp();
     companion_map_display.store(0, std::memory_order_relaxed);
@@ -446,12 +463,13 @@ Detail::MarkerFrame MarkerFrameFromStamp(const Scene::CompanionMapFrameStamp& st
 }
 
 void RememberMapProjection(VAddr page, Scene::CompanionMapFrameStamp stamp, unsigned surface,
-                           u64 draw_session) {
+                           u64 draw_session, Detail::MapClearSource clear_source) {
     using namespace MenuKit;
     auto& projection = companion_map_projections[stamp.projection_revision % MapProjectionHistory];
     std::lock_guard lock(projection.snapshot_mutex);
     projection.stamp = stamp;
     projection.surface = surface;
+    projection.clear_source = clear_source;
     projection.district_pinch.reset();
     projection.selectable_quick_rows.fill(0);
     if (projection.surface & 4) {
@@ -528,12 +546,6 @@ MapAction HandleMapTap(VAddr page, VAddr hud, const MapTap& tap, int& result) {
     const bool in_menu = MapMenuOpen(page);
     const bool in_district = !world && !in_menu &&
                              Read<u32>(page + MapPageState) == DistrictMapActive;
-    if (tap.clear) {
-        if (in_district && SetMapWaypoint(hud, EmptyMarkerKey) && NavigationTarget() == VAddr{0})
-            result = 1;
-        return MapAction::None;
-    }
-
     const auto& projection = companion_map_projections[tap.projection_revision % MapProjectionHistory];
     if (!ProjectionIsCurrent(projection.stamp, CurrentCompanionMapFrameStamp(),
                              tap.projection_revision, MapBootMilliseconds()))
@@ -542,6 +554,28 @@ MapAction HandleMapTap(VAddr page, VAddr hud, const MapTap& tap, int& result) {
                             (in_menu ? std::to_underlying(MapDisplay::Menu) : 0) |
                             (in_district ? std::to_underlying(MapDisplay::DistrictReady) : 0);
     if (actual_view != (projection.stamp.view_state & MapViewStateMask)) return MapAction::None;
+
+    if (tap.clear) {
+        if (!in_district || projection.surface != 1 || MapSurface(page) != 1 ||
+            projection.clear_source.target != tap.clear->target ||
+            projection.clear_source.session != tap.clear->session) return MapAction::None;
+        // Check the HUD's registered key (same registry used by SelectedMission). The object
+        // itself must also still match: a different object can reuse the very same marker key.
+        const bool cleared = Detail::ApplyVerifiedMapClear(
+            map_clear_targets, tap.clear->target, ReadMapClearTarget,
+            [&](u32 key) {
+                VAddr head = 0;
+                return ReadGuest(hud + 0x28, head) && head && FindKeyNode(head, key);
+            },
+            [&](u64 token) {
+                return Detail::AcceptsMapClear(*tap.clear, MarkerFrameFromStamp(projection.stamp),
+                                               MarkerFrameFromStamp(CurrentCompanionMapFrameStamp()),
+                                               CompanionInputEpoch(false), token, MapBootMilliseconds());
+            },
+            [&] { return SetMapWaypoint(hud, EmptyMarkerKey) && NavigationTarget() == VAddr{0}; });
+        if (cleared) result = 1;
+        return MapAction::None;
+    }
 
     if (!in_district || !projection.readable) return MapAction::None;
     const auto nearest = FindDisplayedMapMarker(projection, tap.position, tap.radius);
@@ -934,8 +968,11 @@ void UpdateCompanionMap(VAddr controls) {
     }
     const VAddr taken = Game(ItemPoolTaken) + u64{pool} * sizeof(u32);
     const u32 first = Read<u32>(taken);
-    const u64 draw_session = district_pinch_metadata_requested.load(std::memory_order_relaxed)
-                                 ? CompanionInputEpoch(false) : 0;
+    const bool capture_pinch = district_pinch_metadata_requested.load(std::memory_order_relaxed);
+    const u64 draw_session =
+        (capture_pinch || state == DistrictMapActive) ? CompanionInputEpoch(false) : 0;
+    const u64 before_target = map_clear_targets.Observe(state == DistrictMapActive && draw_session
+                                                            ? ReadMapClearTarget() : std::nullopt);
     DrawCompanionMap(companion_map_page);
     const u64 item_range = u64{first} << 32 | Read<u32>(taken);
     Write(input, input_data);
@@ -945,13 +982,17 @@ void UpdateCompanionMap(VAddr controls) {
     const VAddr player = Read<VAddr>(companion_map_page + MapPagePlayerMarker);
     const bool following = district_ready && player && Read<u8>(player + MapMarkerReady) &&
                            now >= companion_follow_after;
+    const unsigned surface = MapSurface(companion_map_page);
+    // A draw can run guest code. Don't attach its successor's identity to the outgoing image.
+    const u64 after_target = map_clear_targets.Observe(before_target && district_ready && surface == 1
+                                                           ? ReadMapClearTarget() : std::nullopt);
+    const u64 target = Detail::StableMapDrawTarget(before_target, after_target);
     const u32 display =
         (world ? std::to_underlying(MapDisplay::World) : 0) |
         (following ? std::to_underlying(MapDisplay::Following) : 0) |
         (menu_open ? std::to_underlying(MapDisplay::Menu) : 0) |
         (district_ready ? std::to_underlying(MapDisplay::DistrictReady) : 0) |
-        (district_ready && NavigationTarget().value_or(0) ? std::to_underlying(MapDisplay::Waypoint) : 0);
-    const unsigned surface = MapSurface(companion_map_page);
+        (target ? std::to_underlying(MapDisplay::Waypoint) : 0);
     const auto stamp = PublishCompanionMapStamp(pool, item_range, display, surface);
     {
         std::lock_guard lock(companion_drag_mutex);
@@ -959,7 +1000,9 @@ void UpdateCompanionMap(VAddr controls) {
                          surface}, Clock::now());
     }
     ObserveObjectiveDraw(objective_select_id, stamp);
-    RememberMapProjection(companion_map_page, stamp, surface, draw_session);
+    RememberMapProjection(companion_map_page, stamp, surface, capture_pinch ? draw_session : 0,
+                          {stamp.page_generation, stamp.view_generation, stamp.projection_revision,
+                           draw_session, target});
     companion_map_display.store(display, std::memory_order_relaxed);
     companion_map_seen.store(now.time_since_epoch().count(), std::memory_order_relaxed);
 }
@@ -2013,8 +2056,21 @@ u64 TapCompanionMap(u64 projection_revision, float x, float y, float radius) {
                         .projection_revision = projection_revision});
 }
 
-u64 ClearCompanionMapWaypoint() {
-    return QueueMapTap({.clear = true});
+u64 ClearCompanionMapWaypoint(u64 page, u64 view, u64 projection) {
+    if (!page || !view || !projection) return 0;
+    Detail::MapClearSource source;
+    Detail::MarkerFrame shown;
+    {
+        auto& slot = companion_map_projections[projection % MapProjectionHistory];
+        std::unique_lock lock(slot.snapshot_mutex, std::try_to_lock);
+        if (!lock || slot.surface != 1) return 0;
+        source = slot.clear_source;
+        shown = MarkerFrameFromStamp(slot.stamp);
+    }
+    if (source.page != page || source.view != view || source.projection != projection ||
+        !Detail::AcceptsMapClear(source, shown, MarkerFrameFromStamp(CurrentCompanionMapFrameStamp()),
+                                CompanionInputEpoch(false), source.target, MapBootMilliseconds())) return 0;
+    return QueueMapTap({.clear = source, .projection_revision = projection});
 }
 
 int MapWaypointResult(u64 request) {

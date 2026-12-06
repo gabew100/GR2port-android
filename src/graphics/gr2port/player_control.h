@@ -106,7 +106,8 @@ void CancelMapTransition(u64 request);
 bool DragCompanionMap(float x, float y, bool active);
 void CancelCompanionMapDrag();
 u64 TapCompanionMap(u64 projection_revision, float x, float y, float radius);
-u64 ClearCompanionMapWaypoint();
+// Clear only the waypoint actually displayed in this District frame, never its replacement.
+u64 ClearCompanionMapWaypoint(u64 page, u64 view, u64 projection);
 int MapWaypointResult(u64 request);
 u64 RequestMapObjective(u64 page, u64 view);
 // 0 = pending, positive = first resulting district projection, negative = non-success.

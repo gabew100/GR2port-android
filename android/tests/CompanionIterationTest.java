@@ -290,6 +290,13 @@ public class CompanionIterationTest {
         static long canceledMissionWaypoint;
         static final java.util.List<String> missionWaypointActions = new java.util.ArrayList<>();
         static long mapPage, mapView, tappedProjection;
+        static long clearPage, clearView, clearProjection;
+        @Implementation protected static long nativeClearMapWaypoint(long page, long view, long projection) {
+            clearPage = page;
+            clearView = view;
+            clearProjection = projection;
+            return 79L;
+        }
         static long transitionId, cancelledTransition;
         static long[] transitionReply;
 
@@ -461,6 +468,20 @@ public class CompanionIterationTest {
         assertEquals(View.GONE, ((View) get("waypointConfirmation")).getVisibility());
         openMap(district, 180L);
         assertEquals(View.GONE, ((View) get("waypointConfirmation")).getVisibility());
+    }
+
+    @Test
+    @Config(shadows = CancelDragRecorder.class)
+    public void clearWaypointBindsTheFrameThatIsActuallyDisplayed() throws Exception {
+        prepareTransitionFrame(11L, 12L, 13L);
+        openMap(32 | 64 | 2048 | 4096, android.os.SystemClock.elapsedRealtime());
+        View clear = (View) get("clearMapWaypoint");
+        assertTrue(clear.isEnabled());
+        assertTrue(clear.performClick());
+        assertEquals(11L, CancelDragRecorder.clearPage);
+        assertEquals(12L, CancelDragRecorder.clearView);
+        assertEquals(13L, CancelDragRecorder.clearProjection);
+        assertEquals(79L, get("mapWaypointRequest"));
     }
 
     @Test
