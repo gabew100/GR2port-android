@@ -185,13 +185,16 @@ final class CompanionPresentation extends Presentation {
     private long reviewGeneration;
     private LinearLayout photoShelf, photoStrip, cameraActions;
     private Button backToLive, reviewLatest;
-    private Button galleryButton, olderPhotos, newerPhotos;
+    private Button galleryButton, galleryFilter, olderPhotos, newerPhotos, favoriteToggle;
     private LinearLayout galleryPager;
-    private TextView photoShelfTitle, galleryStatus;
-    private boolean galleryOpen, galleryUnavailable, galleryLoading;
+    private TextView photoShelfTitle, galleryStatus, favoriteStatus;
+    private boolean galleryOpen, galleryUnavailable, galleryLoading, favoritesOnly;
     private int galleryPage;
     private long galleryGeneration;
     private java.util.concurrent.Future<?> galleryRead;
+    private java.util.concurrent.Future<?> favoriteRead;
+    private CompanionPhotoCatalog.FavoriteState reviewFavorite;
+    private boolean favoriteWriting, reviewPixelsConfirmed;
     private final ArrayList<String> galleryReceipts = new ArrayList<>();
     private TextView cameraCaption;
     private Button cameraButton, hideButton, rollButton, captureButton, framingButton;
@@ -604,6 +607,7 @@ final class CompanionPresentation extends Presentation {
         frameWorker.shutdownNow();
         CompanionPhotoCatalog.cancelRead(galleryRead);
         galleryRead = null;
+        retireReviewFavorite();
         photoWorker.shutdownNow();
         super.onStop();
     }
@@ -3288,9 +3292,17 @@ final class CompanionPresentation extends Presentation {
         backToLive = button("Back to live view", this::returnToLiveCamera);
         append(body, backToLive, 6);
         backToLive.setVisibility(View.GONE);
+        favoriteToggle = button("Add to favorites", this::setReviewedFavorite);
+        append(body, favoriteToggle, 5);
+        favoriteToggle.setVisibility(View.GONE);
+        favoriteStatus = label("", 13, MUTED);
+        favoriteStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        favoriteStatus.setVisibility(View.GONE);
+        append(body, favoriteStatus, 3);
         galleryButton = button("Saved gallery", () -> {
             if (photoStrip == null || tab != CAMERA_TAB || stopped) return;
             galleryOpen = !galleryOpen;
+            favoritesOnly = false;
             galleryPage = 0;
             ++galleryGeneration;
             CompanionPhotoCatalog.cancelRead(galleryRead);
@@ -3303,6 +3315,13 @@ final class CompanionPresentation extends Presentation {
         photoShelf = column();
         photoShelfTitle = heading("Session photos", 18);
         photoShelf.addView(photoShelfTitle);
+        galleryFilter = button("Show favorites", () -> {
+            if (!galleryOpen || stopped || tab != CAMERA_TAB) return;
+            favoritesOnly = !favoritesOnly;
+            galleryPage = 0;
+            loadPhotoGallery();
+        });
+        append(photoShelf, galleryFilter, 5);
         galleryStatus = label("", 13, MUTED);
         galleryStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         photoShelf.addView(galleryStatus);
@@ -3408,7 +3427,7 @@ final class CompanionPresentation extends Presentation {
         if (scheduled == null)
             setText(screenshotStatus, "PNG saved, but the gallery is busy and couldn't record it.");
         if (tab == CAMERA_TAB && photoStrip != null) {
-            if (galleryOpen) loadPhotoGallery();
+            if (galleryOpen && !favoritesOnly) loadPhotoGallery();
             else rebuildPhotoStrip();
         }
     }
@@ -3416,6 +3435,7 @@ final class CompanionPresentation extends Presentation {
     private void loadPhotoGallery() {
         CompanionPhotoCatalog.cancelRead(galleryRead);
         long generation = ++galleryGeneration;
+        boolean filter = favoritesOnly;
         galleryLoading = true;
         galleryUnavailable = false;
         galleryReceipts.clear();
@@ -3423,7 +3443,9 @@ final class CompanionPresentation extends Presentation {
         android.content.Context app = getContext().getApplicationContext();
         galleryRead = CompanionPhotoCatalog.enqueue(() -> {
             ArrayList<String> names = null;
-            try { names = CompanionPhotoCatalog.read(app); }
+            try {
+                names = filter ? CompanionPhotoCatalog.readFavorites(app) : CompanionPhotoCatalog.read(app);
+            }
             catch (java.io.IOException | RuntimeException unavailable) { /* Show unavailable, not empty. */ }
             final ArrayList<String> result = names;
             handler.post(() -> {
@@ -3465,6 +3487,9 @@ final class CompanionPresentation extends Presentation {
         reviewLatest.setVisibility(photoReceipts.isEmpty() ? View.GONE : View.VISIBLE);
         setText(galleryButton, galleryOpen ? "Back to session photos" : "Saved gallery");
         setText(photoShelfTitle, galleryOpen ? "Saved gallery" : "Session photos");
+        galleryFilter.setVisibility(galleryOpen ? View.VISIBLE : View.GONE);
+        galleryFilter.setSelected(favoritesOnly);
+        setText(galleryFilter, favoritesOnly ? "Show recent captures" : "Show favorites");
         galleryStatus.setVisibility(galleryOpen ? View.VISIBLE : View.GONE);
         java.util.List<String> names = galleryOpen ? galleryReceipts : photoReceipts;
         int start = galleryOpen ? galleryPage * CompanionPhotoCatalog.PAGE : 0;
@@ -3472,11 +3497,20 @@ final class CompanionPresentation extends Presentation {
         galleryPager.setVisibility(galleryOpen && names.size() > CompanionPhotoCatalog.PAGE ? View.VISIBLE : View.GONE);
         newerPhotos.setEnabled(start > 0);
         olderPhotos.setEnabled(end < names.size());
-        if (galleryOpen) setText(galleryStatus, galleryLoading ? "Loading saved captures."
-                : galleryUnavailable ? "Saved gallery unavailable. Close and reopen to retry."
-                : names.isEmpty() ? "No recorded port screenshots yet. Game Picture Roll is separate."
-                : "Port screenshots " + (start + 1) + "–" + end + " of " + names.size()
-                        + " · Latest " + CompanionPhotoCatalog.LIMIT + " receipts");
+        if (galleryOpen) {
+            String status;
+            if (galleryLoading) status = favoritesOnly ? "Loading favorites." : "Loading saved captures.";
+            else if (galleryUnavailable) status = favoritesOnly
+                    ? "Favorites unavailable. Switch away and back to retry."
+                    : "Saved gallery unavailable. Close and reopen to retry.";
+            else if (favoritesOnly) status = names.isEmpty() ? "No favorites yet. Open a saved photo to add one."
+                    : "Favorite screenshots " + (start + 1) + "–" + end + " of " + names.size()
+                            + " · Kept here when they leave recent captures";
+            else status = names.isEmpty() ? "No recorded port screenshots yet. Game Picture Roll is separate."
+                    : "Port screenshots " + (start + 1) + "–" + end + " of " + names.size()
+                            + " · Latest " + CompanionPhotoCatalog.LIMIT + " receipts";
+            setText(galleryStatus, status);
+        }
         if (start > end) return;
         // Keep only the session eight and the single visible archive page, not 64 decoded thumbnails.
         java.util.HashSet<String> keep = new java.util.HashSet<>(photoReceipts);
@@ -3534,6 +3568,10 @@ final class CompanionPresentation extends Presentation {
         reviewedPhoto = filename;
         long generation = ++reviewGeneration;
         cancelPhotoReviewJob();
+        retireReviewFavorite();
+        favoriteToggle.setVisibility(View.VISIBLE);
+        favoriteStatus.setVisibility(View.VISIBLE);
+        setText(favoriteStatus, "Checking favorites.");
         cameraActions.setVisibility(View.GONE);
         cameraPreview.setLive(false);
         backToLive.setVisibility(View.VISIBLE);
@@ -3543,6 +3581,7 @@ final class CompanionPresentation extends Presentation {
         setText(cameraPreviewStatus, "Opening saved photo…");
         cameraPreviewStatus.setVisibility(View.VISIBLE);
         ImageView target = cameraPreview;
+        loadReviewFavorite(generation, filename, target);
         if (target.getWidth() > 0 && target.getHeight() > 0) {
             decodePhotoReview(generation, filename, target);
         } else {
@@ -3573,12 +3612,94 @@ final class CompanionPresentation extends Presentation {
     private void publishPhotoReview(long generation, String filename, ImageView target, Bitmap result) {
         if (!currentReview(generation, filename, target)) return;
         target.setImageBitmap(result);
+        reviewPixelsConfirmed = result != null;
+        refreshFavoriteControl();
         if (result == null) {
             if (photoThumbs.remove(filename) != null) rebuildPhotoStrip();
             setText(cameraPreviewStatus, "Saved photo unavailable. The file may have been moved or deleted.");
             cameraPreviewStatus.setVisibility(View.VISIBLE);
         } else {
             cameraPreviewStatus.setVisibility(View.GONE);
+        }
+    }
+
+    private void retireReviewFavorite() {
+        CompanionPhotoCatalog.cancelRead(favoriteRead);
+        favoriteRead = null;
+        reviewFavorite = null;
+        reviewPixelsConfirmed = false;
+    }
+
+    private void refreshFavoriteControl() {
+        if (favoriteToggle == null) return;
+        boolean starred = reviewFavorite != null && reviewFavorite.starred;
+        setText(favoriteToggle, starred ? "Remove from favorites" : "Add to favorites");
+        favoriteToggle.setSelected(starred);
+        favoriteToggle.setEnabled(!favoriteWriting && reviewedPhoto != null && reviewFavorite != null
+                && reviewFavorite.recorded && (starred || reviewPixelsConfirmed));
+    }
+
+    private void loadReviewFavorite(long generation, String filename, ImageView target) {
+        refreshFavoriteControl();
+        android.content.Context app = getContext().getApplicationContext();
+        favoriteRead = CompanionPhotoCatalog.enqueue(() -> {
+            CompanionPhotoCatalog.FavoriteState state = null;
+            try { state = CompanionPhotoCatalog.favoriteState(app, filename); }
+            catch (java.io.IOException | RuntimeException unavailable) { /* Only favorites fail closed. */ }
+            final CompanionPhotoCatalog.FavoriteState result = state;
+            handler.post(() -> {
+                if (!currentReview(generation, filename, target)) return;
+                favoriteRead = null;
+                reviewFavorite = result;
+                setText(favoriteStatus, result == null ? "Favorites unavailable. Reopen the photo to retry."
+                        : result.recorded ? "" : "Only recorded captures can be favorited.");
+                refreshFavoriteControl();
+            });
+        });
+        if (favoriteRead == null) setText(favoriteStatus, "Favorites busy. Reopen the photo to retry.");
+    }
+
+    private void setReviewedFavorite() {
+        if (stopped || tab != CAMERA_TAB || favoriteWriting || reviewedPhoto == null
+                || reviewFavorite == null || !reviewFavorite.recorded
+                || (!reviewFavorite.starred && !reviewPixelsConfirmed)) return;
+        String filename = reviewedPhoto;
+        long generation = reviewGeneration;
+        ImageView target = cameraPreview;
+        boolean desired = !reviewFavorite.starred;
+        favoriteWriting = true;
+        setText(favoriteStatus, desired ? "Adding favorite." : "Removing favorite.");
+        refreshFavoriteControl();
+        android.content.Context app = getContext().getApplicationContext();
+        if (CompanionPhotoCatalog.enqueue(() -> {
+            CompanionPhotoCatalog.FavoriteResult state = null;
+            try { state = CompanionPhotoCatalog.setFavorite(app, filename, desired); }
+            catch (java.io.IOException | RuntimeException unavailable) { /* No success without commit. */ }
+            final CompanionPhotoCatalog.FavoriteResult result = state;
+            handler.post(() -> {
+                favoriteWriting = false;
+                if (stopped || tab != CAMERA_TAB) return;
+                boolean saved = result != null && result.saved();
+                if (currentReview(generation, filename, target)) {
+                    if (saved)
+                        reviewFavorite = new CompanionPhotoCatalog.FavoriteState(
+                                result != CompanionPhotoCatalog.FavoriteResult.REMOVED_AGED, desired);
+                    else if (result == CompanionPhotoCatalog.FavoriteResult.NOT_RECORDED)
+                        reviewFavorite = new CompanionPhotoCatalog.FavoriteState(false, false);
+                    setText(favoriteStatus, saved
+                            ? (desired ? "Added to favorites." : "Removed from favorites.")
+                            : result == CompanionPhotoCatalog.FavoriteResult.FULL
+                            ? "Favorites are full. Remove one of the " + CompanionPhotoCatalog.FAVORITE_LIMIT + " to add another."
+                            : result == CompanionPhotoCatalog.FavoriteResult.NOT_RECORDED
+                            ? "This capture is no longer recorded." : "Could not update favorites. Try again.");
+                }
+                refreshFavoriteControl();
+                if (galleryOpen && favoritesOnly && saved) loadPhotoGallery();
+            });
+        }) == null) {
+            favoriteWriting = false;
+            setText(favoriteStatus, "Favorites busy. Try again.");
+            refreshFavoriteControl();
         }
     }
 
@@ -3594,15 +3715,17 @@ final class CompanionPresentation extends Presentation {
         ++galleryGeneration;
         CompanionPhotoCatalog.cancelRead(galleryRead);
         galleryRead = null;
-        galleryOpen = galleryLoading = galleryUnavailable = false;
+        galleryOpen = galleryLoading = galleryUnavailable = favoritesOnly = false;
         galleryPage = 0;
         galleryReceipts.clear();
         photoThumbs.keySet().retainAll(photoReceipts);
-        galleryButton = olderPhotos = newerPhotos = null;
+        galleryButton = galleryFilter = olderPhotos = newerPhotos = favoriteToggle = null;
+        favoriteStatus = null;
         photoShelfTitle = galleryStatus = null;
         galleryPager = null;
         ++reviewGeneration;
         reviewedPhoto = null;
+        retireReviewFavorite();
         cancelPhotoReviewJob();
         cancelPhotoThumbnails();
         photoStrip = null;
@@ -3617,12 +3740,15 @@ final class CompanionPresentation extends Presentation {
         if (tab != CAMERA_TAB || cameraPreview == null || reviewedPhoto == null) return;
         ++reviewGeneration;
         reviewedPhoto = null;
+        retireReviewFavorite();
         cancelPhotoReviewJob();
         cameraPreview.setContentDescription("Game view");
         cameraPreview.setImageDrawable(null);
         cameraPreview.setLive(true);
         setText(cameraCaption, "Game view");
         backToLive.setVisibility(View.GONE);
+        favoriteToggle.setVisibility(View.GONE);
+        favoriteStatus.setVisibility(View.GONE);
         cameraActions.setVisibility(View.VISIBLE);
         nextCameraFrame = 0;
         updateCameraPreview(SystemClock.elapsedRealtime());

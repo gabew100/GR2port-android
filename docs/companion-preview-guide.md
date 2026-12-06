@@ -25,7 +25,7 @@ In **Gear > Power Up**, select a category and tap **Mark next upgrade** if the g
 
 ## Camera
 
-**Save screenshot** saves a port PNG. After a save is confirmed, **Session photos** shows up to eight recent shots. **Saved gallery** remembers up to 64 captures confirmed by the Companion, eight per page, across sessions. It does not import older unrecorded PNGs or change your originals. **Back to live view** returns to framing. **Picture roll** requests the game's own roll on the main screen, separate from the port PNGs.
+**Save screenshot** saves a port PNG. After a save is confirmed, **Session photos** shows up to eight recent shots. **Saved gallery** remembers up to 64 captures confirmed by the Companion, eight per page, across sessions. Favorite a photo in saved review to keep it in the favorites list even when it drops out of Recents, up to 32 favorites. The gallery does not import older unrecorded PNGs or change your originals. **Back to live view** returns to framing. **Picture roll** requests the game's own roll on the main screen, separate from the port PNGs.
 
 **Guides** cycles through Off, Thirds, Square 1:1 and Cinema 2.39:1. The lines and crop guides change only the preview, never the saved PNG. The preview defaults to one frame per second. Tap **Preview: 1 fps** to request up to four while the in-game camera is open and supplying frames. This affects the lower-screen preview, not the gameplay frame-rate target.
 

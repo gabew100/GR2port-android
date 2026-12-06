@@ -83,4 +83,71 @@ public class CompanionPhotoCatalogTest {
         assertTrue(Files.isSymbolicLink(index));
         assertArrayEquals(bytes, Files.readAllBytes(outside));
     }
+
+    @Test public void onlyKnownReceiptsCanBeFavoritedAndAnAgedFavoriteRemains() throws Exception {
+        pathBytes(name(0), (byte)15);
+        assertEquals(CompanionPhotoCatalog.FavoriteResult.NOT_RECORDED,
+                CompanionPhotoCatalog.setFavorite(app, name(0), true));
+        assertEquals(CompanionPhotoCatalog.FavoriteResult.NOT_RECORDED,
+                CompanionPhotoCatalog.setFavorite(app, "../" + name(0), true));
+        CompanionPhotoCatalog.record(app, name(0));
+        assertTrue(CompanionPhotoCatalog.favoriteState(app, name(0)).recorded);
+        byte[] recent = Files.readAllBytes(index);
+        assertEquals(CompanionPhotoCatalog.FavoriteResult.SAVED,
+                CompanionPhotoCatalog.setFavorite(app, name(0), true));
+        assertEquals(CompanionPhotoCatalog.FavoriteResult.SAVED,
+                CompanionPhotoCatalog.setFavorite(app, name(0), true));
+        assertArrayEquals(recent, Files.readAllBytes(index));
+        for (int i = 1; i <= CompanionPhotoCatalog.LIMIT; ++i) CompanionPhotoCatalog.record(app, name(i));
+        assertFalse(CompanionPhotoCatalog.read(app).contains(name(0)));
+        assertEquals(Collections.singletonList(name(0)), CompanionPhotoCatalog.readFavorites(app));
+        assertTrue(CompanionPhotoCatalog.favoriteState(app, name(0)).starred);
+        assertEquals(CompanionPhotoCatalog.FavoriteResult.REMOVED_AGED,
+                CompanionPhotoCatalog.setFavorite(app, name(0), false));
+        assertFalse(CompanionPhotoCatalog.favoriteState(app, name(0)).recorded);
+        assertTrue(CompanionPhotoCatalog.readFavorites(app).isEmpty());
+        assertArrayEquals(new byte[]{15}, Files.readAllBytes(originals.resolve(name(0))));
+    }
+
+    @Test public void boundedFavoritesDoNotEvictExistingChoices() throws Exception {
+        for (int i = 0; i <= CompanionPhotoCatalog.FAVORITE_LIMIT; ++i) {
+            CompanionPhotoCatalog.record(app, name(i));
+            assertEquals(i == CompanionPhotoCatalog.FAVORITE_LIMIT
+                            ? CompanionPhotoCatalog.FavoriteResult.FULL : CompanionPhotoCatalog.FavoriteResult.SAVED,
+                    CompanionPhotoCatalog.setFavorite(app, name(i), true));
+        }
+        List<String> photos = CompanionPhotoCatalog.readFavorites(app);
+        assertEquals(CompanionPhotoCatalog.FAVORITE_LIMIT, photos.size());
+        assertEquals(name(0), photos.get(photos.size() - 1));
+        assertFalse(photos.contains(name(CompanionPhotoCatalog.FAVORITE_LIMIT)));
+    }
+
+    @Test public void damagedFavoritesDoNotAffectRecentsAndCannotBeOverwritten() throws Exception {
+        CompanionPhotoCatalog.record(app, name(0));
+        Path favorites = index.resolveSibling("companion-photo-favorites-v1");
+        for (String invalid : new String[]{"", "v2\n", "v1\n../../escape.png\n", "v1\n" + name(0)}) {
+            byte[] bad = invalid.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+            Files.write(favorites, bad);
+            assertThrows(IOException.class, () -> CompanionPhotoCatalog.readFavorites(app));
+            assertThrows(IOException.class, () -> CompanionPhotoCatalog.setFavorite(app, name(0), true));
+            assertArrayEquals(bad, Files.readAllBytes(favorites));
+            assertEquals(Collections.singletonList(name(0)), CompanionPhotoCatalog.read(app));
+        }
+    }
+
+    @Test public void pinnedReceiptCanBeUnfavoritedWithTheRecentIndexUnavailable() throws Exception {
+        CompanionPhotoCatalog.record(app, name(0));
+        CompanionPhotoCatalog.setFavorite(app, name(0), true);
+        byte[] invalid = {0};
+        Files.write(index, invalid);
+        assertTrue(CompanionPhotoCatalog.favoriteState(app, name(0)).starred);
+        assertEquals(CompanionPhotoCatalog.FavoriteResult.REMOVED_AGED,
+                CompanionPhotoCatalog.setFavorite(app, name(0), false));
+        assertTrue(CompanionPhotoCatalog.readFavorites(app).isEmpty());
+        assertArrayEquals(invalid, Files.readAllBytes(index));
+    }
+
+    private void pathBytes(String name, byte value) throws Exception {
+        Files.write(originals.resolve(name), new byte[]{value});
+    }
 }

@@ -262,4 +262,103 @@ public class CompanionPhotoReviewTest {
         drainCatalog();
         assertEquals("Saving PNG.", ((TextView)get("screenshotStatus")).getText().toString());
     }
+
+    @Test public void favoritePersistsAcrossRecreationFiltersAndCanBeRemoved() throws Exception {
+        assertTrue(ImageIO.write(new BufferedImage(32, 16, BufferedImage.TYPE_INT_RGB), "png",
+                directory.resolve(name(1)).toFile()));
+        byte[] original = Files.readAllBytes(directory.resolve(name(1)));
+        saved(1);
+        saved(2);
+        ImageView preview = (ImageView)get("cameraPreview");
+        preview.layout(0, 0, 160, 80);
+        call("openSavedPhoto", new Class<?>[]{String.class}, name(1));
+        drainCatalog();
+        finishDecode();
+        View toggle = (View)get("favoriteToggle");
+        assertTrue(toggle.isEnabled());
+        assertTrue(toggle.performClick());
+        drainCatalog();
+        assertTrue(toggle.isSelected());
+        assertEquals(java.util.Collections.singletonList(name(1)), CompanionPhotoCatalog.readFavorites(app));
+        assertEquals("Added to favorites.", ((TextView)get("favoriteStatus")).getText().toString());
+        view.onStop();
+        Receipt.filename = null;
+        view = new CompanionPresentation(app, app.getSystemService(DisplayManager.class).getDisplay(0), 3);
+        view.onCreate(null);
+        ((View)get("galleryButton")).performClick();
+        ((View)get("galleryFilter")).performClick();
+        drainCatalog();
+        assertEquals(1, ((LinearLayout)get("photoStrip")).getChildCount());
+        assertTrue(((TextView)get("galleryStatus")).getText().toString().contains("Favorite screenshots"));
+        call("openSavedPhoto", new Class<?>[]{String.class}, name(1));
+        drainCatalog();
+        toggle = (View)get("favoriteToggle");
+        assertTrue(toggle.isSelected());
+        assertTrue(toggle.performClick());
+        drainCatalog();
+        drainCatalog(); // The write completion refreshes the filtered strip.
+        assertFalse(toggle.isSelected());
+        assertEquals(0, ((LinearLayout)get("photoStrip")).getChildCount());
+        assertArrayEquals(original, Files.readAllBytes(directory.resolve(name(1))));
+        assertEquals(2, CompanionPhotoCatalog.read(app).size());
+    }
+
+    @Test public void missingOriginalDoesNotOfferAFavoriteButAllowsRemovingExistingOne() throws Exception {
+        saved(1);
+        ImageView preview = (ImageView)get("cameraPreview");
+        preview.layout(0, 0, 160, 80);
+        call("openSavedPhoto", new Class<?>[]{String.class}, name(1));
+        finishDecode();
+        drainCatalog();
+        View toggle = (View)get("favoriteToggle");
+        assertFalse(toggle.isEnabled());
+        CompanionPhotoCatalog.setFavorite(app, name(1), true);
+        call("openSavedPhoto", new Class<?>[]{String.class}, name(1));
+        finishDecode();
+        drainCatalog();
+        assertTrue(toggle.isSelected());
+        assertTrue(toggle.isEnabled());
+        assertTrue(toggle.performClick());
+        drainCatalog();
+        assertFalse(toggle.isEnabled());
+        assertTrue(CompanionPhotoCatalog.readFavorites(app).isEmpty());
+    }
+
+    @Test public void favoriteWriteIsBoundToTappedReceiptEvenAfterSwitchingReview() throws Exception {
+        for (int i = 1; i <= 2; i++) {
+            assertTrue(ImageIO.write(new BufferedImage(32, 16, BufferedImage.TYPE_INT_RGB), "png",
+                    directory.resolve(name(i)).toFile()));
+            saved(i);
+        }
+        ImageView preview = (ImageView)get("cameraPreview");
+        preview.layout(0, 0, 160, 80);
+        call("openSavedPhoto", new Class<?>[]{String.class}, name(1));
+        drainCatalog();
+        finishDecode();
+        java.util.concurrent.CountDownLatch started = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch unblock = new java.util.concurrent.CountDownLatch(1);
+        assertNotNull(CompanionPhotoCatalog.enqueue(() -> {
+            started.countDown();
+            try { unblock.await(15, TimeUnit.SECONDS); }
+            catch (InterruptedException stop) { Thread.currentThread().interrupt(); }
+        }));
+        View toggle = (View)get("favoriteToggle");
+        try {
+            assertTrue(started.await(10, TimeUnit.SECONDS));
+            assertTrue(toggle.isEnabled());
+            assertTrue(toggle.performClick());
+            call("openSavedPhoto", new Class<?>[]{String.class}, name(2));
+            assertFalse(toggle.isEnabled());
+            // performClick can dispatch in Robolectric independent of enabled state; the
+            // controller still cannot attach the pending write to the new photo.
+            toggle.performClick();
+        } finally { unblock.countDown(); }
+        drainCatalog();
+        finishDecode();
+        assertEquals(name(2), get("reviewedPhoto"));
+        assertEquals(java.util.Collections.singletonList(name(1)), CompanionPhotoCatalog.readFavorites(app));
+        assertFalse(toggle.isSelected());
+        assertTrue(toggle.isEnabled());
+        assertEquals("", ((TextView)get("favoriteStatus")).getText().toString());
+    }
 }
