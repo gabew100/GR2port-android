@@ -107,7 +107,7 @@ public class CompanionInventoryPresentationTest {
         click("Back to equipped");
         assertNotNull(find(root(), "Equipped"));
         click("Power Up");
-        assertNotNull(find(root(), "Waiting for upgrade data"));
+        assertNotNull(find(root(), "Upgrade data unavailable in this update"));
     }
 
     @Test public void independentFiltersMatchActualShapeAndSkillEvenWithoutEquipped() throws Exception {

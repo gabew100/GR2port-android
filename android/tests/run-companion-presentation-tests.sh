@@ -49,6 +49,7 @@ javac -encoding UTF-8 -cp "$ANDROID_JAR:$ROBOLECTRIC_CLASSPATH" -d "$build" \
     android/tests/CompanionCleanMapTest.java \
     android/tests/CompanionPanelReachabilityTest.java \
     android/tests/CompanionGearProgressTest.java \
+    android/tests/CompanionGearSampleStatusTest.java \
     android/tests/CompanionCameraActionFeedbackTest.java \
     android/tests/CompanionMissionSearchTest.java \
     android/tests/CompanionMissionDetailsTest.java \
@@ -76,6 +77,7 @@ java --add-opens=java.base/java.io=ALL-UNNAMED -cp "$build:$ROBOLECTRIC_CLASSPAT
     org.gr2port.android.CompanionObjectiveHistoryTest org.gr2port.android.CompanionCameraCadenceTest \
     org.gr2port.android.CompanionExpandedCameraTest \
     org.gr2port.android.CompanionCleanMapTest org.gr2port.android.CompanionGearProgressTest \
+    org.gr2port.android.CompanionGearSampleStatusTest \
     org.gr2port.android.CompanionPanelReachabilityTest \
     org.gr2port.android.CompanionCameraActionFeedbackTest org.gr2port.android.CompanionMissionSearchTest \
     org.gr2port.android.CompanionMissionDetailsTest \

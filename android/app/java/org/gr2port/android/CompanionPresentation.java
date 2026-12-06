@@ -2026,6 +2026,12 @@ final class CompanionPresentation extends Presentation {
                 journalChanged(previous, "Level", "upgrades", "equipped", "talismans");
         if (gearChanged && compareFirst != null) validateInventoryComparison(inventorySnapshot());
         if (gearChanged && loadoutCount() != 0) validateLoadout(inventorySnapshot());
+        // optString alone cannot distinguish an actual array/object from its text encoding.
+        boolean gearStatusChanged = tab == GEAR_TAB && (powerUp
+                ? (previous.optJSONObject("upgrades") == null) != (journal.optJSONObject("upgrades") == null) ||
+                        journalCounter(previous, "Level") != journalCounter(journal, "Level")
+                : !inventoryOpen && (previous.optJSONArray("equipped") == null) !=
+                        (journal.optJSONArray("equipped") == null));
         // The Gear overview is live-only. Compare typed values: "2" is not a reported 2.
         boolean progressChanged = tab == GEAR_TAB && !powerUp && !inventoryOpen && live &&
                 (journalCounter(previous, "ClearEpisodeNum") != journalCounter(journal, "ClearEpisodeNum") ||
@@ -2750,16 +2756,16 @@ final class CompanionPresentation extends Presentation {
         JSONArray inventory = journal.optJSONArray("talismans");
         JSONArray equipped = journal.optJSONArray("equipped");
         if (equipped == null) {
-            append(liveJournal, label("Waiting for talisman data", 15, MUTED), 10);
+            showMissingGearDetails("Equipped talisman data");
             return;
         }
         LinearLayout list = column();
         list.addView(heading("Equipped", 19));
         JSONObject current = null;
-        int currentSlot = equipped.optInt(selectedTalisman, -1);
+        int currentSlot = reportedEquippedSlot(equipped, selectedTalisman);
         for (int i = 0; i < SHAPES.length; i++) {
             final int socket = i;
-            int slot = equipped.optInt(i, -1);
+            int slot = reportedEquippedSlot(equipped, i);
             JSONObject item = inventoryItem(inventory, slot);
             String name = item != null ? talismanName(item) : slot == 0 ? "Empty" :
                     slot < 0 ? "Unavailable" : talismanNumber(slot);
@@ -2784,6 +2790,20 @@ final class CompanionPresentation extends Presentation {
                     currentSlot < 0 ? "Unavailable" : talismanNumber(currentSlot), 14, MUTED));
         }
         append(liveJournal, detailLayout(list, detail), 12);
+    }
+
+    private void showMissingGearDetails(String subject) {
+        append(liveJournal, label(subject + (journalLive ? " unavailable in this update" :
+                " missing from last recorded data"), 15, MUTED), 10);
+    }
+
+    private static int reportedEquippedSlot(JSONArray equipped, int index) {
+        // Native reports three slots, with integer 0 for empty and -1 for an unread slot.
+        if (equipped.length() != SHAPES.length) return -1;
+        Object raw = equipped.opt(index);
+        if (!(raw instanceof Integer) && !(raw instanceof Long)) return -1;
+        long value = ((Number) raw).longValue();
+        return value >= 0 && value <= CompanionTalismanInventory.MAX_SLOTS ? (int) value : -1;
     }
 
     private static JSONObject inventoryItem(JSONArray inventory, int slot) {
@@ -3237,11 +3257,12 @@ final class CompanionPresentation extends Presentation {
         final long epoch = ++upgradeRenderEpoch;
         JSONObject upgrades = journal.optJSONObject("upgrades");
         if (upgrades == null) {
-            append(liveJournal, label("Waiting for upgrade data", 15, MUTED), 10);
+            showMissingGearDetails("Upgrade data");
             return;
         }
         LinearLayout list = column();
-        list.addView(heading(journal.has("Level") ? "Base level " + number(journal, "Level") : "Upgrades", 19));
+        list.addView(heading(journalCounter(journal, "Level") >= 0 ?
+                "Base level " + number(journal, "Level") : "Upgrades", 19));
         for (int i = 0; i < UPGRADE_KEYS.length; i++) {
             final int category = i;
             JSONObject upgrade = upgrades.optJSONObject(UPGRADE_KEYS[i]);
