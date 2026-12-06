@@ -21,6 +21,10 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import javax.imageio.ImageIO;
 import org.junit.After;
@@ -225,16 +229,50 @@ public class CompanionPhotoExportFlowTest {
         assertEquals(0, document.deletes);
     }
 
-    @Test public void losingReviewOrHostBeforeLaunchMakesNoChooser() throws Exception {
-        host.flow.begin(RECEIPT, review);
-        review.current = false; // Same filename in another view is not this review generation.
-        waitForWorkerAndMain();
+    @Test public void losingReviewWhilePreparationIsRunningMakesNoChooser() throws Exception {
+        ThreadPoolExecutor executor = exportWorker();
+        Future<?> stage;
+        synchronized (CompanionPhotoCatalog.class) {
+            // Preparation cannot finish while we hold the real catalog lookup's monitor.
+            // Wait for the staging job to leave the queue before changing the review.
+            host.flow.begin(RECEIPT, review);
+            stage = stagingWork();
+            until(() -> executor.getActiveCount() == 1 && !executor.getQueue().contains(stage));
+            assertFalse(stage.isDone());
+            review.current = false; // The same filename in another view is not this generation.
+        }
+        stage.get(15, TimeUnit.SECONDS); // The real worker has posted its completion.
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
         assertNull(Shadows.shadowOf(host).getNextStartedActivityForResult());
-        review = new Review();
-        host.flow.begin(RECEIPT, review);
-        controller.pause(); // Genuine host lifecycle, not a synthetic SDL command.
-        waitForWorkerAndMain();
+        assertNull(activeRequest());
+        assertEquals(0, document.opens);
+    }
+
+    @Test public void losingHostWithPreparationQueuedMakesNoChooser() throws Exception {
+        ThreadPoolExecutor executor = exportWorker();
+        CountDownLatch blockerRunning = new CountDownLatch(1);
+        CountDownLatch releaseBlocker = new CountDownLatch(1);
+        Future<?> blocker = executor.submit(() -> {
+            blockerRunning.countDown();
+            assertTrue(releaseBlocker.await(15, TimeUnit.SECONDS));
+            return null;
+        });
+        try {
+            assertTrue(blockerRunning.await(15, TimeUnit.SECONDS));
+            host.flow.begin(RECEIPT, review);
+            Future<?> stage = stagingWork();
+            assertTrue(executor.getQueue().contains(stage));
+            assertEquals(0, executor.getQueue().remainingCapacity());
+            controller.pause(); // The real Activity callback cancels the queued preparation.
+            assertTrue(stage.isCancelled());
+            assertFalse(executor.getQueue().contains(stage));
+        } finally {
+            releaseBlocker.countDown();
+        }
+        blocker.get(15, TimeUnit.SECONDS);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
         assertNull(Shadows.shadowOf(host).getNextStartedActivityForResult());
+        assertNull(activeRequest());
         assertTrue(review.status.contains("canceled"));
         assertEquals(0, document.opens);
     }
@@ -284,12 +322,25 @@ public class CompanionPhotoExportFlowTest {
         assertEquals(0, document.deletes);
     }
 
-    private void waitForWorkerAndMain() throws Exception {
+    private ThreadPoolExecutor exportWorker() throws Exception {
         java.lang.reflect.Field worker = CompanionPhotoExportFlow.class.getDeclaredField("worker");
         worker.setAccessible(true);
-        java.util.concurrent.ExecutorService executor =
-                (java.util.concurrent.ExecutorService) worker.get(host.flow);
-        executor.submit(() -> {}).get(15, java.util.concurrent.TimeUnit.SECONDS);
-        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        return (ThreadPoolExecutor) worker.get(host.flow);
+    }
+
+    private Object activeRequest() throws Exception {
+        java.lang.reflect.Field active = CompanionPhotoExportFlow.class.getDeclaredField("active");
+        active.setAccessible(true);
+        return active.get(host.flow);
+    }
+
+    private Future<?> stagingWork() throws Exception {
+        Object request = activeRequest();
+        assertNotNull(request);
+        java.lang.reflect.Field work = request.getClass().getDeclaredField("work");
+        work.setAccessible(true);
+        Future<?> stage = (Future<?>) work.get(request);
+        assertNotNull(stage);
+        return stage;
     }
 }
