@@ -8,7 +8,9 @@ import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.graphics.Insets;
 import android.graphics.Rect;
+import android.hardware.display.DeviceProductInfo;
 import android.hardware.display.DisplayManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -23,6 +25,7 @@ import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.WindowMetrics;
 import java.io.File;
+import java.util.ArrayList;
 import org.libsdl.app.SDLActivity;
 import org.libsdl.app.SDLSurface;
 
@@ -40,8 +43,7 @@ public final class GameActivity extends SDLActivity {
     private DisplayManager displays;
     private CompanionPresentation companion;
     private CompanionViewState companionState = CompanionViewState.DEFAULT;
-    private int preferredCompanionDisplay = Display.INVALID_DISPLAY;
-    private String preferredCompanionDisplayName;
+    private final CompanionDisplayRoute companionRoute = new CompanionDisplayRoute();
     private TouchControls touchControls;
     private boolean resumed;
     private final FourFingerTap companionTap = new FourFingerTap();
@@ -105,7 +107,10 @@ public final class GameActivity extends SDLActivity {
             }
             updateCompanion();
         }
-        @Override public void onDisplayRemoved(int id) { updateCompanion(); }
+        @Override public void onDisplayRemoved(int id) {
+            if (companionRoute.removed(id)) closeCompanion();
+            updateCompanion();
+        }
     };
 
     private final Runnable companionPoll = new Runnable() {
@@ -240,26 +245,35 @@ public final class GameActivity extends SDLActivity {
         int mainId = getDisplay() == null ? Display.DEFAULT_DISPLAY : getDisplay().getDisplayId();
         // Once a display is used, never move the Companion onto another matching panel
         // merely because the original switched off or HDMI/casting became available.
-        if (preferredCompanionDisplay != Display.INVALID_DISPLAY) {
-            Display selected = displays.getDisplay(preferredCompanionDisplay);
-            return eligibleCompanionDisplay(selected, mainId) &&
-                    selected.getName().equals(preferredCompanionDisplayName) ? selected : null;
+        if (companionRoute.pinnedId() != CompanionDisplayRoute.NONE) {
+            Display selected = displays.getDisplay(companionRoute.pinnedId());
+            return companionRoute.retained(describeCompanionDisplay(selected, mainId, false));
         }
-        Display match = null;
+        final boolean thorHost = "AYN Thor".equalsIgnoreCase(Build.MODEL);
+        ArrayList<CompanionDisplayRoute.Panel<Display>> eligible = new ArrayList<>();
         for (Display display : displays.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)) {
-            if (eligibleCompanionDisplay(display, mainId) && supportsThorPanel(display)) {
-                if (match != null) return null; // Ambiguous fallback; don't guess which screen.
-                match = display;
-            }
+            CompanionDisplayRoute.Panel<Display> panel = describeCompanionDisplay(display, mainId, thorHost);
+            if (panel != null) eligible.add(panel);
         }
-        return match;
+        return companionRoute.discover(eligible, thorHost);
     }
 
-    private static boolean eligibleCompanionDisplay(Display display, int mainId) {
-        return display != null && display.getDisplayId() != mainId && display.isValid() &&
-                display.getState() == Display.STATE_ON &&
-                (display.getFlags() & Display.FLAG_PRIVATE) == 0 &&
-                (display.getFlags() & Display.FLAG_PRESENTATION) != 0;
+    private static CompanionDisplayRoute.Panel<Display> describeCompanionDisplay(
+            Display display, int mainId, boolean checkThorMode) {
+        if (display == null || !display.isValid() || display.getDisplayId() == mainId ||
+                display.getDisplayId() == Display.DEFAULT_DISPLAY) return null;
+        final int flags = display.getFlags();
+        if ((flags & Display.FLAG_PRIVATE) != 0 || (flags & Display.FLAG_PRESENTATION) == 0) return null;
+        DeviceProductInfo product = display.getDeviceProductInfo();
+        int connection = product == null ? DeviceProductInfo.CONNECTION_TO_SINK_UNKNOWN :
+                product.getConnectionToSinkType();
+        CompanionDisplayRoute.Sink sink;
+        if (connection == DeviceProductInfo.CONNECTION_TO_SINK_BUILT_IN) sink = CompanionDisplayRoute.Sink.BUILT_IN;
+        else if (connection == DeviceProductInfo.CONNECTION_TO_SINK_UNKNOWN) sink = CompanionDisplayRoute.Sink.UNKNOWN;
+        else sink = CompanionDisplayRoute.Sink.EXTERNAL; // Direct, transitive, or unrecognized.
+        return new CompanionDisplayRoute.Panel<>(display, display.getDisplayId(), display.getName(),
+                sink, display.getState() == Display.STATE_ON,
+                checkThorMode && sink == CompanionDisplayRoute.Sink.UNKNOWN && supportsThorPanel(display));
     }
 
     private static boolean supportsThorPanel(Display display) {
@@ -330,8 +344,7 @@ public final class GameActivity extends SDLActivity {
             companion = new CompanionPresentation(this, target, companionState, gameLanguage);
             companion.setActivityForeground(resumed);
             companion.show();
-            preferredCompanionDisplay = target.getDisplayId();
-            preferredCompanionDisplayName = target.getName();
+            companionRoute.bound(target.getDisplayId(), target.getName());
         } catch (WindowManager.InvalidDisplayException unavailable) {
             closeCompanion();
         }
