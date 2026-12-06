@@ -5,6 +5,7 @@
 #include "graphics/gr2port/preview_queue.h"
 #include "graphics/gr2port/capture_receipt.h"
 #include "graphics/gr2port/companion_camera_commands.h"
+#include "graphics/gr2port/companion_control_readiness.h"
 #include "graphics/gr2port/companion_map_ticket_trace.h"
 #include "graphics/gr2port/screenshot_file.h"
 
@@ -34,6 +35,38 @@ void CameraPressCannotOutliveItsTabSession() {
     commands.SetActive(true);
     assert(!commands.Accepts(queued));
     assert(commands.Accepts(commands.Current()));
+}
+
+void CameraMutationRequiresTheExactTabAndForeground() {
+    Gr2Port::CompanionCameraCommands commands;
+    Gr2Port::PlayerControl::Detail::CompanionControlReadiness readiness;
+    commands.SetActive(true);
+    readiness.SetHost(true);
+    readiness.SetPresentation(true);
+    const auto tab = commands.Current();
+    const auto foreground = readiness.Epoch(false, 0);
+    int mutations = 0;
+    int attempts = 0;
+    const auto apply = [&](std::uint64_t expected) {
+        ++attempts;
+        if (!readiness.AcceptsSession(expected)) return false;
+        ++mutations;
+        return true;
+    };
+    assert(!commands.Commit(tab, 0, apply) && attempts == 0);
+    readiness.SetHost(false); // Native pause happens before Java disarms the Camera tab.
+    assert(!commands.Commit(tab, foreground, apply) && mutations == 0);
+    readiness.SetHost(true);
+    assert(!commands.Commit(tab, foreground, apply) && mutations == 0);
+    const auto resumed = readiness.Epoch(false, 0);
+    assert(resumed != foreground && commands.Commit(tab, resumed, apply) && mutations == 1);
+    commands.SetActive(false);
+    commands.SetActive(true);
+    const auto before = attempts;
+    assert(!commands.Commit(tab, resumed, apply) && attempts == before);
+    assert(commands.Commit(commands.Current(), resumed, apply) && mutations == 2);
+    readiness.SetPresentation(false);
+    assert(!commands.Commit(commands.Current(), resumed, apply) && mutations == 2);
 }
 
 void TraceLabelsKeepOwnerAndSignedTicketIdentity() {
@@ -287,6 +320,7 @@ void ScreenshotFileReopensAndFailedOutputIsNotPublished() {
 
 int main() {
     CameraPressCannotOutliveItsTabSession();
+    CameraMutationRequiresTheExactTabAndForeground();
     TraceLabelsKeepOwnerAndSignedTicketIdentity();
     PreviewOwnersDoNotOverwriteEachOther();
     CancellationRetiresOnlyItsOwnQueuedInflightAndReadyData();
@@ -299,5 +333,5 @@ int main() {
     ExplicitSaveRequiresTheCorrectFrameAndWriter();
     QueuedSaveTimesOutWithoutAPictureOrReceiptPoll();
     ScreenshotFileReopensAndFailedOutputIsNotPublished();
-    std::puts("13 Companion preview, camera session, trace and screenshot ownership checks passed");
+    std::puts("14 Companion preview, camera session, trace and screenshot ownership checks passed");
 }

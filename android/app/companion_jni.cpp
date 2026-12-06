@@ -51,6 +51,8 @@ enum ViewfinderResult : int { ViewfinderPending, ViewfinderHidden, ViewfinderSho
 struct ViewfinderRequest {
     u64 id = 0;
     u64 started = 0;
+    u64 tab_session = 0;
+    u64 foreground = 0;
     bool hide = false;
     ViewfinderResult result = ViewfinderPending;
 };
@@ -80,10 +82,18 @@ void SDLCALL ApplyViewfinderRequest(void* userdata) {
         viewfinder_request.result = ViewfinderTimedOut;
         return;
     }
-    using namespace Gr2Port::PhotoUi;
-    if (CameraOut() && Hidden() != viewfinder_request.hide) ToggleHidden();
-    viewfinder_request.result = CameraOut() && Hidden() == viewfinder_request.hide
-        ? (viewfinder_request.hide ? ViewfinderHidden : ViewfinderShown) : ViewfinderUnavailable;
+    const bool committed = camera_commands.Commit(
+        viewfinder_request.tab_session, viewfinder_request.foreground, [](u64 foreground) {
+            return Gr2Port::PlayerControl::ApplyCompanionInput(
+                foreground, false, [](void*) {
+                    using namespace Gr2Port::PhotoUi;
+                    if (CameraOut() && Hidden() != viewfinder_request.hide) ToggleHidden();
+                    viewfinder_request.result = CameraOut() && Hidden() == viewfinder_request.hide
+                        ? (viewfinder_request.hide ? ViewfinderHidden : ViewfinderShown)
+                        : ViewfinderUnavailable;
+                }, nullptr);
+        });
+    if (!committed) viewfinder_request.result = ViewfinderUnavailable;
 }
 
 enum class CompanionAction : int {
@@ -645,9 +655,12 @@ Java_org_gr2port_android_CompanionPresentation_nativeRequestViewfinder(
     u64 id;
     {
         const std::lock_guard lock(viewfinder_mutex);
-        if (!camera_commands.Active() || viewfinder_request.id != 0) return 0;
+        const u64 tab = camera_commands.Current();
+        if (!tab || viewfinder_request.id != 0) return 0;
+        const u64 foreground = Gr2Port::PlayerControl::CompanionInputEpoch(false);
+        if (!foreground) return 0;
         id = ++next_viewfinder_request;
-        viewfinder_request = {id, started, bool(hide), ViewfinderPending};
+        viewfinder_request = {id, started, tab, foreground, bool(hide), ViewfinderPending};
     }
     // Do not hold the mutex across SDL: it can invoke directly on the SDL thread.
     auto* data = new u64(id);
