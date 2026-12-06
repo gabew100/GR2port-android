@@ -361,4 +361,59 @@ public class CompanionPhotoReviewTest {
         assertTrue(toggle.isEnabled());
         assertEquals("", ((TextView)get("favoriteStatus")).getText().toString());
     }
+
+    @Test public void exportRequiresAnExplicitTapOnTheSameSuccessfullyDecodedReview() throws Exception {
+        assertTrue(ImageIO.write(new BufferedImage(32, 16, BufferedImage.TYPE_INT_RGB), "png",
+                directory.resolve(name(1)).toFile()));
+        saved(1);
+        saved(2);
+        set("activityForeground", true);
+        java.util.ArrayList<CompanionPhotoExportFlow.Review> taps = new java.util.ArrayList<>();
+        view.setPhotoExportAction(CompanionPhotoExportFlow.QA_PACKAGE, (name, request) -> {
+            assertEquals(name(1), name);
+            taps.add(request);
+            request.status("Preparing original PNG.", true);
+        });
+        View button = (View)get("photoExportButton");
+        assertEquals(View.GONE, button.getVisibility());
+        button.performClick(); // No native/capture actions can offer a live preview.
+        assertTrue(taps.isEmpty());
+        ImageView preview = (ImageView)get("cameraPreview");
+        preview.layout(0, 0, 160, 80);
+        call("openSavedPhoto", new Class<?>[]{String.class}, name(1));
+        assertFalse(button.isEnabled()); // Recorded isn't enough without a successful review.
+        drainCatalog();
+        finishDecode();
+        assertTrue(button.isEnabled());
+        assertTrue(taps.isEmpty());
+        button.performClick();
+        button.performClick();
+        assertEquals(1, taps.size());
+        assertTrue(taps.get(0).current());
+        assertFalse(button.isEnabled());
+        call("openSavedPhoto", new Class<?>[]{String.class}, name(2));
+        finishDecode();
+        assertFalse(taps.get(0).current());
+        taps.get(0).status("Stale status", false);
+        assertFalse(button.isEnabled()); // Second original is missing despite its known receipt.
+        assertEquals("", ((TextView)get("photoExportStatus")).getText().toString());
+    }
+
+    @Test public void releasePackageCannotInitiateExportEvenFromAConfirmedPhoto() throws Exception {
+        assertTrue(ImageIO.write(new BufferedImage(32, 16, BufferedImage.TYPE_INT_RGB), "png",
+                directory.resolve(name(1)).toFile()));
+        saved(1);
+        set("activityForeground", true);
+        view.setPhotoExportAction("org.gr2port.android", (name, request) -> fail("Release may not export"));
+        ImageView preview = (ImageView)get("cameraPreview");
+        preview.layout(0, 0, 160, 80);
+        call("openSavedPhoto", new Class<?>[]{String.class}, name(1));
+        drainCatalog();
+        finishDecode();
+        assertTrue((Boolean)get("reviewPixelsConfirmed"));
+        View button = (View)get("photoExportButton");
+        assertEquals(View.GONE, button.getVisibility());
+        assertFalse(button.isEnabled());
+        button.performClick();
+    }
 }

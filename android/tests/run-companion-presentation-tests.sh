@@ -22,12 +22,14 @@ javac -encoding UTF-8 -cp "$ANDROID_JAR:$ROBOLECTRIC_CLASSPATH" -d "$build" \
     android/app/java/org/gr2port/android/CompanionUiState.java \
     android/app/java/org/gr2port/android/CompanionSavedPhotos.java \
     android/app/java/org/gr2port/android/CompanionPhotoExportSource.java \
+    android/app/java/org/gr2port/android/CompanionPhotoExportFlow.java \
     android/app/java/org/gr2port/android/CompanionPhotoCatalog.java \
     android/app/java/org/gr2port/android/CompanionTalismanComparison.java \
     android/app/java/org/gr2port/android/CompanionTalismanInventory.java \
     android/tests/CompanionIterationTest.java \
     android/tests/CompanionSavedPhotosTest.java \
     android/tests/CompanionPhotoExportSourceTest.java \
+    android/tests/CompanionPhotoExportFlowTest.java \
     android/tests/CompanionPhotoCatalogTest.java \
     android/tests/CompanionTalismanInventoryTest.java \
     android/tests/CompanionPhotoReviewTest.java \
@@ -54,10 +56,12 @@ javac -encoding UTF-8 -cp "$ANDROID_JAR:$ROBOLECTRIC_CLASSPATH" -d "$build" \
     android/tests/CompanionMapStatusTest.java \
     android/tests/CompanionMapSourceAgeTest.java \
     android/tests/CompanionInventoryPresentationTest.java
-java -cp "$build:$ROBOLECTRIC_CLASSPATH:$ANDROID_JAR" \
+# Robolectric's ParcelFileDescriptor shadow creates the synthetic provider descriptor via reflection.
+java --add-opens=java.base/java.io=ALL-UNNAMED -cp "$build:$ROBOLECTRIC_CLASSPATH:$ANDROID_JAR" \
     org.junit.runner.JUnitCore org.gr2port.android.CompanionTabTextTest \
     org.gr2port.android.CompanionIterationTest \
     org.gr2port.android.CompanionSavedPhotosTest org.gr2port.android.CompanionPhotoExportSourceTest \
+    org.gr2port.android.CompanionPhotoExportFlowTest \
     org.gr2port.android.CompanionTalismanInventoryTest \
     org.gr2port.android.CompanionPhotoReviewTest org.gr2port.android.CompanionPhotoCatalogTest \
     org.gr2port.android.CompanionInventoryPresentationTest \

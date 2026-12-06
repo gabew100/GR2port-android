@@ -92,6 +92,15 @@ to confirm the guest JPEG path. The port PNG captures the composed game picture,
 not Android or Companion UI. Hide is not a distinct clean capture target; no
 bar-free or subtitle-free behavior is claimed without a matched fixture.
 
+In the isolated **GR2port Companion QA** app, open a confirmed saved capture
+and choose **Save original PNG**. Android's chooser should open on the game
+screen. Cancel once while moving a controller to check input isolation, then
+select a destination and compare the exported PNG's SHA-256 with the original.
+Also disconnect/reconnect the lower display while the chooser is open and
+verify that one result creates at most one copy. A provider failure may leave a
+partial destination; the original must remain unchanged. This QA action is not
+exposed in the normal package, and the Thor chooser test is not yet run.
+
 ## Map performance comparison
 
 Capture Android system traces from debuggable builds using the same graphics profile, save, device power settings, and starting temperature. Use an instrumented baseline with only the idle pacing change disabled, so both captures have the same trace sections. Once warmed up, record equal windows for an idle World map, World panning/zooming, and live District tracking. Repeat in alternating order.

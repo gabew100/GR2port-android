@@ -200,6 +200,10 @@ final class CompanionPresentation extends Presentation {
     private java.util.concurrent.Future<?> favoriteRead;
     private CompanionPhotoCatalog.FavoriteState reviewFavorite;
     private boolean favoriteWriting, reviewPixelsConfirmed;
+    private java.util.function.BiConsumer<String, CompanionPhotoExportFlow.Review> photoExportAction;
+    private Button photoExportButton;
+    private TextView photoExportStatus;
+    private boolean photoExportBusy, reviewReceiptRecorded;
     private final ArrayList<String> galleryReceipts = new ArrayList<>();
     private TextView cameraCaption;
     private Button cameraButton, hideButton, rollButton, captureButton, framingButton;
@@ -355,6 +359,12 @@ final class CompanionPresentation extends Presentation {
 
     int selectedTab() {
         return tab < 0 ? initialTab : tab;
+    }
+
+    void setPhotoExportAction(String hostPackage,
+                              java.util.function.BiConsumer<String, CompanionPhotoExportFlow.Review> action) {
+        photoExportAction = CompanionPhotoExportFlow.enabledInPackage(hostPackage) ? action : null;
+        refreshPhotoExportControl();
     }
 
     CompanionViewState viewState() {
@@ -3403,6 +3413,13 @@ final class CompanionPresentation extends Presentation {
         favoriteStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         favoriteStatus.setVisibility(View.GONE);
         append(body, favoriteStatus, 3);
+        photoExportButton = button("Save original PNG…", this::requestPhotoExport);
+        photoExportButton.setVisibility(View.GONE);
+        append(body, photoExportButton, 5);
+        photoExportStatus = label("", 13, MUTED);
+        photoExportStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        photoExportStatus.setVisibility(View.GONE);
+        append(body, photoExportStatus, 3);
         galleryButton = button("Saved gallery", () -> {
             if (photoStrip == null || tab != CAMERA_TAB || stopped) return;
             galleryOpen = !galleryOpen;
@@ -3525,6 +3542,7 @@ final class CompanionPresentation extends Presentation {
 
     private void updateCameraControls() {
         if (tab != CAMERA_TAB || cameraStatus == null) return;
+        refreshPhotoExportControl();
         boolean camera = state(STATE_CAMERA);
         boolean ready = gameState >= 0 && !state(STATE_BUSY) && viewfinderRequest == 0 &&
                 cameraToggleDeadline == 0;
@@ -3758,6 +3776,8 @@ final class CompanionPresentation extends Presentation {
         long generation = ++reviewGeneration;
         cancelPhotoReviewJob();
         retireReviewFavorite();
+        resetPhotoExportControl();
+        refreshPhotoExportControl();
         favoriteToggle.setVisibility(View.VISIBLE);
         favoriteStatus.setVisibility(View.VISIBLE);
         setText(favoriteStatus, "Checking favorites.");
@@ -3803,6 +3823,7 @@ final class CompanionPresentation extends Presentation {
         target.setImageBitmap(result);
         reviewPixelsConfirmed = result != null;
         refreshFavoriteControl();
+        refreshPhotoExportControl();
         if (result == null) {
             if (photoThumbs.remove(filename) != null) rebuildPhotoStrip();
             setText(cameraPreviewStatus, "Saved photo unavailable. The file may have been moved or deleted.");
@@ -3817,6 +3838,44 @@ final class CompanionPresentation extends Presentation {
         favoriteRead = null;
         reviewFavorite = null;
         reviewPixelsConfirmed = false;
+        reviewReceiptRecorded = false;
+    }
+
+    private void resetPhotoExportControl() {
+        photoExportBusy = false;
+        if (photoExportStatus != null) {
+            setText(photoExportStatus, "");
+            photoExportStatus.setVisibility(View.GONE);
+        }
+    }
+
+    private void refreshPhotoExportControl() {
+        if (photoExportButton == null) return;
+        boolean showing = reviewedPhoto != null && !stopped && tab == CAMERA_TAB && photoExportAction != null;
+        photoExportButton.setVisibility(showing ? View.VISIBLE : View.GONE);
+        photoExportButton.setEnabled(showing && activityForeground && reviewPixelsConfirmed
+                && reviewReceiptRecorded && !photoExportBusy);
+    }
+
+    private void requestPhotoExport() {
+        if (photoExportAction == null || reviewedPhoto == null || !activityForeground
+                || !reviewPixelsConfirmed || !reviewReceiptRecorded || photoExportBusy || stopped
+                || tab != CAMERA_TAB) return;
+        final long generation = reviewGeneration;
+        final String filename = reviewedPhoto;
+        final ImageView target = cameraPreview;
+        photoExportAction.accept(filename, new CompanionPhotoExportFlow.Review() {
+            @Override public boolean current() {
+                return currentReview(generation, filename, target) && reviewPixelsConfirmed && reviewReceiptRecorded;
+            }
+            @Override public void status(String message, boolean busy) {
+                if (!current() || photoExportStatus == null) return;
+                photoExportBusy = busy;
+                setText(photoExportStatus, message);
+                photoExportStatus.setVisibility(View.VISIBLE);
+                refreshPhotoExportControl();
+            }
+        });
     }
 
     private void refreshFavoriteControl() {
@@ -3836,13 +3895,21 @@ final class CompanionPresentation extends Presentation {
             try { state = CompanionPhotoCatalog.favoriteState(app, filename); }
             catch (java.io.IOException | RuntimeException unavailable) { /* Only favorites fail closed. */ }
             final CompanionPhotoCatalog.FavoriteState result = state;
+            boolean recorded = state != null && state.recorded;
+            if (state == null) {
+                try { recorded = CompanionPhotoCatalog.containsRecordedCapture(app, filename); }
+                catch (java.io.IOException | RuntimeException unavailable) { /* Export also fails closed. */ }
+            }
+            final boolean knownCapture = recorded;
             handler.post(() -> {
                 if (!currentReview(generation, filename, target)) return;
                 favoriteRead = null;
                 reviewFavorite = result;
+                reviewReceiptRecorded = knownCapture;
                 setText(favoriteStatus, result == null ? "Favorites unavailable. Reopen the photo to retry."
                         : result.recorded ? "" : "Only recorded captures can be favorited.");
                 refreshFavoriteControl();
+                refreshPhotoExportControl();
             });
         });
         if (favoriteRead == null) setText(favoriteStatus, "Favorites busy. Reopen the photo to retry.");
@@ -3915,6 +3982,9 @@ final class CompanionPresentation extends Presentation {
         ++reviewGeneration;
         reviewedPhoto = null;
         retireReviewFavorite();
+        resetPhotoExportControl();
+        photoExportButton = null;
+        photoExportStatus = null;
         cancelPhotoReviewJob();
         cancelPhotoThumbnails();
         photoStrip = null;
@@ -3930,6 +4000,8 @@ final class CompanionPresentation extends Presentation {
         ++reviewGeneration;
         reviewedPhoto = null;
         retireReviewFavorite();
+        resetPhotoExportControl();
+        refreshPhotoExportControl();
         cancelPhotoReviewJob();
         cameraPreview.setContentDescription("Game view");
         cameraPreview.setImageDrawable(null);

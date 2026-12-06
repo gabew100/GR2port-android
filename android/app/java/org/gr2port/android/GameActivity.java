@@ -46,6 +46,7 @@ public final class GameActivity extends SDLActivity {
     private final CompanionDisplayRoute companionRoute = new CompanionDisplayRoute();
     private TouchControls touchControls;
     private boolean resumed;
+    private CompanionPhotoExportFlow photoExport;
     private final FourFingerTap companionTap = new FourFingerTap();
     private final Handler companionHandler = new Handler(Looper.getMainLooper());
     private static native void nativeSetCompanionHostForeground(boolean foreground);
@@ -168,6 +169,7 @@ public final class GameActivity extends SDLActivity {
 
     @Override protected void onPause() {
         resumed = false;
+        if (photoExport != null) photoExport.onHostPaused();
         publishCompanionHostForeground(false);
         if (companion != null) companion.setActivityForeground(false);
         updateTouchControls();
@@ -181,7 +183,26 @@ public final class GameActivity extends SDLActivity {
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         if (!hasFocus && touchControls != null) touchControls.releaseAll();
+        if (!hasFocus && photoExport != null) photoExport.onHostPaused();
         super.onWindowFocusChanged(hasFocus);
+    }
+
+    private boolean photoExportForeground() {
+        return started && resumed && hasWindowFocus() && !restarting && !isFinishing() && !isDestroyed();
+    }
+
+    private void startPhotoExport(String receipt, CompanionPhotoExportFlow.Review review) {
+        if (!CompanionPhotoExportFlow.enabledInPackage(getPackageName())) return;
+        if (photoExport == null) photoExport = new CompanionPhotoExportFlow(this, this::photoExportForeground);
+        photoExport.begin(receipt, review);
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (CompanionPhotoExportFlow.ownsRequestCode(requestCode)) {
+            if (photoExport != null) photoExport.onResult(requestCode, resultCode, data);
+            return;
+        }
+        super.onActivityResult(requestCode, resultCode, data);
     }
 
     private void updateTouchControls() {
@@ -218,6 +239,10 @@ public final class GameActivity extends SDLActivity {
 
     @Override protected void onDestroy() {
         started = false;
+        if (photoExport != null) {
+            photoExport.close();
+            photoExport = null;
+        }
         if (touchControls != null) touchControls.releaseAll();
         companionHandler.removeCallbacks(companionPoll);
         if (displays != null) displays.unregisterDisplayListener(displayListener);
@@ -342,6 +367,7 @@ public final class GameActivity extends SDLActivity {
         closeCompanion();
         try {
             companion = new CompanionPresentation(this, target, companionState, gameLanguage);
+            companion.setPhotoExportAction(getPackageName(), this::startPhotoExport);
             companion.setActivityForeground(resumed);
             companion.show();
             companionRoute.bound(target.getDisplayId(), target.getName());
@@ -355,6 +381,7 @@ public final class GameActivity extends SDLActivity {
             if (restarting || isFinishing()) {
                 return;
             }
+            if (photoExport != null) photoExport.close();
             Intent restart = new Intent(this, RestartActivity.class);
             restart.putExtra(RestartActivity.GAME_PID, Process.myPid());
             startActivity(restart);
