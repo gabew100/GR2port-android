@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2026 GR2port Android contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 
+import hashlib
 import os
 import sys
 import shlex
@@ -87,6 +88,9 @@ class Preflight(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "title ID"):
             verify_fixture(PROBE, "CUSA03694/../", self.read)
         self.assertEqual([], self.calls)
+        with self.assertRaisesRegex(ValueError, "metadata SHA-256"):
+            verify_fixture(PROBE, "CUSA03694", self.read, patch_sha256="invalid")
+        self.assertEqual([], self.calls)
         package = ("run-as", QA_PACKAGE)
         private = f"/data/user/0/{QA_PACKAGE}"
         self.reply[(*package, "readlink", "-f", "/sdcard")] = "/storage/emulated/0"
@@ -159,8 +163,25 @@ class FixtureShell(unittest.TestCase):
             script = script.replace(android, str(self.root / local))
         return subprocess.check_output(["sh", "-c", script], text=True, timeout=5).strip()
 
-    def probe(self):
-        return verify_fixture(PROBE, self.title, self.read)
+    def probe(self, **options):
+        return verify_fixture(PROBE, self.title, self.read, **options)
+
+    def test_exact_patch_metadata_for_staged_and_imported_layouts(self):
+        expected = hashlib.sha256(b"fixture").hexdigest()
+        for imported in (False, True):
+            with self.subTest(imported=imported):
+                _, patch = self.add_game(imported=imported)
+                self.assertEqual(1, self.probe(patch_sha256=expected))
+                patch.write_bytes(b"different fixture")
+                with self.assertRaisesRegex(ValueError, "differs from the expected fixture"):
+                    self.probe(patch_sha256=expected)
+
+    def test_does_not_hash_oversized_patch_metadata(self):
+        _, patch = self.add_game(imported=True)
+        payload = b"x" * 65537
+        patch.write_bytes(payload)
+        with self.assertRaisesRegex(ValueError, "exceeds size limit"):
+            self.probe(patch_sha256=hashlib.sha256(payload).hexdigest())
 
     def test_staged_and_launcher_import_layouts(self):
         self.add_game(imported=False)

@@ -45,10 +45,12 @@ def verify(adb, expected, read_device=read):
     return android
 
 
-def verify_fixture(adb, title, read_device=read):
+def verify_fixture(adb, title, read_device=read, *, patch_sha256=None):
     """Probe known QA paths only; call after verify(), without launching the game."""
     if not TITLE_ID.fullmatch(title):
         raise ValueError("expected a title ID such as CUSA03694")
+    if patch_sha256 is not None and not SHA256.fullmatch(patch_sha256):
+        raise ValueError("expected a lowercase patch metadata SHA-256")
     external = f"/sdcard/Android/data/{QA_PACKAGE}/files"
     private = read_device(adb, "run-as", QA_PACKAGE, "pwd")
     if not PRIVATE_ROOT.fullmatch(private):
@@ -77,7 +79,14 @@ else
     exit 1
 fi
 meta "$game/{title}/sce_sys/param.sfo" "$canonical/{title}/sce_sys/param.sfo"
-meta "$game/$update/sce_sys/param.sfo" "$canonical/$update/sce_sys/param.sfo"
+patch_meta="$game/$update/sce_sys/param.sfo"
+meta "$patch_meta" "$canonical/$update/sce_sys/param.sfo"
+expected_patch='{patch_sha256 or ""}'
+if [ -n "$expected_patch" ]; then
+    [ "$(wc -c < "$patch_meta")" -le 65536 ] || exit 1
+    digest=$(sha256sum "$patch_meta")
+    [ "${{digest%% *}}" = "$expected_patch" ] || exit 42
+fi
 [ -d '{save}' ]
 inside '{save}' '{save}'
 n=0
@@ -93,7 +102,9 @@ printf '%s\\n' "$n"
     try:
         count = read_device(adb, "run-as", QA_PACKAGE, "sh", "-c", shlex.quote(script))
     except subprocess.CalledProcessError as exc:
-        raise ValueError("missing or redirected QA game or save metadata") from exc
+        if patch_sha256 is not None and exc.returncode == 42:
+            raise ValueError("QA patch metadata differs from the expected fixture") from exc
+        raise ValueError("missing or redirected QA game or save metadata, or patch metadata exceeds size limit") from exc
     if not re.fullmatch(r"[1-9][0-9]{0,3}", count):
         raise ValueError("no verified QA save slots for the requested title")
     return int(count)
@@ -107,23 +118,31 @@ def main():
     parser.add_argument("--apk-sha256", required=True)
     parser.add_argument("--fixture-title",
                         help="Also check the isolated game's files and save slots for this title ID")
+    parser.add_argument("--patch-metadata-sha256",
+                        help="Compare the isolated update param.sfo with a known fixture digest")
     args = parser.parse_args()
     if not args.serial.strip() or (args.port is not None and not 1 <= args.port <= 65535):
         parser.error("supply an exact nonempty ADB serial and a valid optional port")
     if args.fixture_title and not TITLE_ID.fullmatch(args.fixture_title):
         parser.error("--fixture-title must be CUSA followed by five digits")
+    if args.patch_metadata_sha256 is not None and (not args.fixture_title or
+                                                    not SHA256.fullmatch(args.patch_metadata_sha256.lower())):
+        parser.error("--patch-metadata-sha256 requires --fixture-title and a SHA-256 digest")
     adb = [args.adb]
     if args.port is not None:
         adb += ["-P", str(args.port)]
     adb += ["-s", args.serial]
     try:
         android = verify(adb, args.apk_sha256.lower())
-        slots = verify_fixture(adb, args.fixture_title) if args.fixture_title else None
+        patch = args.patch_metadata_sha256.lower() if args.patch_metadata_sha256 else None
+        slots = verify_fixture(adb, args.fixture_title, patch_sha256=patch) if args.fixture_title else None
     except (ValueError, subprocess.SubprocessError, OSError, UnicodeError) as exc:
         parser.exit(1, f"Companion QA preflight failed: {exc}\n")
     print(f"Verified {QA_PACKAGE} on AYN Thor Android {android}; APK SHA-256 matches.")
     if slots is not None:
         print(f"Found isolated {args.fixture_title} base/update metadata and {slots} save slots.")
+    if patch is not None:
+        print("Installed QA patch metadata matches the expected fixture.")
 
 
 if __name__ == "__main__":
