@@ -69,8 +69,10 @@ An unchecked item may have verified partial work; complete it only when its orig
 | B07 | Partial | Camera opening/closing stays pending until the game shows the requested state, or times out. Foreground, tab and session changes retire old feedback. Picture Roll says requested, not opened. Twenty-two local Camera and lifecycle tests passed. | Simultaneous physical input and authoritative Picture Roll-open evidence still require Thor validation. |
 | F05 | Partial | Optional touch-only search filters live observed mission IDs and their exact localized titles without revealing undiscovered titles or taking gameplay keyboard focus. Twelve API 33/35 tests passed. | District search and a verified completed/replay archive are not exposed. Confirm lower-screen browsing and focus on Thor. |
 | C06 | Partial | Map wait, stale/interrupted feed, transition failure and actual Android-host backgrounding read differently. Unusable frames do not keep a live follow label or invite touch. Sixty-eight local focused/regression cases passed. | Confirm screen-reader announcements, native menu/loading states and all four pages on Thor. |
+| D04 | Partial | `e316a7bf5`: Clear references the exact displayed District frame. A live target change, including a clear/reselection of the same marker, retires the old request. The Android binding regression and 23 native no-mutation cases passed; optimized Android ARM64 source compiled. | Test the real HUD on Thor; named marker selection remains separate. |
+| F09 | Partial | Gear can bookmark one live inventory item per verified shape in a named session plan. Explicit replacements update only that plan, never the game's equipped items. Missing data, stale controls and title transitions cannot carry plans forward. All 32 local Gear cases passed. | Verify the slots and workflows on Thor. The game does not expose a unique ID for identical replacements or a durable save ID. |
 
-Latest verification: 74 pure UI and 88 input ownership checks, 146 Robolectric Companion checks and
+Latest verification: 74 pure UI and 88 input ownership checks, 175 Robolectric Companion checks and
 12 launcher cases passed locally, along with native ownership, preview sizing,
 journal scope and marker snapshot fixtures. Android Java/D8/aapt2 compilation,
 Android ARM64 NDK r30 and affected desktop source checks passed. Full hosted

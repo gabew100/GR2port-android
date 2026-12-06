@@ -269,6 +269,12 @@ final class CompanionPresentation extends Presentation {
     private CompanionTalismanInventory.Item compareFirst, compareSecond;
     private boolean compareExpired;
     private long inventoryRenderEpoch;
+    // Read-only bookmarks in this presentation only. Native TalismanEquipped's three
+    // Shape1..Shape3 keys correspond to packed shapes 1..3; unknown shapes never enter.
+    private final CompanionTalismanInventory.Item[] loadout = new CompanionTalismanInventory.Item[3];
+    private static final String[] LOADOUT_NAMES = {"My loadout", "Exploration", "Combat", "Challenge"};
+    private int loadoutName;
+    private boolean loadoutExpanded;
     private int selectedTalisman, selectedUpgrade;
     // Optional next-level reminders only. Never sent to the guest or saved in viewState().
     private static final class UpgradeTarget {
@@ -518,6 +524,7 @@ final class CompanionPresentation extends Presentation {
         stopped = true;
         closeMissionSearch();
         clearInventoryComparison(false);
+        clearLoadout();
         closeMarkerInspector();
         cancelMapObjective();
         cancelMapTransition();
@@ -656,6 +663,7 @@ final class CompanionPresentation extends Presentation {
         journalLive = false;
         objectiveHistory.clear();
         clearInventoryComparison(false);
+        clearLoadout();
         validateUpgradeTargets(null);
         inventorySelected = 0;
         updateMetrics(null);
@@ -1751,6 +1759,7 @@ final class CompanionPresentation extends Presentation {
         if (!live) closeMissionSearch();
         objectiveHistory.observe(live && gameState >= 0 ? sample : null);
         validateUpgradeTargets(live && gameState >= 0 ? sample : null);
+        if (!live || gameState < 0) clearLoadout();
         if (!live && compareFirst != null) clearInventoryComparison(true);
         if (sample == null || data.equals(journalPayload)) {
             if (freshnessChanged) {
@@ -1787,9 +1796,10 @@ final class CompanionPresentation extends Presentation {
                 updateMissionWaypointUi();
             }
         }
-        boolean gearChanged = (tab == GEAR_TAB || compareFirst != null) &&
+        boolean gearChanged = (tab == GEAR_TAB || compareFirst != null || loadoutCount() != 0) &&
                 journalChanged(previous, "Level", "upgrades", "equipped", "talismans");
         if (gearChanged && compareFirst != null) validateInventoryComparison(inventorySnapshot());
+        if (gearChanged && loadoutCount() != 0) validateLoadout(inventorySnapshot());
         // The Gear overview is live-only. Compare typed values: "2" is not a reported 2.
         boolean progressChanged = tab == GEAR_TAB && !powerUp && !inventoryOpen && live &&
                 (journalCounter(previous, "ClearEpisodeNum") != journalCounter(journal, "ClearEpisodeNum") ||
@@ -2631,6 +2641,22 @@ final class CompanionPresentation extends Presentation {
         append(liveJournal, detail, 9);
         final long renderEpoch = inventoryRenderEpoch;
         final CompanionTalismanInventory.Item first = compareFirst;
+        // Comparing and building a plan are separate tasks; don't add more controls while comparing.
+        if (first == null && liveLoadout() && canPlanItem(item)) {
+            int shape = item.shape - 1;
+            CompanionTalismanInventory.Item prior = loadout[shape];
+            boolean remove = sameInventoryItem(prior, item);
+            String action = remove ? "Remove from loadout" : prior == null ? "Add to loadout" :
+                    "Replace planned " + SHAPES[shape] + " (slot " + prior.slot + ")";
+            append(liveJournal, button(action, () -> {
+                if (!canEditLoadout(renderEpoch) || loadout[shape] != prior ||
+                        inventorySelected != item.fingerprint || !inventoryContains(inventorySnapshot(), item)) return;
+                loadout[shape] = remove ? null : item;
+                if (loadoutCount() == 0) clearLoadout();
+                inventorySelected = 0;
+                refreshInventory();
+            }), 6);
+        }
         if (journalLive && (first == null || item.slot != first.slot)) {
             append(liveJournal, button(first == null ? "Compare with another talisman" :
                     "Compare to first talisman", () -> chooseForComparison(item, first, renderEpoch)), 6);
@@ -2639,6 +2665,80 @@ final class CompanionPresentation extends Presentation {
             inventorySelected = 0;
             refreshInventory();
         }), 7);
+    }
+
+    private int loadoutCount() {
+        int count = 0;
+        for (CompanionTalismanInventory.Item item : loadout) if (item != null) count++;
+        return count;
+    }
+
+    private void clearLoadout() {
+        java.util.Arrays.fill(loadout, null);
+        loadoutName = 0;
+        loadoutExpanded = false;
+    }
+
+    private boolean liveLoadout() {
+        // A journal generation is a title/session boundary, not a durable save identity.
+        return !stopped && journalLive && gameState >= 0 && observedJournalGeneration > 0;
+    }
+
+    private boolean canEditLoadout(long epoch) {
+        return liveLoadout() && tab == GEAR_TAB && inventoryOpen && !powerUp &&
+                compareFirst == null && inventoryRenderEpoch == epoch;
+    }
+
+    private static boolean canPlanItem(CompanionTalismanInventory.Item item) {
+        return item.hasKnownShape() && (item.worn != CompanionTalismanInventory.Worn.EQUIPPED ||
+                item.socket == item.shape - 1);
+    }
+
+    private void validateLoadout(CompanionTalismanInventory inventory) {
+        if (!liveLoadout() || inventory.status != CompanionTalismanInventory.Status.AVAILABLE) {
+            clearLoadout();
+            return;
+        }
+        for (int i = 0; i < loadout.length; i++) {
+            if (loadout[i] == null) continue;
+            boolean found = false;
+            for (CompanionTalismanInventory.Item current : inventory.items) {
+                if (sameInventoryItem(loadout[i], current) && canPlanItem(current)) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) loadout[i] = null;
+        }
+        if (loadoutCount() == 0) clearLoadout();
+    }
+
+    private void renderLoadout(long epoch) {
+        int count = loadoutCount();
+        if (count == 0) return;
+        append(liveJournal, button((loadoutExpanded ? "Hide loadout: " : "View loadout: ") +
+                LOADOUT_NAMES[loadoutName] + " (" + count + "/3)", () -> {
+            if (!canEditLoadout(epoch)) return;
+            loadoutExpanded = !loadoutExpanded;
+            refreshInventory();
+        }), 4);
+        if (!loadoutExpanded) return;
+        LinearLayout plan = detailPanel();
+        plan.addView(label("Session bookmarks only. Nothing is equipped.", 14, MUTED));
+        for (int i = 0; i < loadout.length; i++)
+            append(plan, label(SHAPES[i] + ": " + (loadout[i] == null ? "Not planned" :
+                    comparisonItemName(loadout[i])), 15, PAPER), 4);
+        append(plan, button("Change plan name", () -> {
+            if (!canEditLoadout(epoch)) return;
+            loadoutName = (loadoutName + 1) % LOADOUT_NAMES.length;
+            refreshInventory();
+        }), 4);
+        append(plan, button("Clear loadout", () -> {
+            if (!canEditLoadout(epoch)) return;
+            clearLoadout();
+            refreshInventory();
+        }), 4);
+        append(liveJournal, plan, 6);
     }
 
     private void renderInventory() {
@@ -2691,6 +2791,7 @@ final class CompanionPresentation extends Presentation {
             return;
         }
         liveJournal.addView(heading("Inventory", 19));
+        if (compareFirst == null && liveLoadout()) renderLoadout(inventoryRenderEpoch);
         append(liveJournal, button("Shape: " + (inventoryShape == 0 ? "All" : inventoryShapeName(inventoryShape)),
                 () -> { inventoryPicker = 1; inventoryPickerPage = 0; refreshInventory(); }), 4);
         append(liveJournal, button("Skill: " + (inventorySkill == 0 ? "All" : inventorySkillName(inventorySkill)),
