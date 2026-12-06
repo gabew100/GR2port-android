@@ -39,6 +39,8 @@ public final class GameActivity extends SDLActivity {
     private DisplayManager displays;
     private CompanionPresentation companion;
     private int companionTab;
+    private int preferredCompanionDisplay = Display.INVALID_DISPLAY;
+    private String preferredCompanionDisplayName;
     private TouchControls touchControls;
     private boolean resumed;
     private final FourFingerTap companionTap = new FourFingerTap();
@@ -217,17 +219,37 @@ public final class GameActivity extends SDLActivity {
     private Display findCompanionDisplay() {
         if (displays == null) return null;
         int mainId = getDisplay() == null ? Display.DEFAULT_DISPLAY : getDisplay().getDisplayId();
+        // Once a display is used, never move the Companion onto another matching panel
+        // merely because the original switched off or HDMI/casting became available.
+        if (preferredCompanionDisplay != Display.INVALID_DISPLAY) {
+            Display selected = displays.getDisplay(preferredCompanionDisplay);
+            return eligibleCompanionDisplay(selected, mainId) &&
+                    selected.getName().equals(preferredCompanionDisplayName) ? selected : null;
+        }
+        Display match = null;
         for (Display display : displays.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION)) {
-            if (display.getDisplayId() == mainId || !display.isValid() ||
-                    display.getState() != Display.STATE_ON ||
-                    (display.getFlags() & Display.FLAG_PRIVATE) != 0) continue;
-            Display.Mode mode = display.getMode();
-            if (Math.max(mode.getPhysicalWidth(), mode.getPhysicalHeight()) == 1240 &&
-                    Math.min(mode.getPhysicalWidth(), mode.getPhysicalHeight()) == 1080) {
-                return display;
+            if (eligibleCompanionDisplay(display, mainId) && supportsThorPanel(display)) {
+                if (match != null) return null; // Ambiguous fallback; don't guess which screen.
+                match = display;
             }
         }
-        return null;
+        return match;
+    }
+
+    private static boolean eligibleCompanionDisplay(Display display, int mainId) {
+        return display != null && display.getDisplayId() != mainId && display.isValid() &&
+                display.getState() == Display.STATE_ON &&
+                (display.getFlags() & Display.FLAG_PRIVATE) == 0 &&
+                (display.getFlags() & Display.FLAG_PRESENTATION) != 0;
+    }
+
+    private static boolean supportsThorPanel(Display display) {
+        for (Display.Mode mode : display.getSupportedModes()) {
+            if (CompanionUiState.isThorPanelMode(mode.getPhysicalWidth(), mode.getPhysicalHeight()))
+                return true;
+        }
+        Display.Mode current = display.getMode();
+        return CompanionUiState.isThorPanelMode(current.getPhysicalWidth(), current.getPhysicalHeight());
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
@@ -289,6 +311,8 @@ public final class GameActivity extends SDLActivity {
             companion = new CompanionPresentation(this, target, companionTab);
             companion.setActivityForeground(resumed);
             companion.show();
+            preferredCompanionDisplay = target.getDisplayId();
+            preferredCompanionDisplayName = target.getName();
         } catch (WindowManager.InvalidDisplayException unavailable) {
             closeCompanion();
         }

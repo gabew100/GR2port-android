@@ -16,6 +16,10 @@ public final class CompanionUiStateTest {
         check(CompanionUiState.clampTab(3, 4) == 3, "camera selection");
         check(CompanionUiState.clampTab(-1, 4) == 0, "uninitialized tab falls back to map");
         check(CompanionUiState.clampTab(4, 4) == 0, "unknown tab falls back to map");
+        check(CompanionUiState.isThorPanelMode(1240, 1080), "Thor native lower-screen mode");
+        check(CompanionUiState.isThorPanelMode(1080, 1240), "orientation-independent lower-screen mode");
+        check(!CompanionUiState.isThorPanelMode(1920, 1080), "external 1080p mode does not match");
+        check(!CompanionUiState.isThorPanelMode(1240, 720), "both panel dimensions must match");
 
         check(CompanionUiState.missionToShow("ep04", "sm01", "ep05").equals("ep04"),
                 "a waypoint cannot replace the active mission objective");

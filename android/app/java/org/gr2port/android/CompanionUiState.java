@@ -9,6 +9,10 @@ import java.util.regex.Pattern;
 final class CompanionUiState {
     // Keep a last frame briefly through a transition, but never act on an old image.
     static final long MAP_INPUT_MS = 500;
+
+    static boolean isThorPanelMode(int width, int height) {
+        return Math.max(width, height) == 1240 && Math.min(width, height) == 1080;
+    }
     // The native marker registry and RequestMissionWaypoint use exact two-digit IDs.
     private static final Pattern MISSION_ID = Pattern.compile("(?:eps|ep|sm|cm|dm)[0-9]{2}");
     // Story seeds use _a for an episode start and _NNNNNm/_NNNNNs for scripted stages.
