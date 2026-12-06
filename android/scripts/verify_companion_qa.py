@@ -6,12 +6,14 @@
 
 import argparse
 import re
+import shlex
 import subprocess
 
 QA_PACKAGE = "org.gr2port.android.companionqa"
 SHA256 = re.compile(r"[0-9a-f]{64}")
 BASE_APK = re.compile(r"package:(/data/app/[-\w./~=]+/base\.apk)")
 PRIVATE_ROOT = re.compile(r"/data/(?:user/[0-9]+|data)/" + re.escape(QA_PACKAGE))
+TITLE_ID = re.compile(r"CUSA[0-9]{5}")
 
 
 def read(adb, *parts):
@@ -43,24 +45,84 @@ def verify(adb, expected, read_device=read):
     return android
 
 
+def verify_fixture(adb, title, read_device=read):
+    """Probe known QA paths only; call after verify(), without launching the game."""
+    if not TITLE_ID.fullmatch(title):
+        raise ValueError("expected a title ID such as CUSA03694")
+    external = f"/sdcard/Android/data/{QA_PACKAGE}/files"
+    private = read_device(adb, "run-as", QA_PACKAGE, "pwd")
+    if not PRIVATE_ROOT.fullmatch(private):
+        raise ValueError("could not verify the isolated QA fixture sandbox")
+    storage = read_device(adb, "run-as", QA_PACKAGE, "readlink", "-f", "/sdcard")
+    if not re.fullmatch(r"/(?:storage/emulated/[0-9]+|mnt/user/[0-9]+/primary)", storage):
+        raise ValueError("unrecognized external storage root")
+    resolved = storage + external.removeprefix("/sdcard")
+    canonical_private = read_device(adb, "run-as", QA_PACKAGE, "readlink", "-f", private)
+    user_zero = {f"/data/data/{QA_PACKAGE}", f"/data/user/0/{QA_PACKAGE}"}
+    if canonical_private != private and not {private, canonical_private} <= user_zero:
+        raise ValueError("redirected private QA fixture sandbox")
+    save = f"{canonical_private}/files/GR2port/savedata/{title}"
+    # Android's shell receives a command string. Quote the complete inner
+    # script once, and accept only the two layouts we actually stage.
+    script = f"""
+set -eu
+inside() {{ [ "$(readlink -f "$1")" = "$2" ]; }}
+meta() {{ inside "$1" "$2" && [ -f "$1" ] && [ -r "$1" ] && [ -s "$1" ]; }}
+inside '{external}' '{resolved}'
+if [ -d '{external}/game-import' ]; then
+    game='{external}/game-import'; canonical='{resolved}/game-import'; update='{title}-patch'
+elif [ ! -L '{external}/game-import' ]; then
+    game='{external}/game'; canonical='{resolved}/game'; update='{title}-patch-1.11'
+else
+    exit 1
+fi
+meta "$game/{title}/sce_sys/param.sfo" "$canonical/{title}/sce_sys/param.sfo"
+meta "$game/$update/sce_sys/param.sfo" "$canonical/$update/sce_sys/param.sfo"
+[ -d '{save}' ]
+inside '{save}' '{save}'
+n=0
+for folder in '{save}'/data[0-9][0-9][0-9][0-9]; do
+    if [ -d "$folder" ]; then
+        meta "$folder/sce_sys/param.sfo" "$folder/sce_sys/param.sfo"
+        n=$((n+1))
+    fi
+done
+printf '%s\\n' "$n"
+"""
+    try:
+        count = read_device(adb, "run-as", QA_PACKAGE, "sh", "-c", shlex.quote(script))
+    except subprocess.CalledProcessError as exc:
+        raise ValueError("missing or redirected QA game or save metadata") from exc
+    if not re.fullmatch(r"[1-9][0-9]{0,3}", count):
+        raise ValueError("no verified QA save slots for the requested title")
+    return int(count)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--adb", default="adb")
     parser.add_argument("--port", type=int)
     parser.add_argument("--serial", required=True)
     parser.add_argument("--apk-sha256", required=True)
+    parser.add_argument("--fixture-title",
+                        help="Also check the isolated game's files and save slots for this title ID")
     args = parser.parse_args()
     if not args.serial.strip() or (args.port is not None and not 1 <= args.port <= 65535):
         parser.error("supply an exact nonempty ADB serial and a valid optional port")
+    if args.fixture_title and not TITLE_ID.fullmatch(args.fixture_title):
+        parser.error("--fixture-title must be CUSA followed by five digits")
     adb = [args.adb]
     if args.port is not None:
         adb += ["-P", str(args.port)]
     adb += ["-s", args.serial]
     try:
         android = verify(adb, args.apk_sha256.lower())
+        slots = verify_fixture(adb, args.fixture_title) if args.fixture_title else None
     except (ValueError, subprocess.SubprocessError, OSError, UnicodeError) as exc:
         parser.exit(1, f"Companion QA preflight failed: {exc}\n")
     print(f"Verified {QA_PACKAGE} on AYN Thor Android {android}; APK SHA-256 matches.")
+    if slots is not None:
+        print(f"Found isolated {args.fixture_title} base/update metadata and {slots} save slots.")
 
 
 if __name__ == "__main__":

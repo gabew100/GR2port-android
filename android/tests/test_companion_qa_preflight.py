@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 import sys
+import shlex
+import subprocess
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from verify_companion_qa import QA_PACKAGE, verify
+from verify_companion_qa import QA_PACKAGE, verify, verify_fixture
 
 SHA = "b" * 64
 APK = f"/data/app/~~token/{QA_PACKAGE}-token/base.apk"
@@ -59,6 +61,54 @@ class Preflight(unittest.TestCase):
         self.reply[("run-as", QA_PACKAGE, "pwd")] = f"/data/data/{QA_PACKAGE}"
         with self.assertRaisesRegex(ValueError, "SHA-256"):
             verify(PROBE, "a" * 64, self.read)
+
+    def test_fixture_probe_is_scoped_and_reports_only_count(self):
+        package = ("run-as", QA_PACKAGE)
+        private = f"/data/user/0/{QA_PACKAGE}"
+        canonical = f"/data/data/{QA_PACKAGE}"
+        self.reply[(*package, "readlink", "-f", "/sdcard")] = "/storage/emulated/0"
+        self.reply[(*package, "readlink", "-f", private)] = canonical
+
+        def fixture_read(adb, *args):
+            if args[:4] == (*package, "sh", "-c"):
+                script, = shlex.split(args[-1])
+                self.assertIn(f"{canonical}/files/GR2port/savedata/CUSA03694", script)
+                self.assertIn(f"/sdcard/Android/data/{QA_PACKAGE}/files", script)
+                self.assertNotIn("/org.gr2port.android/", script)
+                self.assertNotRegex(script, r"\b(cat|mv|rm|mkdir|cp)\b")
+                return "12"
+            return self.read(adb, *args)
+
+        self.assertEqual(12, verify_fixture(PROBE, "CUSA03694", fixture_read))
+
+    def test_fixture_probe_rejects_untrusted_title_or_redirected_private_root(self):
+        with self.assertRaisesRegex(ValueError, "title ID"):
+            verify_fixture(PROBE, "CUSA03694/../", self.read)
+        self.assertEqual([], self.calls)
+        package = ("run-as", QA_PACKAGE)
+        private = f"/data/user/0/{QA_PACKAGE}"
+        self.reply[(*package, "readlink", "-f", "/sdcard")] = "/storage/emulated/0"
+        self.reply[(*package, "readlink", "-f", private)] = f"/data/user/1/{QA_PACKAGE}"
+        with self.assertRaisesRegex(ValueError, "redirected"):
+            verify_fixture(PROBE, "CUSA03694", self.read)
+
+    def test_fixture_probe_refuses_missing_or_unexpected_slot_count(self):
+        package = ("run-as", QA_PACKAGE)
+        private = f"/data/user/0/{QA_PACKAGE}"
+        self.reply[(*package, "readlink", "-f", "/sdcard")] = "/storage/emulated/0"
+        self.reply[(*package, "readlink", "-f", private)] = private
+        for answer, message in (("0", "no verified"), ("12 extra", "no verified"),
+                                (None, "missing or redirected")):
+            with self.subTest(answer=answer):
+                def fixture_read(adb, *args):
+                    if args[:4] == (*package, "sh", "-c"):
+                        if answer is None:
+                            raise subprocess.CalledProcessError(1, args)
+                        return answer
+                    return self.read(adb, *args)
+
+                with self.assertRaisesRegex(ValueError, message):
+                    verify_fixture(PROBE, "CUSA03694", fixture_read)
 
 
 if __name__ == "__main__":

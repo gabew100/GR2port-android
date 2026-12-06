@@ -52,6 +52,10 @@ same build's artifact. After installing the identified QA package, run
 to verify the device model, application identity, debuggable QA sandbox, and
 exact installed bytes without opening a screen or changing files. This is an
 identity check only; separately verify the device is idle before any test input.
+Add `--fixture-title CUSA03694` (or the corresponding supported title ID) to
+also check that the QA copy has base/update metadata and at least one save slot
+in its private storage. The probe reports only a slot count. It does not verify
+game contents, update version, a playable checkpoint, or gameplay.
 Use fresh imports and copies of saves in QA app storage.
 To copy an already-extracted local dump, open the QA launcher first to create its
 game folder, then run `python android/scripts/stage_game.py --companion-qa
