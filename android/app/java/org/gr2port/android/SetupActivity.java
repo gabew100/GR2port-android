@@ -6,6 +6,7 @@ package org.gr2port.android;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ShortcutInfo;
@@ -26,9 +27,12 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.OpenableColumns;
 import android.text.TextUtils;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -63,6 +67,7 @@ public final class SetupActivity extends Activity {
     private static final int IMPORT_SAVES = 4;
     private static final int EXPORT_PREVIOUS = 5;
     private static final ExecutorService SAVE_WORKER = Executors.newSingleThreadExecutor();
+    private static final ExecutorService LOG_WORKER = Executors.newSingleThreadExecutor();
     private static boolean saveBusy;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static GameImport activeImport;
@@ -146,10 +151,16 @@ public final class SetupActivity extends Activity {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
+    private boolean compactLandscape() {
+        Configuration screen = getResources().getConfiguration();
+        return screen.screenWidthDp >= 600 && screen.screenHeightDp < 400;
+    }
+
     private LinearLayout showPage(boolean setup) {
         Configuration screen = getResources().getConfiguration();
         int width = screen.screenWidthDp;
         boolean landscape = width >= 600 && width > screen.screenHeightDp;
+        boolean compact = !setup && compactLandscape();
         int artHeight = Math.max(200, Math.min(400, screen.screenHeightDp * (setup ? 36 : 46) / 100));
         if (splash == null) splash = LauncherArtwork.load(this, "splash.jpg");
         if (logo == null) logo = LauncherArtwork.load(this, "logo.png");
@@ -168,8 +179,8 @@ public final class SetupActivity extends Activity {
                 landscape ? Gravity.START | Gravity.CENTER_VERTICAL
                           : Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         position.setMarginStart(landscape ? dp(width * 6 / 100) : 0);
-        position.topMargin = dp(landscape || splash == null ? 16 : artHeight - 54);
-        position.bottomMargin = dp(20);
+        position.topMargin = dp(compact ? 8 : landscape || splash == null ? 16 : artHeight - 54);
+        position.bottomMargin = dp(compact ? 8 : 20);
         frame.addView(content, position);
 
         View title;
@@ -181,7 +192,8 @@ public final class SetupActivity extends Activity {
             wordmark.setContentDescription(GAME_TITLE);
             wordmark.setScaleType(ImageView.ScaleType.FIT_CENTER);
             int logoWidth = landscape
-                    ? Math.min(contentWidth, setup ? 232 : screen.screenHeightDp * 2 / 3)
+                    ? Math.min(contentWidth, setup ? 232 : compact ? screen.screenHeightDp / 2
+                            : screen.screenHeightDp * 2 / 3)
                     : contentWidth;
             LinearLayout.LayoutParams logoPosition =
                     new LinearLayout.LayoutParams(dp(logoWidth), dp(logoWidth * 301 / 960));
@@ -197,13 +209,14 @@ public final class SetupActivity extends Activity {
     private void showReady() {
         status = null;
         LinearLayout content = showPage(false);
-        Button playButton = primaryButton(content, "Play", 18, this::play);
+        boolean compact = compactLandscape();
+        Button playButton = primaryButton(content, "Play", compact ? 12 : 18, this::play);
         playButton.setTextSize(22);
         playButton.setMinimumHeight(dp(60));
         addPair(content, menuButton("Graphics Settings", false, this::showGraphics),
                 menuButton("System Language", false, this::showLanguage));
         addPair(content, menuButton("Button Prompts", false, this::showPrompts),
-                menuButton("Save Data", false, this::showSaves));
+                menuButton("Saves & Logs", false, this::showSaves));
         Button cheats = menuButton("Cheats", false, this::showCheats);
         ShortcutManager shortcuts = getSystemService(ShortcutManager.class);
         if (shortcuts != null && shortcuts.isRequestPinShortcutSupported()) {
@@ -216,9 +229,9 @@ public final class SetupActivity extends Activity {
         View rule = new View(this);
         rule.setBackgroundColor(LINE);
         LinearLayout.LayoutParams divider = new LinearLayout.LayoutParams(-1, dp(1));
-        divider.topMargin = dp(16);
+        divider.topMargin = dp(compact ? 10 : 16);
         content.addView(rule, divider);
-        text(content, installedGameStatus(), 12, 10);
+        text(content, installedGameStatus(), 12, compact ? 6 : 10);
         playButton.requestFocus();
     }
 
@@ -255,8 +268,102 @@ public final class SetupActivity extends Activity {
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         addPair(content, menuButton("Graphics Settings", false, this::showGraphics),
                 menuButton("System Language", false, this::showLanguage));
-        button(content, "Save Data", 8, this::showSaves);
+        button(content, "Saves & Logs", 8, this::showSaves);
         baseButton.requestFocus();
+    }
+
+    private void showGameLogs() {
+        Path files = getFilesDir().toPath();
+        Path latest = GameLogs.path(files, false);
+        Path previous = GameLogs.path(files, true);
+        AlertDialog.Builder dialog = new AlertDialog.Builder(this)
+                .setTitle("Share Game Log");
+        boolean hasLatest = GameLogs.available(latest);
+        boolean hasPrevious = GameLogs.available(previous);
+        if (!hasLatest && !hasPrevious) {
+            dialog.setMessage("No game log yet. Launch the game to create one.")
+                    .setPositiveButton("OK", null).show();
+            return;
+        }
+        List<Path> logs = hasLatest && hasPrevious ? List.of(latest, previous)
+                : List.of(hasLatest ? latest : previous);
+        String[] titles = logs.stream()
+                .map(log -> log.equals(latest) ? "Latest game log" : "Previous game log")
+                .toArray(String[]::new);
+        String[] descriptions = logs.stream()
+                .map(log -> log.equals(latest)
+                        ? "After a crash or freeze, before pressing Play again."
+                        : "If you pressed Play once after the crash or freeze.")
+                .toArray(String[]::new);
+        dialog.setAdapter(dialogChoices(titles, descriptions, 1),
+                        (view, index) -> shareGameLog(logs.get(index)))
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private ArrayAdapter<String> dialogChoices(String[] titles, String[] descriptions, int dividerBefore) {
+        return new ArrayAdapter<String>(this, android.R.layout.simple_list_item_1, titles) {
+            @Override
+            public View getView(int position, View convertView, ViewGroup parent) {
+                LinearLayout item = new LinearLayout(SetupActivity.this);
+                item.setOrientation(LinearLayout.VERTICAL);
+                if (position == dividerBefore) {
+                    View divider = new View(SetupActivity.this);
+                    divider.setBackgroundColor(LINE);
+                    LinearLayout.LayoutParams dividerParams = new LinearLayout.LayoutParams(-1, dp(1));
+                    dividerParams.setMargins(dp(24), dp(4), dp(24), dp(4));
+                    item.addView(divider, dividerParams);
+                }
+                LinearLayout row = new LinearLayout(SetupActivity.this);
+                row.setOrientation(LinearLayout.VERTICAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setMinimumHeight(dp(48));
+                row.setPadding(dp(24), dp(12), dp(24), dp(12));
+                TextView title = new TextView(SetupActivity.this);
+                title.setText(titles[position]);
+                title.setTextSize(16);
+                title.setTextColor(PAPER);
+                row.addView(title);
+                if (descriptions != null) {
+                    title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+                    TextView detail = new TextView(SetupActivity.this);
+                    detail.setText(descriptions[position]);
+                    detail.setTextSize(14);
+                    detail.setTextColor(MUTED);
+                    LinearLayout.LayoutParams detailParams = new LinearLayout.LayoutParams(-1, -2);
+                    detailParams.topMargin = dp(4);
+                    row.addView(detail, detailParams);
+                }
+                item.addView(row, new LinearLayout.LayoutParams(-1, -2));
+                return item;
+            }
+        };
+    }
+
+    private void shareGameLog(Path log) {
+        LOG_WORKER.execute(() -> {
+            try {
+                Uri uri = GameLogProvider.snapshot(getApplicationContext(), log);
+                MAIN.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                            .putExtra(Intent.EXTRA_STREAM, uri)
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    send.setClipData(ClipData.newUri(getContentResolver(), "GR2port game log", uri));
+                    try {
+                        startActivity(Intent.createChooser(send, "Share Game Log"));
+                    } catch (ActivityNotFoundException error) {
+                        Toast.makeText(this, "No app can share this file.", Toast.LENGTH_LONG).show();
+                    }
+                });
+            } catch (IOException error) {
+                Log.w("GR2port", "Could not prepare the game log for sharing", error);
+                MAIN.post(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        Toast.makeText(this, "Could not prepare the game log.", Toast.LENGTH_LONG).show();
+                    }
+                });
+            }
+        });
     }
 
     private void showLanguage() {
@@ -477,12 +584,17 @@ public final class SetupActivity extends Activity {
     }
 
     private void showSaves() {
-        if (!savesAvailable()) return;
         new AlertDialog.Builder(this)
-                .setTitle("Save Data")
-                .setItems(new String[] {"Export Saves", "Import Save ZIP", "Export Previous Saves"},
-                        (dialog, which) -> pickSave(which == 0 ? EXPORT_SAVES
-                                : which == 1 ? IMPORT_SAVES : EXPORT_PREVIOUS))
+                .setTitle("Saves & Logs")
+                .setAdapter(dialogChoices(new String[] {"Export Saves", "Import Save ZIP", "Export Previous Saves",
+                        "Share Game Log"}, null, 3), (dialog, which) -> {
+                    switch (which) {
+                        case 0: pickSave(EXPORT_SAVES); break;
+                        case 1: pickSave(IMPORT_SAVES); break;
+                        case 2: pickSave(EXPORT_PREVIOUS); break;
+                        case 3: showGameLogs(); break;
+                    }
+                })
                 .setNegativeButton("Close", null).show();
     }
 

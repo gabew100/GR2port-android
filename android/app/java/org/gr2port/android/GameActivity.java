@@ -13,6 +13,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Process;
+import android.util.Log;
 import android.view.Display;
 import android.view.MotionEvent;
 import android.view.SurfaceHolder;
@@ -23,6 +24,7 @@ import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.WindowMetrics;
 import java.io.File;
+import java.io.IOException;
 import org.libsdl.app.SDLActivity;
 import org.libsdl.app.SDLSurface;
 
@@ -324,6 +326,11 @@ public final class GameActivity extends SDLActivity {
     @Override
     protected String[] getArguments() {
         final File game = GameImport.gameDirectory(this);
+        try {
+            GameLogs.keepPrevious(getFilesDir().toPath());
+        } catch (IOException error) {
+            Log.w("GR2port", "Could not keep the previous game log", error);
+        }
         if (new File(getFilesDir(), "renderer-smoke").delete()) {
             return new String[] { "--android-renderer-smoke" };
         }

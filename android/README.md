@@ -162,7 +162,7 @@ To test the renderer without a dump, run `adb shell run-as org.gr2port.android t
 
 ## Back up and import saves on Android
 
-Close the game, open the GR2port launcher, then choose **Save Data**:
+Close the game, open the GR2port launcher, then choose **Saves & Logs**:
 
 - **Export Saves** writes the current save slots to a ZIP through Android's system file picker.
 - **Import Save ZIP** restores slots from a GR2port export or imports one decrypted PS4 save slot.
@@ -179,6 +179,13 @@ No root, ADB, or blanket storage permission is required.
 
 Run the filesystem regression checks with `bash android/tests/run-save-transfer-tests.sh` (JDK 11+).
 The runner also accepts a local decrypted Apollo CUSA04943 ZIP as an optional compatibility fixture.
+
+## Share a game log
+
+After a freeze or crash, reopen the GR2port launcher and choose **Saves & Logs → Share Game Log → Latest game log**.
+If you have already restarted the game once, choose **Previous game log**. Avoid restarting again
+before sharing, as only the two most recent session logs are kept. Android opens its share
+sheet for the selected log. The launcher keeps the logs on your device until you choose to share one.
 
 ## Drive the AYN Thor from ADB
 
