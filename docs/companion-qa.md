@@ -82,6 +82,16 @@ or on-device. For timing samples include the mode, route, run order, sample wind
 starting/ending temperatures, FPS, p95/p99 frame intervals, and companion preview age/delivery
 rate where measured. Report missing metrics as not measured, not zero.
 
+## Verify capture targets on Thor
+
+With the in-game camera open in one fixed scene, save a port PNG before and
+after hiding the viewfinder. Wait for a fresh preview before the second save.
+Compare the original files' dimensions, HUD, subtitle, gesture, filter, and
+letterbox pixels. Separately take an actual in-game shot and open Picture Roll
+to confirm the guest JPEG path. The port PNG captures the composed game picture,
+not Android or Companion UI. Hide is not a distinct clean capture target; no
+bar-free or subtitle-free behavior is claimed without a matched fixture.
+
 ## Map performance comparison
 
 Capture Android system traces from debuggable builds using the same graphics profile, save, device power settings, and starting temperature. Use an instrumented baseline with only the idle pacing change disabled, so both captures have the same trace sections. Once warmed up, record equal windows for an idle World map, World panning/zooming, and live District tracking. Repeat in alternating order.
