@@ -127,6 +127,9 @@ jobs:
           g++ -std=c++20 -Wall -Wextra -Isrc android/tests/CompanionMapFollowTest.cpp \
             -o "$RUNNER_TEMP/companion-map-follow-test"
           "$RUNNER_TEMP/companion-map-follow-test"
+          g++ -std=c++20 -Wall -Wextra -Isrc android/tests/CompanionFlightTrailTest.cpp \
+            -o "$RUNNER_TEMP/companion-flight-trail-test"
+          "$RUNNER_TEMP/companion-flight-trail-test"
           g++ -std=c++20 -Wall -Wextra -Isrc android/tests/CompanionMapClearTest.cpp \
             -o "$RUNNER_TEMP/companion-map-clear-test"
           "$RUNNER_TEMP/companion-map-clear-test"
