@@ -91,6 +91,7 @@ final class CompanionPresentation extends Presentation {
     private static final long WAYPOINT_NOTICE_MS = 2000;
     private static final long JOURNAL_INTERVAL_MS = 250;
     private static final long CAMERA_INTERVAL_MS = 1000;
+    private static final long CAMERA_TOGGLE_TIMEOUT_MS = 3000;
     private static final long CAMERA_FRAMING_MS = 250; // opt-in ceiling, not a promised frame rate
     private static final String[] SHAPES = {"Circle", "Crescent", "Triangle"};
     private static final String[] SHAPE_SYMBOLS = {"○", "☾", "△"};
@@ -185,6 +186,10 @@ final class CompanionPresentation extends Presentation {
     private TextView cameraCaption;
     private Button cameraButton, hideButton, rollButton, captureButton, framingButton;
     private boolean smootherFraming;
+    // nativeAction only enqueues a controller input; its busy flag clearing is not a guest receipt.
+    private long cameraToggleDeadline;
+    private int cameraToggleGeneration;
+    private boolean cameraWantsOpen, cameraActionOwnsStatus;
     private final int initialTab;
     private int tab = -1;
     private int gameState = -1;
@@ -548,6 +553,7 @@ final class CompanionPresentation extends Presentation {
                 if (tab == CAMERA_TAB) {
                     pollScreenshot();
                     updateCameraPictureEpoch(activityForeground ? nativeGamePictureEpoch() : 0);
+                    observeCameraAction(previousState, now);
                     updateCameraPreview(now);
                     refreshAfterCameraTransition(previousState);
                     pollViewfinderCommand();
@@ -560,6 +566,7 @@ final class CompanionPresentation extends Presentation {
                 updateMapInput(now);
                 if (tab == CAMERA_TAB) {
                     updateCameraPictureEpoch(0);
+                    observeCameraAction(previousState, now);
                     updateCameraPreview(now);
                 }
                 updateMetrics(null);
@@ -2701,12 +2708,13 @@ final class CompanionPresentation extends Presentation {
         image.addView(cameraCaption, captionSpace);
         LinearLayout actions = column();
         cameraActions = actions;
-        cameraButton = button("Open camera", () -> send(CAMERA, ""));
+        final CompanionCompositionPreview preview = cameraPreview;
+        cameraButton = button("Open camera", () -> requestCameraAction(preview, CAMERA));
         styleButton(cameraButton, true);
         actions.addView(cameraButton, new LinearLayout.LayoutParams(-1, -2));
         hideButton = button("Hide viewfinder", this::requestViewfinderCommand);
         captureButton = button("Save screenshot", this::requestScreenshot);
-        rollButton = button("Picture roll", () -> send(ROLL, "Opens on the main screen"));
+        rollButton = button("Picture roll", () -> requestCameraAction(preview, ROLL));
         append(actions, hideButton, 5);
         append(actions, captureButton, 5);
         screenshotStatus = label("Port PNGs are separate from the game’s picture roll.", 13, MUTED);
@@ -2720,7 +2728,6 @@ final class CompanionPresentation extends Presentation {
         // Place the optional guides after the primary actions, not over the photo or shutter.
         Button guideButton = button("Guides: " + compositionGuide.label, () -> {});
         guideButton.setContentDescription("Preview guides: " + compositionGuide.label + ". Tap to change. Saved photos are unchanged.");
-        final CompanionCompositionPreview preview = cameraPreview;
         guideButton.setOnClickListener(v -> {
             if (preview != cameraPreview || reviewedPhoto != null) return;
             compositionGuide = compositionGuide.next();
@@ -2775,7 +2782,8 @@ final class CompanionPresentation extends Presentation {
     private void updateCameraControls() {
         if (tab != CAMERA_TAB || cameraStatus == null) return;
         boolean camera = state(STATE_CAMERA);
-        boolean ready = gameState >= 0 && !state(STATE_BUSY) && viewfinderRequest == 0;
+        boolean ready = gameState >= 0 && !state(STATE_BUSY) && viewfinderRequest == 0 &&
+                cameraToggleDeadline == 0;
         setText(cameraButton, camera ? "Put away camera" : "Open camera");
         cameraButton.setEnabled(ready && activityForeground && (camera || state(STATE_LIVE_CONTROLS)));
         hideButton.setVisibility(camera ? View.VISIBLE : View.GONE);
@@ -2891,6 +2899,7 @@ final class CompanionPresentation extends Presentation {
     private void openSavedPhoto(String filename) {
         if (stopped || tab != CAMERA_TAB || cameraPreview == null || !photoReceipts.contains(filename))
             return;
+        clearCameraActionFeedback();
         retireCameraPreviewRequest();
         cameraFrameTime = 0;
         reviewedPhoto = filename;
@@ -2981,16 +2990,66 @@ final class CompanionPresentation extends Presentation {
         updateCameraControls();
     }
 
-    private void send(int action, String message) {
-        if (!activityForeground || gameState < 0 || viewfinderRequest != 0 ||
-                (action == CAMERA && !state(STATE_CAMERA) && !state(STATE_LIVE_CONTROLS))) return;
-        if (!nativeAction(action)) {
-            setText(cameraStatus, "Input unavailable. Try again");
+    private void requestCameraAction(CompanionCompositionPreview source, int action) {
+        if (source != cameraPreview || !viewfinderCommandsArmed || reviewedPhoto != null ||
+                !activityForeground || stopped || tab != CAMERA_TAB || gameState < 0 ||
+                state(STATE_BUSY) || viewfinderRequest != 0 || cameraToggleDeadline != 0) return;
+        boolean camera = state(STATE_CAMERA);
+        if ((action != CAMERA && action != ROLL) || (!camera && (action == ROLL || !state(STATE_LIVE_CONTROLS))))
+            return;
+        boolean queued = false;
+        try {
+            // A physical controller can change the camera between polls. Don't knowingly send the
+            // opposite toggle from the one the button currently advertises.
+            int current = nativeState();
+            if (current >= 0 && (current & STATE_BUSY) == 0 && ((current & STATE_CAMERA) != 0) == camera &&
+                    (camera || (current & STATE_LIVE_CONTROLS) != 0))
+                queued = nativeAction(action);
+        } catch (UnsatisfiedLinkError ignored) { }
+        cameraActionOwnsStatus = true;
+        if (!queued) {
+            setText(cameraStatus, "Camera input unavailable. Check the main screen and try again.");
             return;
         }
-        gameState |= STATE_BUSY;
-        setText(cameraStatus, message);
+        gameState |= STATE_BUSY; // Suppress duplicate taps until the next native sample.
+        if (action == CAMERA) {
+            cameraWantsOpen = !camera;
+            cameraToggleGeneration = gameDataGeneration;
+            cameraToggleDeadline = SystemClock.elapsedRealtime() + CAMERA_TOGGLE_TIMEOUT_MS;
+            setText(cameraStatus, cameraWantsOpen ? "Waiting for the camera to open." :
+                    "Waiting for the camera to close.");
+        } else {
+            // No guest roll-open predicate exists. Never report a successful navigation.
+            setText(cameraStatus, "Picture roll requested. Check the main screen.");
+        }
         updateCameraControls();
+    }
+
+    private void observeCameraAction(int previousState, long now) {
+        if (!cameraActionOwnsStatus) return;
+        if (!viewfinderCommandsArmed || reviewedPhoto != null || gameState < 0 ||
+                (cameraToggleDeadline != 0 && gameDataGeneration != cameraToggleGeneration)) {
+            clearCameraActionFeedback();
+        } else if (cameraToggleDeadline == 0) {
+            if (previousState < 0 || ((previousState ^ gameState) & STATE_CAMERA) == 0) return;
+            clearCameraActionFeedback();
+        } else if (now >= cameraToggleDeadline) {
+            cameraToggleDeadline = 0;
+            setText(cameraStatus, "Camera change not confirmed. Check the main screen.");
+        } else if (state(STATE_CAMERA) == cameraWantsOpen) {
+            cameraToggleDeadline = 0;
+            // This is the observed state, not proof our input caused the transition.
+            setText(cameraStatus, cameraWantsOpen ? "Camera is open." : "Camera is put away.");
+        } else {
+            return;
+        }
+        updateCameraControls();
+    }
+
+    private void clearCameraActionFeedback() {
+        cameraToggleDeadline = 0;
+        if (cameraActionOwnsStatus && cameraStatus != null) setText(cameraStatus, "");
+        cameraActionOwnsStatus = false;
     }
 
     void setActivityForeground(boolean foreground) {
@@ -3043,6 +3102,7 @@ final class CompanionPresentation extends Presentation {
         boolean active = activityForeground && viewfinderStarted && !stopped && tab == CAMERA_TAB;
         if (active == viewfinderCommandsArmed) return;
         viewfinderCommandsArmed = active;
+        if (!active) clearCameraActionFeedback();
         if (!active && viewfinderRequest != 0) {
             viewfinderRequest = 0;
             if (cameraStatus != null) setText(cameraStatus, "");
@@ -3055,7 +3115,8 @@ final class CompanionPresentation extends Presentation {
 
     private void requestViewfinderCommand() {
         if (!viewfinderCommandsArmed || !state(STATE_CAMERA) ||
-                state(STATE_BUSY) || viewfinderRequest != 0) return;
+                state(STATE_BUSY) || viewfinderRequest != 0 || cameraToggleDeadline != 0) return;
+        clearCameraActionFeedback();
         boolean hide = !state(STATE_VIEWFINDER_HIDDEN);
         try {
             viewfinderRequest = nativeRequestViewfinder(hide);
@@ -3083,6 +3144,7 @@ final class CompanionPresentation extends Presentation {
 
     private void updateCameraPictureEpoch(long epoch) {
         if (cameraPictureEpoch == epoch) return;
+        if (cameraPictureEpoch != 0) clearCameraActionFeedback();
         cameraPictureEpoch = epoch;
         retireCameraPreviewRequest();
         nextCameraFrame = 0;
