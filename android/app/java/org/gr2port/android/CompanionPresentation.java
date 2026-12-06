@@ -231,6 +231,10 @@ final class CompanionPresentation extends Presentation {
     private long inventorySelected;
     private JSONObject inventorySource;
     private CompanionTalismanInventory inventoryModel;
+    // Read-only, presentation-local selections; never persist or replay them into the guest.
+    private CompanionTalismanInventory.Item compareFirst, compareSecond;
+    private boolean compareExpired;
+    private long inventoryRenderEpoch;
     private int selectedTalisman, selectedUpgrade;
     private JSONObject missionText, skillText;
     private Bitmap[] gearArt;
@@ -465,6 +469,7 @@ final class CompanionPresentation extends Presentation {
 
     @Override protected void onStop() {
         stopped = true;
+        clearInventoryComparison(false);
         cancelMapObjective();
         cancelMapTransition();
         viewfinderStarted = false;
@@ -1434,12 +1439,14 @@ final class CompanionPresentation extends Presentation {
         boolean live = sample != null && payload.charAt(0) == '1';
         boolean freshnessChanged = journalLive != live;
         journalLive = live;
+        if (!live && compareFirst != null) clearInventoryComparison(true);
         if (sample == null || data.equals(journalPayload)) {
             if (freshnessChanged) {
                 updateJournalStatus();
                 updateMapMission();
                 updateHeaderGems();
-                if (tab == MISSIONS_TAB) renderLiveJournal();
+                if (tab == MISSIONS_TAB || (tab == GEAR_TAB && inventoryOpen && !powerUp))
+                    renderLiveJournal();
             }
             return;
         }
@@ -1467,7 +1474,10 @@ final class CompanionPresentation extends Presentation {
                 updateMissionWaypointUi();
             }
         }
-        if (tab == GEAR_TAB && journalChanged(previous, "Level", "upgrades", "equipped", "talismans"))
+        boolean gearChanged = (tab == GEAR_TAB || compareFirst != null) &&
+                journalChanged(previous, "Level", "upgrades", "equipped", "talismans");
+        if (gearChanged && compareFirst != null) validateInventoryComparison(inventorySnapshot());
+        if (tab == GEAR_TAB && (gearChanged || (freshnessChanged && inventoryOpen && !powerUp)))
             renderLiveJournal();
     }
 
@@ -1825,6 +1835,7 @@ final class CompanionPresentation extends Presentation {
     }
 
     private void selectGear(boolean upgrades) {
+        if (upgrades) clearInventoryComparison(false);
         powerUp = upgrades;
         renderLiveJournal();
         scroll.scrollTo(0, 0);
@@ -1905,6 +1916,7 @@ final class CompanionPresentation extends Presentation {
     }
 
     private void showInventory(boolean show) {
+        clearInventoryComparison(false);
         inventoryOpen = show;
         inventoryPicker = 0;
         inventorySelected = 0;
@@ -2011,6 +2023,98 @@ final class CompanionPresentation extends Presentation {
         append(liveJournal, label("Page " + (current + 1) + " of " + (last + 1), 13, MUTED), 2);
     }
 
+    private void clearInventoryComparison(boolean expired) {
+        if (compareFirst != null) inventorySelected = 0;
+        compareFirst = compareSecond = null;
+        compareExpired = expired;
+    }
+
+    private static boolean sameInventoryItem(CompanionTalismanInventory.Item a,
+            CompanionTalismanInventory.Item b) {
+        // Slot, shape and skill lanes are encoded in the fingerprint. Also check observed
+        // name and color; equipping or protecting the same item is not a replacement.
+        return a != null && b != null && a.fingerprint == b.fingerprint &&
+                a.color == b.color && a.nameId == b.nameId;
+    }
+
+    private static boolean inventoryContains(CompanionTalismanInventory inventory,
+            CompanionTalismanInventory.Item selection) {
+        if (selection == null || inventory.status != CompanionTalismanInventory.Status.AVAILABLE)
+            return false;
+        for (CompanionTalismanInventory.Item current : inventory.items)
+            if (sameInventoryItem(current, selection)) return true;
+        return false;
+    }
+
+    private void validateInventoryComparison(CompanionTalismanInventory inventory) {
+        if (compareFirst != null && (!journalLive || !inventoryContains(inventory, compareFirst) ||
+                (compareSecond != null && !inventoryContains(inventory, compareSecond))))
+            clearInventoryComparison(true);
+    }
+
+    private void chooseForComparison(CompanionTalismanInventory.Item item,
+            CompanionTalismanInventory.Item expectedFirst, long renderEpoch) {
+        CompanionTalismanInventory snapshot = inventorySnapshot();
+        // A queued click from a detached row cannot change the meaning of its action.
+        if (stopped || tab != GEAR_TAB || powerUp || !inventoryOpen ||
+                inventoryRenderEpoch != renderEpoch || compareFirst != expectedFirst) return;
+        if (!journalLive || !inventoryContains(snapshot, item) ||
+                (compareFirst != null && !inventoryContains(snapshot, compareFirst))) {
+            clearInventoryComparison(true);
+        } else if (compareFirst == null) {
+            compareFirst = item;
+            compareExpired = false;
+            inventorySelected = 0;
+        } else if (compareFirst.slot != item.slot) {
+            compareSecond = item;
+            inventorySelected = 0;
+        }
+        refreshInventory();
+    }
+
+    private String comparisonItemName(CompanionTalismanInventory.Item item) {
+        String name = inventoryName(item);
+        return name.isEmpty() ? talismanNumber(item.slot) : name + " (slot " + item.slot + ")";
+    }
+
+    private void comparisonSkills(LinearLayout panel, String group, java.util.List<Integer> ids) {
+        panel.addView(heading(group, 16));
+        if (ids.isEmpty()) panel.addView(label("None", 14, MUTED));
+        for (int i = 0; i < ids.size();) {
+            int id = ids.get(i), count = 1;
+            while (i + count < ids.size() && ids.get(i + count) == id) count++;
+            String name = inventorySkillName(id);
+            String fallback = "Skill " + id;
+            String entry = name.equals(fallback) ? name : name + " (" + fallback + ")";
+            panel.addView(label(count > 1 ? entry + " \u00d7" + count : entry, 14, PAPER));
+            i += count;
+        }
+    }
+
+    private void renderInventoryComparison(CompanionTalismanComparison diff) {
+        LinearLayout panel = detailPanel();
+        panel.addView(heading("Compare talismans", 20));
+        panel.addView(label("First: " + comparisonItemName(diff.first), 15, PAPER));
+        panel.addView(label("Second: " + comparisonItemName(diff.second), 15, PAPER));
+        String shape = diff.shapeRelation == CompanionTalismanComparison.ShapeRelation.UNKNOWN ?
+                "Shape match unverified" : diff.shapeRelation == CompanionTalismanComparison.ShapeRelation.SAME ?
+                "Same shape: " + inventoryShapeName(diff.first.shape) :
+                "Different shapes: " + inventoryShapeName(diff.first.shape) + " / " + inventoryShapeName(diff.second.shape);
+        panel.addView(label(shape, 14, MUTED));
+        comparisonSkills(panel, "Shared skills", diff.shared);
+        comparisonSkills(panel, "Lost (first only)", diff.lost);
+        comparisonSkills(panel, "Gained (second only)", diff.gained);
+        append(liveJournal, panel, 6);
+        append(liveJournal, button("Choose another talisman", () -> {
+            compareSecond = null;
+            refreshInventory();
+        }), 6);
+        append(liveJournal, button("End comparison", () -> {
+            clearInventoryComparison(false);
+            refreshInventory();
+        }), 6);
+    }
+
     private void renderInventoryDetail(CompanionTalismanInventory.Item item) {
         String name = inventoryName(item);
         LinearLayout detail = detailPanel();
@@ -2021,6 +2125,12 @@ final class CompanionPresentation extends Presentation {
         if (inventoryArt(item) == null) detail.addView(label("Item art unavailable", 13, MUTED));
         renderTalismanSkills(detail, new JSONArray(item.skills));
         append(liveJournal, detail, 9);
+        final long renderEpoch = inventoryRenderEpoch;
+        final CompanionTalismanInventory.Item first = compareFirst;
+        if (journalLive && (first == null || item.slot != first.slot)) {
+            append(liveJournal, button(first == null ? "Compare with another talisman" :
+                    "Compare to first talisman", () -> chooseForComparison(item, first, renderEpoch)), 6);
+        }
         append(liveJournal, button("Back to inventory", () -> {
             inventorySelected = 0;
             refreshInventory();
@@ -2028,13 +2138,34 @@ final class CompanionPresentation extends Presentation {
     }
 
     private void renderInventory() {
+        inventoryRenderEpoch++;
         CompanionTalismanInventory inventory = inventorySnapshot();
+        validateInventoryComparison(inventory);
+        if (compareExpired)
+            append(liveJournal, label("Comparison cleared. Choose two talismans from the live inventory.", 14, MUTED), 6);
+        if (compareSecond != null) {
+            CompanionTalismanComparison diff = CompanionTalismanComparison.compare(inventory,
+                    compareFirst.slot, compareSecond.slot);
+            if (diff.status == CompanionTalismanComparison.Status.AVAILABLE) {
+                renderInventoryComparison(diff);
+                return;
+            }
+            clearInventoryComparison(true);
+        }
         if (inventory.status != CompanionTalismanInventory.Status.AVAILABLE) {
             inventorySelected = 0;
             String reason = inventory.status == CompanionTalismanInventory.Status.INVALID
                     ? "Inventory sample incomplete or invalid" : "Waiting for inventory data";
             append(liveJournal, label(reason, 15, MUTED), 10);
             return;
+        }
+        if (compareFirst != null) {
+            append(liveJournal, label("First: " + comparisonItemName(compareFirst) +
+                    ". Choose a different talisman to compare.", 15, PAPER), 6);
+            append(liveJournal, button("Cancel comparison", () -> {
+                clearInventoryComparison(false);
+                refreshInventory();
+            }), 4);
         }
         if (inventorySelected != 0) {
             for (CompanionTalismanInventory.Item item : inventory.items) {
