@@ -75,6 +75,7 @@ jobs:
         run: |
           bash android/tests/run-companion-ui-tests.sh
           python3 android/tests/test_companion_map_trace.py
+          python3 -B android/tests/test_companion_map_ticket_trace.py
           python3 -B android/tests/test_companion_guest_trace.py
           python3 -B android/tests/test_companion_qa_package.py
           python3 -B android/tests/test_companion_qa_stage.py
