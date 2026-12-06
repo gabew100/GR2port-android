@@ -19,6 +19,7 @@
 #include "graphics/gr2port/settings.h"
 #include "input/controller.h"
 #include "input/game_functions.h"
+#include "companion_game_text.h"
 #include <jni.h>
 #include <SDL3/SDL_init.h>
 #include "graphics/gr2port/screenshot.h"
@@ -255,25 +256,6 @@ u32 ReadWord(std::span<const u8> bytes, size_t offset) {
     return value;
 }
 
-std::string TxbText(std::span<const u8> bytes, std::string_view key) {
-    if (bytes.size() < 40 || std::memcmp(bytes.data(), "txbL", 4) != 0) return {};
-    const size_t count = ReadWord(bytes, 12);
-    if (count > (bytes.size() - 40) / 8) return {};
-    u32 hash = 2166136261u;
-    for (unsigned char c : key) hash = (hash ^ c) * 16777619u;
-    for (size_t i = 0; i < count; ++i) {
-        if (ReadWord(bytes, 40 + i * 4) != hash) continue;
-        const size_t base = 40 + count * 8;
-        const size_t offset = ReadWord(bytes, 40 + count * 4 + i * 4);
-        if (offset > bytes.size() - base || bytes.size() - base - offset < 28) return {};
-        const size_t record = base + offset;
-        const size_t length = ReadWord(bytes, record) & 0xffffu;
-        if (length > bytes.size() - record - 28) return {};
-        return {reinterpret_cast<const char*>(bytes.data() + record + 28), length};
-    }
-    return {};
-}
-
 jbyteArray ByteArray(JNIEnv* env, std::span<const u8> bytes) {
     if (bytes.empty()) return nullptr;
     auto data = env->NewByteArray(static_cast<jsize>(bytes.size()));
@@ -446,21 +428,21 @@ Java_org_gr2port_android_CompanionPresentation_nativeMenuFonts(JNIEnv* env, jcla
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_org_gr2port_android_CompanionPresentation_nativeTalismanText(JNIEnv* env, jclass) {
     try {
-        auto resource = PromptPacks::ReadGameResource("txb/talisman_EN.txb");
-        if (!resource) return nullptr;
+        const Gr2Port::CompanionText::GameTable localized("talisman", Gr2Port::Language::Current(),
+                                                            PromptPacks::ReadGameResource);
         auto skills = nlohmann::json::object();
         auto names = nlohmann::json::object();
         for (int skill = 1; skill <= 255; ++skill) {
             char key[64];
             std::snprintf(key, sizeof(key), "ui_talisman_spec_name_%03d", skill);
-            if (auto name = TxbText(*resource, key); !name.empty()) {
+            if (auto name = localized.Text(key); !name.empty()) {
                 names[std::to_string(skill)] = std::move(name);
             }
             std::snprintf(key, sizeof(key), "ui_talisman_list_skill_%03d", skill);
-            auto name = TxbText(*resource, key);
+            auto name = localized.Text(key);
             if (name.empty()) continue;
             std::snprintf(key, sizeof(key), "ui_talisman_spec_skill_cnt_%03d", skill);
-            skills[std::to_string(skill)] = {{"name", std::move(name)}, {"detail", TxbText(*resource, key)}};
+            skills[std::to_string(skill)] = {{"name", std::move(name)}, {"detail", localized.Text(key)}};
         }
         if (skills.empty() && names.empty()) return nullptr;
         const auto result = nlohmann::json{{"skills", std::move(skills)}, {"names", std::move(names)}};
@@ -474,15 +456,15 @@ Java_org_gr2port_android_CompanionPresentation_nativeTalismanText(JNIEnv* env, j
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_org_gr2port_android_CompanionPresentation_nativeMissionText(JNIEnv* env, jclass) {
     try {
-        auto resource = PromptPacks::ReadGameResource("txb/UI_EN.txb");
-        if (!resource) return nullptr;
+        const Gr2Port::CompanionText::GameTable localized("UI", Gr2Port::Language::Current(),
+                                                            PromptPacks::ReadGameResource);
         auto result = nlohmann::json::object();
         for (const char* prefix : {"ep", "eps", "sm", "cm", "dm"}) {
             for (int number = 0; number <= 99; ++number) {
                 char id[8], key[64];
                 std::snprintf(id, sizeof(id), "%s%02d", prefix, number);
                 std::snprintf(key, sizeof(key), "ui_map_msinfo_main_%s", id);
-                auto name = TxbText(*resource, key);
+                auto name = localized.Text(key);
                 if (!name.empty()) result[id] = std::move(name);
             }
         }
@@ -493,7 +475,7 @@ Java_org_gr2port_android_CompanionPresentation_nativeMissionText(JNIEnv* env, jc
             {"cc", "ui_map_header_area_31"}, {"ed", "ui_map_header_area_32"},
             {"dt", "ui_map_header_area_33"}, {"id", "ui_map_header_area_34"}};
         for (const auto& [code, key] : map_labels) {
-            if (auto label = TxbText(*resource, key); !label.empty()) {
+            if (auto label = localized.Text(key); !label.empty()) {
                 result[std::string("area.") + code] = std::move(label);
             }
         }
