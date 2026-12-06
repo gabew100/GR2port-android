@@ -55,8 +55,9 @@ An unchecked item may have verified partial work; complete it only when its orig
 | D01 / C05 | Partial | The dedicated District map has a read-only Markers inspector. Its visible item list uses only the exact captured frame and its crop, offers ordinary accessible Android controls, and reports missing or incomplete data. Synthetic cold, stale, crop, 320 dp and large-text checks passed. | Verify Thor TalkBack focus and rendered targets; native categories, exact labels, and explicit waypoint actions are not exposed by this inspector. |
 | B12 | Partial | The known v1.11 title boundary invalidates native and Java journal/metric data and guards late callbacks with a process-local generation. Already claimed game work is not reported as undone. Synthetic and host fixtures passed, including the old-journal gems display. | A title transition is not a save ID or load completion proof. In-session slot changes, partial per-section data and live save fixtures remain open. |
 | D05 | Math fixture passed | Tests cover an immutable District pinch anchor, screen-Y sign, independent clamping, centroid drift, and a return without accumulated error. Existing live gestures are unchanged. | Bind anchors to the displayed source and actual accepted zoom; World map and Thor gesture acceptance remain open. |
+| C04 | Ownership fixture passed | An off-by-default per-device model tracks paired key edges, resets on disconnect, and preserves releases from presses already sent to gameplay. All 88 host cases passed. | Android routing, focus affordance, D-pad hat-axis handling and hardware tests are not connected. |
 
-Latest verification: 74 pure state checks, 121 Robolectric Companion checks and
+Latest verification: 74 pure UI and 88 input ownership checks, 121 Robolectric Companion checks and
 12 launcher cases passed locally, along with native ownership, preview sizing,
 journal scope and marker snapshot fixtures. Android Java/D8/aapt2 compilation,
 Android ARM64 NDK r30 and affected desktop source checks passed. Full hosted
