@@ -92,7 +92,7 @@ Capture Android system traces from debuggable builds using the same graphics pro
 
 Compare main-screen frame pacing separately using the existing Thor benchmark and the same repeatable gameplay route. Check touch response manually while the World and District maps are visible. A reduction in capture requests alone is not evidence of a gameplay FPS improvement.
 
-With the [Perfetto Trace Processor](https://perfetto.dev/docs/reference/trace-processor-cli), run `trace_processor query -f android/scripts/companion_map_trace.sql sample.pftrace` for each separate capture. The query uses the full trace window, returns section counts and p95 timings, and omits unfinished slices. The SQL calculation can be tested locally with `python android/tests/test_companion_map_trace.py`.
+With the [Perfetto Trace Processor](https://perfetto.dev/docs/reference/trace-processor-cli), run `trace_processor query -f android/scripts/companion_map_trace.sql sample.pftrace` for each capture. The query isolates each normal or QA app process, omits unfinished and cropped slices, and reports section counts plus p50/p95/p99 gaps between accepted Java publications. These are preview updates, not gameplay FPS or proof of physical scanout. Requests include unsuccessful attempts and reads include empty polls. No marker means unknown, and the trace cannot infer frame age or request-to-publication latency without a common ID and source timestamp. Validate locally with `python android/tests/test_companion_map_trace.py`; setting `TRACE_PROCESSOR` also runs a synthetic native Perfetto fixture.
 
 ## Guest sampler timing (QA builds)
 
