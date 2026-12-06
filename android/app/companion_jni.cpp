@@ -868,9 +868,10 @@ Java_org_gr2port_android_CompanionPresentation_nativeMapFrame(JNIEnv* env, jclas
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_org_gr2port_android_CompanionPresentation_nativeProjectedMarkers(
-    JNIEnv* env, jclass, jlong page, jlong view, jlong projection) {
+    JNIEnv* env, jclass, jlong page, jlong view, jlong projection, jboolean retain_ticket) {
     if (page <= 0 || view <= 0 || projection <= 0) return nullptr;
-    const auto snapshot = Gr2Port::PlayerControl::ReadProjectedMapMarkers(page, view, projection);
+    const auto snapshot =
+        Gr2Port::PlayerControl::ReadProjectedMapMarkers(page, view, projection, retain_ticket);
     if (!snapshot) return nullptr;
     try {
         auto entries = nlohmann::json::array();
@@ -880,6 +881,7 @@ Java_org_gr2port_android_CompanionPresentation_nativeProjectedMarkers(
                                marker.point[0], marker.point[1]});
         }
         const auto json = nlohmann::json{{"producedAt", snapshot->produced_at_ms},
+                                        {"ticket", snapshot->inspector_ticket},
                                         {"ambiguous", snapshot->ambiguous},
                                         {"truncated", snapshot->truncated},
                                         {"entries", std::move(entries)}}.dump();
@@ -887,6 +889,21 @@ Java_org_gr2port_android_CompanionPresentation_nativeProjectedMarkers(
     } catch (...) {
         return nullptr;
     }
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_org_gr2port_android_CompanionPresentation_nativeSetInspectorWaypoint(
+    JNIEnv*, jclass, jlong ticket, jlong page, jlong view, jlong projection, jlong first, jlong second) {
+    if (ticket <= 0 || page <= 0 || view <= 0 || projection <= 0 ||
+        first < 0 || first > UINT32_MAX || second < 0 || second > UINT32_MAX) return 0;
+    return static_cast<jlong>(Gr2Port::PlayerControl::SetCompanionInspectorMarker(
+        ticket, page, view, projection, {static_cast<u32>(first), static_cast<u32>(second)}));
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_gr2port_android_CompanionPresentation_nativeRetireInspector(
+    JNIEnv*, jclass, jlong ticket) {
+    if (ticket > 0) Gr2Port::PlayerControl::CloseCompanionMarkerInspector(ticket);
 }
 
 extern "C" JNIEXPORT jboolean JNICALL

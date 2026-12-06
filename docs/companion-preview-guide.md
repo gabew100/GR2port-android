@@ -9,7 +9,7 @@ The Companion puts Gravity Rush 2's own map on the lower screen, alongside missi
 
 ## Map and Missions
 
-- **See more map:** On **Map**, tap **Clean map** (**Focus** on a narrow screen) to hide the objective and gauges. **Restore info** or **Restore** brings them back. On a live District map, **Markers** opens a read-only list for that view. Tap **Refresh** after moving the map. An unavailable marker list is not proof there are no markers.
+- **See more map:** On **Map**, tap **Clean map** (**Focus** on a narrow screen) to hide the objective and gauges. **Restore info** or **Restore** brings them back. On a live District map, **Markers** lists visible markers without setting anything. Where the same marker remains verified on screen, its **Set waypoint** button asks the game to track it. Tap **Refresh** after moving the map. An unavailable marker list is not proof there are no markers.
 - **Center the District map:** **Center** is available on a live District view. Use the separate **District** button to leave World view. Follow is shown only when the displayed District frame confirms it.
 - **Find the current objective:** In **Missions**, **Show objective on map** asks the game to find the active objective in District view. An applied action means the game handled the request and returned a fresh map, not that the Companion independently verified the marker is centered.
 - **Track a different mission:** Use **Set waypoint** on an eligible mission. **Clear waypoint** removes the matching selection; if it changed since the map was drawn, the Companion leaves the replacement alone. Setting a waypoint does not change the active mission or its objective text.

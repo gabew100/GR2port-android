@@ -128,7 +128,10 @@ final class CompanionPresentation extends Presentation {
     private static native long nativeRequestMapFrame(int width, int height, boolean cropHeader);
     private static native Bitmap nativeMapFrame(long request, long[] stamp);
     private static native boolean nativeMapFrameIsCurrent(long page, long view);
-    private static native String nativeProjectedMarkers(long page, long view, long projection);
+    private static native String nativeProjectedMarkers(long page, long view, long projection, boolean retainTicket);
+    private static native long nativeSetInspectorWaypoint(long ticket, long page, long view, long projection,
+                                                          long first, long second);
+    private static native void nativeRetireInspector(long ticket);
     private static native boolean nativeMapDrag(float x, float y, boolean active);
     private static native void nativeCancelMapDrag();
     private static native long nativeMapTap(long projection, float x, float y, float radius);
@@ -235,8 +238,9 @@ final class CompanionPresentation extends Presentation {
     private Button mapMarkers;
     private LinearLayout markerPanel, markerRows;
     private ScrollView markerScroll;
-    private TextView markerSummary;
-    private long inspectorPage, inspectorView;
+    private TextView markerSummary, markerActionStatus;
+    private long inspectorPage, inspectorView, inspectorTicket;
+    private long inspectorWaypointRequest, inspectorRequestTicket;
 
     private long mapWaypointRequest, mapWaypointUntil;
     private boolean clearingMapWaypoint, mapWaypointNoticeCurrent;
@@ -950,7 +954,7 @@ final class CompanionPresentation extends Presentation {
     }
 
     // A child of this non-focusable Presentation, not a separate Dialog/window. Reading a
-    // snapshot must never select a map marker, move the camera, or steal gamepad input.
+    // snapshot alone must never select a marker, move the camera, or steal gamepad input.
     private void createMarkerInspector(FrameLayout content) {
         markerPanel = column();
         markerPanel.setBackgroundColor(INK);
@@ -965,6 +969,10 @@ final class CompanionPresentation extends Presentation {
         bar.addView(button("Refresh", this::refreshMarkerSnapshot), spacedButton());
         bar.addView(button("Close", this::closeMarkerInspector), spacedButton());
         markerPanel.addView(bar);
+        markerActionStatus = label("", 14, GOLD);
+        markerActionStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        markerActionStatus.setVisibility(View.GONE);
+        markerPanel.addView(markerActionStatus);
         markerScroll = new ScrollView(getContext());
         markerRows = column();
         markerSummary = label("", 14, GOLD);
@@ -1010,30 +1018,89 @@ final class CompanionPresentation extends Presentation {
             closeMarkerInspector();
             return;
         }
-        Drawable frame = nativeMapView.getDrawable();
-        CompanionMarkerInspector snapshot = null;
-        if (frame != null) {
-            RectF bounds = new RectF(frame.getBounds());
-            nativeMapView.getImageMatrix().mapRect(bounds);
-            String payload = nativeProjectedMarkers(inspectorPage, inspectorView, nativeMapFrameProjection);
-            snapshot = CompanionMarkerInspector.read(payload, SystemClock.elapsedRealtime(), bounds,
-                    nativeMapView.getWidth(), nativeMapView.getHeight(),
-                    nativeMapView.cropHeader ? nativeMapView.croppedTop : 0);
-        }
+        retireMarkerTicket();
+        setMarkerActionStatus("");
+        CompanionMarkerInspector snapshot = readMarkerSnapshot(nativeMapFrameProjection, true);
         if (markerRows.getChildCount() > 1) markerRows.removeViews(1, markerRows.getChildCount() - 1);
         setText(markerSummary, snapshot == null ? "Marker data unavailable for this frame. Try Refresh."
                 : "Map snapshot. " + snapshot.summary());
-        if (snapshot != null) for (String row : snapshot.rows) append(markerRows, label(row, 15, PAPER), 6);
+        if (snapshot != null) {
+            final long ticket = snapshot.ticket;
+            inspectorTicket = ticket;
+            for (CompanionMarkerInspector.Row row : snapshot.rows) {
+                if (ticket > 0) append(markerRows, button("Set waypoint for " + row.label,
+                        () -> setInspectorWaypoint(ticket, row)), 6);
+                else append(markerRows, label(row.label, 15, PAPER), 6);
+            }
+        }
+        setMarkerActionEnabled(mapWaypointRequest == 0);
         markerScroll.scrollTo(0, 0);
+    }
+
+    private CompanionMarkerInspector readMarkerSnapshot(long projection, boolean retainTicket) {
+        Drawable frame = nativeMapView.getDrawable();
+        if (frame == null || nativeMapView.getWidth() <= 0 || nativeMapView.getHeight() <= 0) return null;
+        RectF bounds = new RectF(frame.getBounds());
+        nativeMapView.getImageMatrix().mapRect(bounds);
+        String payload = nativeProjectedMarkers(inspectorPage, inspectorView, projection, retainTicket);
+        return CompanionMarkerInspector.read(payload, SystemClock.elapsedRealtime(), bounds,
+                nativeMapView.getWidth(), nativeMapView.getHeight(),
+                nativeMapView.cropHeader ? nativeMapView.croppedTop : 0);
+    }
+
+    private void setInspectorWaypoint(long ticket, CompanionMarkerInspector.Row row) {
+        if (ticket <= 0 || ticket != inspectorTicket || markerPanel.getVisibility() != View.VISIBLE ||
+                mapWaypointRequest != 0) return;
+        updateMapInput(SystemClock.elapsedRealtime());
+        if (!districtMarkerSource() || ticket != inspectorTicket || inspectorPage != nativeMapFramePage ||
+                inspectorView != nativeMapFrameView) return;
+        final long projection = nativeMapFrameProjection;
+        // Reconfirm the original exact row against the currently displayed crop. Never interpret
+        // an old row number/position as an action on whichever marker is underneath it now.
+        CompanionMarkerInspector current = readMarkerSnapshot(projection, false);
+        if (current == null || !current.shows(row)) {
+            setMarkerActionStatus("That marker is not confirmed in view. Try Refresh.");
+            return;
+        }
+        long request = nativeSetInspectorWaypoint(ticket, inspectorPage, inspectorView, projection,
+                row.first, row.second);
+        if (request <= 0) {
+            setMarkerActionStatus("Waypoint unavailable for this marker. Try Refresh.");
+            return;
+        }
+        startMapWaypoint(request, false);
+        mapWaypointNoticeCurrent = false;
+        inspectorWaypointRequest = request;
+        inspectorRequestTicket = ticket;
+        setMarkerActionEnabled(false);
+        setMarkerActionStatus("Setting waypoint.");
+    }
+
+    private void setMarkerActionStatus(String text) {
+        setText(markerActionStatus, text);
+        markerActionStatus.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    private void setMarkerActionEnabled(boolean enabled) {
+        if (markerRows == null) return;
+        for (int i = 1; i < markerRows.getChildCount(); i++)
+            if (markerRows.getChildAt(i) instanceof Button) markerRows.getChildAt(i).setEnabled(enabled);
+    }
+
+    private void retireMarkerTicket() {
+        if (inspectorTicket > 0) nativeRetireInspector(inspectorTicket);
+        inspectorTicket = 0;
     }
 
     private void closeMarkerInspector() {
         if (markerPanel == null || markerPanel.getVisibility() != View.VISIBLE) return;
         markerPanel.setVisibility(View.GONE);
+        retireMarkerTicket();
         mapPanel.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
         inspectorPage = inspectorView = 0;
         if (markerRows.getChildCount() > 1) markerRows.removeViews(1, markerRows.getChildCount() - 1);
         setText(markerSummary, "");
+        setMarkerActionStatus("");
     }
 
     private Button mapControl(LinearLayout controls, String glyph, String description, int action) {
@@ -1276,8 +1343,15 @@ final class CompanionPresentation extends Presentation {
         }
         int result = nativeMapWaypointResult(mapWaypointRequest);
         if (result == 0 && now < mapWaypointUntil) return;
+        boolean inspectorAction = inspectorWaypointRequest == mapWaypointRequest;
+        if (inspectorAction) {
+            if (inspectorRequestTicket == inspectorTicket && markerPanel.getVisibility() == View.VISIBLE)
+                setMarkerActionStatus(result > 0 ? "Waypoint set." : "Waypoint not confirmed. Try Refresh.");
+            inspectorWaypointRequest = inspectorRequestTicket = 0;
+        }
         mapWaypointRequest = 0;
         clearMapWaypoint.setEnabled(true);
+        setMarkerActionEnabled(true);
         String message;
         if (result > 0) {
             message = clearingMapWaypoint ? "Waypoint cleared" : "Waypoint set";

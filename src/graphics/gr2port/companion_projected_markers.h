@@ -29,6 +29,7 @@ struct ProjectedMapMarker {
 struct ProjectedMarkerSnapshot {
     static constexpr std::size_t Capacity = 128;
     std::uint64_t page{}, view{}, projection{}, produced_at_ms{};
+    std::uint64_t inspector_ticket{}; // Optional opaque process-local observation; never an address.
     std::array<ProjectedMapMarker, Capacity> markers{};
     std::size_t count{};
     bool ambiguous{}; // Every occurrence of each duplicate identity was omitted.

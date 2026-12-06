@@ -25,6 +25,7 @@
 #include "graphics/gr2port/companion_control_readiness.h"
 #include "graphics/gr2port/companion_journal_scope.h"
 #include "graphics/gr2port/companion_map_clear.h"
+#include "graphics/gr2port/companion_marker_inspector_set.h"
 #include "graphics/gr2port/companion_waypoint_registry.h"
 #include "graphics/gr2port/companion_map_transition.h"
 #include "graphics/gr2port/mission_waypoint_mailbox.h"
@@ -128,11 +129,13 @@ struct MapTap {
     MapPoint position{};
     float radius = 0;
     std::optional<Detail::MapClearSource> clear;
+    std::optional<Detail::InspectorSetSource> inspector;
     u64 projection_revision = 0;
     u64 id = 0;
     Clock::time_point expires{};
 };
 std::optional<MapTap> companion_tap;
+Detail::InspectorMarkerTickets inspector_tickets; // companion_drag_mutex
 // Also protected by companion_drag_mutex: admitting one view transition immediately excludes
 // further taps, buttons and pan input. The normal pause-map controller path is separate.
 using MapTransition = Detail::MapTransitionMailbox<Clock>;
@@ -238,6 +241,7 @@ struct MapProjection {
     std::mutex snapshot_mutex;
     Scene::CompanionMapFrameStamp stamp;
     unsigned surface = 0;
+    u64 draw_session{};
     Detail::MapClearSource clear_source{};
     std::optional<DisplayedDistrictPinchFrame> district_pinch;
     std::array<VAddr, QuickMenuRows> selectable_quick_rows{};
@@ -245,6 +249,7 @@ struct MapProjection {
     bool all_geometry_finite = false;
     size_t count = 0;
     std::array<ProjectedMapMarker, MaxMapMarkers> markers;
+    std::array<VAddr, MaxMapMarkers> marker_addresses; // Host-only; never leaves C++.
 };
 
 // The guest controls hook is the sole writer and the sole reader of guest row addresses.
@@ -364,6 +369,7 @@ void DestroyCompanionMap() {
     std::lock_guard lock(companion_drag_mutex);
     companion_drag = {};
     companion_tap.reset();
+    inspector_tickets.Retire();
     transition.Cancel(transition.Current());
     if (map_tap_result == 0) map_tap_result = -1;
 }
@@ -463,7 +469,7 @@ bool ReadMapMarkerRange(VAddr page, VAddr& begin, VAddr& end) {
     return ValidMapMarkerRange(begin, end);
 }
 
-bool VerifyUniqueLiveMapMarker(VAddr page, MapMarkerIdentity identity) {
+bool VerifyUniqueLiveMapMarker(VAddr page, MapMarkerIdentity identity, VAddr expected = 0) {
     auto* memory = Core::Memory::Instance();
     if (!memory) return false;
     // A deliberate tap is infrequent. Take a checked read of the whole bounded pointer list
@@ -486,6 +492,8 @@ bool VerifyUniqueLiveMapMarker(VAddr page, MapMarkerIdentity identity) {
         MapMarkerIdentity observed;
         std::memcpy(&observed.first, data.data() + 4, sizeof(observed.first));
         std::memcpy(&observed.second, data.data() + 8, sizeof(observed.second));
+        if (expected && marker != expected && observed == identity)
+            return Detail::LiveMapMarker{false, {}};
         return Detail::LiveMapMarker{true, observed};
     });
 }
@@ -503,6 +511,7 @@ void RememberMapProjection(VAddr page, Scene::CompanionMapFrameStamp stamp, unsi
     std::lock_guard lock(projection.snapshot_mutex);
     projection.stamp = stamp;
     projection.surface = surface;
+    projection.draw_session = draw_session;
     projection.clear_source = clear_source;
     projection.district_pinch.reset();
     projection.selectable_quick_rows.fill(0);
@@ -540,6 +549,7 @@ void RememberMapProjection(VAddr page, Scene::CompanionMapFrameStamp stamp, unsi
             projection.all_geometry_finite = false;
             continue;
         }
+        projection.marker_addresses[projection.count] = marker;
         projection.markers[projection.count++] = {ReadMapMarkerIdentity(marker), point};
     }
     projection.readable = true;
@@ -552,6 +562,66 @@ bool ProjectionIsCurrent(const Scene::CompanionMapFrameStamp& displayed,
            displayed.view_generation == current.view_generation && displayed.produced_at_ms &&
            now_ms >= displayed.produced_at_ms &&
            now_ms - displayed.produced_at_ms < MapProjectionMaxAgeMs;
+}
+
+VAddr UniqueInspectorAddress(const MapProjection& projection, MapMarkerIdentity marker) {
+    if (projection.surface != 1 || !projection.readable || !projection.all_geometry_finite ||
+        projection.count > projection.markers.size()) return 0;
+    VAddr match = 0;
+    for (size_t i = 0; i < projection.count; ++i) {
+        if (projection.markers[i].marker != marker) continue;
+        if (match || !projection.marker_addresses[i]) return 0;
+        match = projection.marker_addresses[i];
+    }
+    return match;
+}
+
+bool CommitInspectorSet(VAddr page, VAddr hud, const MapProjection& projection,
+                        const Detail::InspectorSetSource& source, u64 request) {
+    const auto current = [&] {
+        return projection.draw_session == source.session && MapSurface(page) == 1 &&
+               projection.stamp.page_generation == source.shown.page &&
+               projection.stamp.view_generation == source.shown.view &&
+               projection.stamp.projection_revision == source.shown.projection &&
+               source.shown.produced_at_ms == projection.stamp.produced_at_ms &&
+               UniqueInspectorAddress(projection, source.candidate.marker) == source.candidate.address &&
+               Detail::AcceptsInspectorSet(source, MarkerFrameFromStamp(CurrentCompanionMapFrameStamp()),
+                                           CompanionInputEpoch(false), MapBootMilliseconds());
+    };
+    if (!current()) return false;
+    const auto state = ReadHudState();
+    if (!state) return false;
+    return Detail::ApplyInspectorSet(
+        source,
+        [&](Detail::InspectorMarker candidate) {
+            return VerifyUniqueLiveMapMarker(page, candidate.marker, candidate.address);
+        },
+        [&](MapMarkerIdentity identity) -> std::optional<u32> {
+            using MarkerKeyRoutine = u32 PS4_SYSV_ABI (*)(VAddr, u32, u32);
+            VAddr vtable = 0;
+            MarkerKeyRoutine key_for_marker = nullptr;
+            if (!ReadGuest(hud, vtable) || !vtable ||
+                !ReadGuest(vtable + HudMarkerKeyMethod, key_for_marker) || !key_for_marker) return {};
+            const u32 key = Core::Recompiled::Call(key_for_marker, hud, identity.first, identity.second);
+            VAddr head = 0;
+            if (!key || key == EmptyMarkerKey || !ReadGuest(hud + 0x28, head) || !head ||
+                !FindKeyNode(head, key)) return {};
+            return key;
+        },
+        [&] {
+            if (!current() || state != ReadHudState()) return false;
+            std::lock_guard lock(companion_drag_mutex);
+            // Retiring an inspector can still win until this claim. After claim, the guest
+            // setter runs on this hook and the result must be observed rather than called canceled.
+            return request == last_map_tap && map_tap_result == 0 && !transition.Pending(Clock::now()) &&
+                   inspector_tickets.Resolve(source.ticket, source.session, source.shown.page,
+                                             source.shown.view, source.candidate.marker) == source.candidate;
+        },
+        [&](u32 key) { return SetMapWaypoint(hud, key); },
+        [&](u32 key) {
+            const auto observed = ReadMapClearTarget();
+            return observed && observed->state == state && observed->key == key;
+        });
 }
 
 MapAction HandleMapTap(VAddr page, VAddr hud, const MapTap& tap, int& result) {
@@ -570,6 +640,11 @@ MapAction HandleMapTap(VAddr page, VAddr hud, const MapTap& tap, int& result) {
                             (in_menu ? std::to_underlying(MapDisplay::Menu) : 0) |
                             (in_district ? std::to_underlying(MapDisplay::DistrictReady) : 0);
     if (actual_view != (projection.stamp.view_state & MapViewStateMask)) return MapAction::None;
+
+    if (tap.inspector) {
+        if (in_district && CommitInspectorSet(page, hud, projection, *tap.inspector, tap.id)) result = 1;
+        return MapAction::None;
+    }
 
     if (tap.clear) {
         if (!in_district || projection.surface != 1 || MapSurface(page) != 1 ||
@@ -1883,6 +1958,7 @@ void SetCompanionMapRequested(bool requested) {
         std::lock_guard lock(companion_drag_mutex);
         companion_drag = {};
         companion_tap.reset();
+        inspector_tickets.Retire();
         transition.Cancel(transition.Current());
         if (map_tap_result == 0) map_tap_result = -1;
     }
@@ -1921,31 +1997,48 @@ std::optional<DisplayedDistrictPinchFrame> ReadDisplayedDistrictPinchFrame(
     return shown;
 }
 
-std::optional<ProjectedMarkerSnapshot> ReadProjectedMapMarkers(u64 page, u64 view, u64 projection) {
+std::optional<ProjectedMarkerSnapshot> ReadProjectedMapMarkers(u64 page, u64 view, u64 projection,
+                                                               bool retain_inspector_ticket) {
     if (!page || !view || !projection) return {};
     const auto session = CompanionInputEpoch(false);
     if (!session) return {};
     const auto current = MarkerFrameFromStamp(CurrentCompanionMapFrameStamp());
     Detail::MarkerFrame shown{};
     std::array<ProjectedMapMarker, MaxMapMarkers> copy; // only [0,count) is copied and consumed
+    std::array<Detail::InspectorMarker, MaxMapMarkers> original;
     size_t count;
     {
         auto& slot = companion_map_projections[projection % MapProjectionHistory];
         std::unique_lock lock(slot.snapshot_mutex, std::try_to_lock);
         // If the writer is producing/wrapping this slot, do not block or substitute a newer frame.
-        if (!lock || !slot.readable || !slot.all_geometry_finite || slot.surface != 1 ||
-            slot.count > copy.size()) return {};
+        if (!lock || slot.draw_session != session || !slot.readable || !slot.all_geometry_finite ||
+            slot.surface != 1 || slot.count > copy.size()) return {};
         shown = MarkerFrameFromStamp(slot.stamp);
         if (!Detail::MatchesMarkerFrame(shown, current, page, view, projection, MapBootMilliseconds()))
             return {};
         count = slot.count;
         std::copy_n(slot.markers.begin(), count, copy.begin());
+        if (retain_inspector_ticket)
+            for (size_t i = 0; i < count; ++i)
+                original[i] = {slot.markers[i].marker, slot.marker_addresses[i]};
     }
     auto result = Detail::SummarizeProjectedMarkers(shown, std::span{copy}.first(count));
     // Recheck after the copy/sort; a destroyed, changed or expired view is not an empty map.
     if (session != CompanionInputEpoch(false) ||
         !Detail::MatchesMarkerFrame(shown, MarkerFrameFromStamp(CurrentCompanionMapFrameStamp()),
                                     page, view, projection, MapBootMilliseconds())) return {};
+    if (result && retain_inspector_ticket) {
+        std::array<Detail::InspectorMarker, ProjectedMarkerSnapshot::Capacity> entries;
+        size_t retained = 0;
+        const auto source = std::span{original}.first(count);
+        for (const auto& projected : std::span{result->markers}.first(result->count)) {
+            const auto found = std::ranges::find(source, projected.marker, &Detail::InspectorMarker::marker);
+            if (found != source.end() && found->address) entries[retained++] = *found;
+        }
+        std::lock_guard lock(companion_drag_mutex);
+        if (!CompanionMapOpen() || transition.Pending(Clock::now())) return {};
+        result->inspector_ticket = inspector_tickets.Open(shown, session, std::span{entries}.first(retained));
+    }
     return result;
 }
 
@@ -2050,14 +2143,52 @@ void CancelCompanionMapDrag() {
     companion_drag = {};
 }
 
-static u64 QueueMapTap(MapTap tap) {
-    std::lock_guard lock(companion_drag_mutex);
+static u64 QueueMapTapLocked(MapTap tap) {
     if (!CompanionMapOpen() || transition.Pending(Clock::now())) return 0;
     tap.id = ++last_map_tap;
     tap.expires = Clock::now() + std::chrono::seconds(3);
     companion_tap = tap;
     map_tap_result = 0;
     return tap.id;
+}
+
+static u64 QueueMapTap(MapTap tap) {
+    std::lock_guard lock(companion_drag_mutex);
+    return QueueMapTapLocked(tap);
+}
+
+u64 SetCompanionInspectorMarker(u64 ticket, u64 page, u64 view, u64 projection,
+                                MapMarkerIdentity marker) {
+    if (!ticket || !page || !view || !projection) return 0;
+    const auto session = CompanionInputEpoch(false);
+    Detail::MarkerFrame shown{};
+    VAddr address = 0;
+    {
+        auto& slot = companion_map_projections[projection % MapProjectionHistory];
+        std::unique_lock lock(slot.snapshot_mutex, std::try_to_lock);
+        if (!session || !lock || slot.draw_session != session) return 0;
+        shown = MarkerFrameFromStamp(slot.stamp);
+        if (shown.page != page || shown.view != view || shown.projection != projection) return 0;
+        address = UniqueInspectorAddress(slot, marker);
+    }
+    const Detail::InspectorSetSource source{ticket, session, shown, {marker, address}};
+    if (!Detail::AcceptsInspectorSet(source, MarkerFrameFromStamp(CurrentCompanionMapFrameStamp()),
+                                     CompanionInputEpoch(false), MapBootMilliseconds())) return 0;
+    std::lock_guard lock(companion_drag_mutex);
+    if (map_tap_result == 0 ||
+        inspector_tickets.Resolve(ticket, session, page, view, marker) != source.candidate)
+        return 0;
+    return QueueMapTapLocked({.inspector = source, .projection_revision = projection});
+}
+
+void CloseCompanionMarkerInspector(u64 ticket) {
+    if (!ticket) return;
+    std::lock_guard lock(companion_drag_mutex);
+    inspector_tickets.Retire(ticket);
+    if (companion_tap && companion_tap->inspector && companion_tap->inspector->ticket == ticket) {
+        companion_tap.reset();
+        if (map_tap_result == 0) map_tap_result = -1;
+    }
 }
 
 u64 TapCompanionMap(u64 projection_revision, float x, float y, float radius) {

@@ -88,7 +88,11 @@ bool CompanionMapOpen();
 u32 CompanionMapDisplay();
 // Reads only host-owned geometry of the requested displayed district frame. nullopt is
 // unavailable/stale, not a verified empty list; duplicate IDs and truncation are explicit.
-std::optional<ProjectedMarkerSnapshot> ReadProjectedMapMarkers(u64 page, u64 view, u64 projection);
+std::optional<ProjectedMarkerSnapshot> ReadProjectedMapMarkers(u64 page, u64 view, u64 projection,
+                                                               bool retain_inspector_ticket);
+u64 SetCompanionInspectorMarker(u64 ticket, u64 page, u64 view, u64 projection,
+                                MapMarkerIdentity marker);
+void CloseCompanionMarkerInspector(u64 ticket);
 // Value-only; query the image actually displayed. Unavailable for other map modes or zooms.
 // A future opt-in gesture consumer can turn on metadata capture before requesting a fresh frame.
 void SetDistrictPinchMetadataRequested(bool requested);

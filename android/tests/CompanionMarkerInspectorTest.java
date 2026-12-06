@@ -41,9 +41,9 @@ public class CompanionMarkerInspectorTest {
                 "[0,5,-0.41,0],[0,6,0.39,0.23]"));
         assertNotNull(list);
         assertEquals(3,list.visible);
-        assertEquals("Marker 1: upper left",list.rows.get(0));
-        assertEquals("Marker 2: middle center",list.rows.get(1));
-        assertEquals("Marker 3: lower right",list.rows.get(2));
+        assertEquals("Marker 1: upper left",list.rows.get(0).label);
+        assertEquals("Marker 2: middle center",list.rows.get(1).label);
+        assertEquals("Marker 3: lower right",list.rows.get(2).label);
     }
     @Test public void incompleteSetsAndRowCapAreExplicit() {
         StringBuilder many = new StringBuilder();
@@ -75,7 +75,8 @@ public class CompanionMarkerInspectorTest {
         @Implementation protected static boolean nativeMapFrameIsCurrent(long page,long view) {
             return page == 1 && view == 2;
         }
-        @Implementation protected static String nativeProjectedMarkers(long page,long view,long proj) {
+        @Implementation protected static String nativeProjectedMarkers(long page,long view,long proj,
+                                                                       boolean retainTicket) {
             assertEquals(1,page); assertEquals(2,view); reads++; projection = proj;
             return available ? data(SystemClock.elapsedRealtime(),false,false,"[1,2,0,0]") : null;
         }
