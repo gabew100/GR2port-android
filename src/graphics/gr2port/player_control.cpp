@@ -16,6 +16,9 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
+#if defined(GR2_COMPANION_GUEST_TRACE) && GR2_COMPANION_GUEST_TRACE
+#include <android/trace.h>
+#endif
 #include <nlohmann/json.hpp>
 #include "core/memory.h"
 #include "graphics/gr2port/companion_available_missions.h"
@@ -1555,6 +1558,30 @@ Metrics SampleMetrics(VAddr controls, Detail::CompanionControlReadiness::Actor& 
     return result;
 }
 
+// Opt-in QA only. Check ATrace once per admitted sampling batch, never on skipped hooks
+// or UI reads of cached values. The slices exclude the outer gates and cache publication.
+class GuestSampleTrace {
+public:
+    template <typename F>
+    auto Measure([[maybe_unused]] const char* label, F&& sample) const {
+#if defined(GR2_COMPANION_GUEST_TRACE) && GR2_COMPANION_GUEST_TRACE
+        if (enabled) ATrace_beginSection(label);
+        struct EndSection {
+            bool enabled;
+            ~EndSection() {
+                if (enabled) ATrace_endSection();
+            }
+        } end{enabled};
+#endif
+        return sample();
+    }
+
+private:
+#if defined(GR2_COMPANION_GUEST_TRACE) && GR2_COMPANION_GUEST_TRACE
+    const bool enabled = ATrace_isEnabled();
+#endif
+};
+
 void UpdateMetrics(VAddr controls, bool valid_control_style, u64 observed_epoch, u64 generation) {
     if (!generation) return;
     const auto now = Clock::now();
@@ -1564,10 +1591,13 @@ void UpdateMetrics(VAddr controls, bool valid_control_style, u64 observed_epoch,
     const auto produced_ms = MapBootMilliseconds();
     auto* memory = Core::Memory::Instance();
     if (!memory) return;
+    const GuestSampleTrace trace;
     Detail::CompanionControlReadiness::Actor ready_actor{};
     {
         Core::MemoryManager::GuestCopyScope guest_copy(memory);
-        auto next = SampleMetrics(controls, ready_actor);
+        auto next = trace.Measure("GR2GuestMetrics", [&] {
+            return SampleMetrics(controls, ready_actor);
+        });
         sampled_at = now;
         if (!valid_control_style) ready_actor = {};
         // Do not re-open a scope after title based on lingering Savedata/HUD globals alone.
@@ -1577,7 +1607,9 @@ void UpdateMetrics(VAddr controls, bool valid_control_style, u64 observed_epoch,
         metrics_generation = generation;
         if (first_sample || !metrics.position_valid ||
             now - map_sampled_at >= std::chrono::milliseconds(750)) {
-            scene_markers = SampleMapMarkers(metrics);
+            scene_markers = trace.Measure("GR2GuestMarkers", [&] {
+                return SampleMapMarkers(metrics);
+            });
             map_sampled_at = now;
         }
     }
@@ -1588,9 +1620,12 @@ void UpdateMetrics(VAddr controls, bool valid_control_style, u64 observed_epoch,
     if (journal_generation != generation || journal_refresh_requested ||
         now - journal_sampled_at >= std::chrono::seconds(1)) {
         auto objective = companion_active.load(std::memory_order_relaxed) ?
-                             SampleMissionObjective(memory) : std::string{};
+            trace.Measure("GR2GuestObjective", [&] { return SampleMissionObjective(memory); }) :
+            std::string{};
         Core::MemoryManager::GuestCopyScope guest_copy(memory);
-        journal = SampleJournal(std::move(objective));
+        journal = trace.Measure("GR2GuestJournal", [&] {
+            return SampleJournal(std::move(objective));
+        });
         journal_generation = generation;
         journal_sampled_at = now;
         journal_refresh_requested = false;

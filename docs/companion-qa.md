@@ -92,3 +92,15 @@ Capture Android system traces from debuggable builds using the same graphics pro
 Compare main-screen frame pacing separately using the existing Thor benchmark and the same repeatable gameplay route. Check touch response manually while the World and District maps are visible. A reduction in capture requests alone is not evidence of a gameplay FPS improvement.
 
 With the [Perfetto Trace Processor](https://perfetto.dev/docs/reference/trace-processor-cli), run `trace_processor query -f android/scripts/companion_map_trace.sql sample.pftrace` for each separate capture. The query uses the full trace window, returns section counts and p95 timings, and omits unfinished slices. The SQL calculation can be tested locally with `python android/tests/test_companion_map_trace.py`.
+
+## Guest sampler timing (QA builds)
+
+The Companion push build enables guest trace sections; normal builds leave this
+instrumentation off. Capture one warmed scenario per trace. Enable app ATrace
+for `org.gr2port.android.companionqa` and scheduler `sched/sched_switch` events.
+Run `trace_processor query -f android/scripts/companion_guest_trace.sql scenario.pftrace`
+to measure the metrics, marker, objective and journal sampling regions
+separately. Counts are sampling invocations, not successful observations.
+Wall time includes preemption; CPU time covers only the sampler thread. Missing
+scheduler coverage is not a zero-cost sample. Pair with matching Companion-off
+or scene controls and separately measured main-screen GPU/frame pacing.

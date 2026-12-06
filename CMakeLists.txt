@@ -44,6 +44,7 @@ option(ENABLE_SYSTEM_LIBRARIES "Enable building against system libraries" OFF)
 # library executes every other guest instruction. CPU_RUNTIME_DIR is a checkout of that library.
 option(ENABLE_RECOMPILED_MODE "Build recompiled mode (needs CPU_RUNTIME_DIR)" OFF)
 option(GR2_ANDROID_FEX "Build the experimental FEX guest backend for Android" OFF)
+option(GR2_COMPANION_GUEST_TRACE "Trace Android Companion guest sampling in QA builds" OFF)
 set(CPU_RUNTIME_DIR "" CACHE PATH "The CPU runtime library's checkout, for recompiled mode")
 
 # First, determine whether to use CMAKE_OSX_ARCHITECTURES or CMAKE_SYSTEM_PROCESSOR.
@@ -1125,6 +1126,9 @@ if(NOT ENABLE_TESTS)
 
 if (ANDROID)
     add_library(gr2port SHARED)
+    if (GR2_COMPANION_GUEST_TRACE)
+        target_compile_definitions(gr2port PRIVATE GR2_COMPANION_GUEST_TRACE=1)
+    endif()
     target_sources(gr2port PRIVATE android/app/game_import.cpp android/app/launcher_graphics.cpp
                                    android/app/launcher_cheats.cpp
                                    android/app/renderer_smoke.cpp
