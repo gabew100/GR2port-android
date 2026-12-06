@@ -933,12 +933,16 @@ public class CompanionIterationTest {
             assertEquals(View.GONE, ((View) get("mapObjective")).getVisibility());
         }
 
-        // An authoritative empty mission list is not a failed read.
+        // A fresh empty list is not a failed read, but it does not report the active mission.
         journal("1{\"availableMissions\":[]}");
         assertEquals(View.GONE, ((View) get("journalStatus")).getVisibility());
-        assertEquals("No active mission", text("mapMission"));
+        assertEquals("Waiting for mission data", text("mapMission"));
         assertNull(get("missionObjectiveButton"));
         assertNull(labeled((View) get("body"), "Set waypoint Side mission 01"));
+        journal("1{\"CurrentMissionName\":\"unrecognized\",\"availableMissions\":[]}");
+        assertEquals("Waiting for mission data", text("mapMission"));
+        journal("1{\"CurrentMissionName\":\"\",\"availableMissions\":[]}");
+        assertEquals("No active mission", text("mapMission"));
     }
 
     @Test public void losingLiveGameInvalidatesMissionActionsAndInFlightSamples() throws Exception {

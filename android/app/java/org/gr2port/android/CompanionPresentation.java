@@ -2192,8 +2192,7 @@ final class CompanionPresentation extends Presentation {
             missionDetailsNeedsScroll = false;
         }
         mapMissionDetailsTarget = nextDetailsTarget;
-        boolean reported = journal.has("CurrentMissionName") || journal.has("ReadyMissionName") ||
-                journal.has("availableMissions");
+        boolean reported = activeMissionReported(journal);
         String context = !current.isEmpty() ? "Mission in progress" :
                 !trackedMission.isEmpty() ? missionTrackedObserved ? "Tracked mission" : "Last recorded waypoint" :
                 !next.isEmpty() ? "Ready to start" : "";
