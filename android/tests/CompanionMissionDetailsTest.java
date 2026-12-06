@@ -204,6 +204,10 @@ public class CompanionMissionDetailsTest {
         ui.setActivityForeground(true);
         page(0);
         click("Mission details");
+        assertNull(get("missionDetailsPreDraw")); // Resume alone is not a fresh guest read.
+        journal(active(3, "sm01").put("CurrentMissionName", "ep02"));
+        page(0);
+        click("Mission details");
         assertNotNull(get("missionDetailsPreDraw"));
         call("observeJournalGeneration", long.class, 2L);
         assertNull(get("missionDetailsPreDraw"));

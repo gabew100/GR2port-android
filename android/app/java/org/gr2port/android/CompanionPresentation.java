@@ -4203,7 +4203,8 @@ final class CompanionPresentation extends Presentation {
     }
 
     void setActivityForeground(boolean foreground) {
-        if (activityForeground && !foreground) gearArtVisit++;
+        boolean leavingForeground = activityForeground && !foreground;
+        if (leavingForeground) gearArtVisit++;
         if (!foreground) {
             setCameraExpanded(false);
             cancelMissionAnchor();
@@ -4213,6 +4214,13 @@ final class CompanionPresentation extends Presentation {
         activityForeground = foreground;
         mapHostPaused = !foreground;
         cameraHostPaused = !foreground;
+        if (leavingForeground) {
+            // Retire queued samples even if the same guest session resumes before delivery.
+            // Keep recorded journal data, but do not reopen live actions until a fresh read.
+            gameDataGeneration++;
+            if (journalLive) updateJournal("0" + journalPayload);
+            updateMetrics(null);
+        }
         if (!foreground) mapFrameSeenThisVisit = false;
         if (!foreground && (missionSearchOpen || !missionDetailsFromMap.isEmpty())) {
             closeMissionSearch();

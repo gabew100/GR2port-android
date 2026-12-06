@@ -8,6 +8,7 @@ import android.os.Looper;
 import android.view.WindowManager;
 import android.widget.ImageView;
 
+import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -122,6 +123,36 @@ public class CompanionBackgroundIdleTest {
         assertEquals(false, get("mapInputReady"));
         shadowOf(Looper.getMainLooper()).idle();
         assertEquals(2, Demand.polls);
+    }
+
+    @Test public void pausedJournalCallbackCannotReplaceRecordedProgress() throws Exception {
+        assertJournalRetiredAcrossPause(false);
+    }
+
+    @Test public void resumedJournalRejectsCallbackFromBeforePause() throws Exception {
+        assertJournalRetiredAcrossPause(true);
+    }
+
+    private void assertJournalRetiredAcrossPause(boolean resumeBeforeDelivery) throws Exception {
+        make(1, true);
+        put("gameState", 0);
+        Class<?>[] args = {int.class, String.class, String.class};
+        int old = (int)get("gameDataGeneration");
+        call("publishCompanionData", args, old, "1{\"gems\":17}", "{\"area\":\"cc\"}");
+        assertEquals(true, get("journalLive"));
+        assertNotNull(get("metricPayload"));
+        dialog.setActivityForeground(false);
+        if (resumeBeforeDelivery) dialog.setActivityForeground(true);
+        call("publishCompanionData", args, old, "1{\"gems\":33}", "{\"area\":\"ed\"}");
+        assertEquals(17, ((JSONObject)get("journal")).getInt("gems"));
+        assertEquals(false, get("journalLive"));
+        assertNull(get("metricPayload"));
+        if (!resumeBeforeDelivery) dialog.setActivityForeground(true);
+        int fresh = (int)get("gameDataGeneration");
+        call("publishCompanionData", args, fresh, "1{\"gems\":41}", "{\"area\":\"go\"}");
+        assertEquals(41, ((JSONObject)get("journal")).getInt("gems"));
+        assertEquals(true, get("journalLive"));
+        assertNotNull(get("metricPayload"));
     }
 
     @Test public void pausingCameraRetiresPreviewNotSavedPhotoOrPendingReceipt() throws Exception {
