@@ -59,7 +59,7 @@ public:
     }
 
     PreviewCopyPlan Plan(bool picture_available, bool companion_available, bool save_pending,
-                         bool camera_picture_written = true) {
+                         bool picture_written = true) {
         std::lock_guard lock(mutex);
         const bool can_save = picture_available && save_pending;
         // A dedicated map copy and a saved picture cannot share a slot. In the presence
@@ -72,8 +72,7 @@ public:
             const bool companion = owner == PreviewOwner::CompanionMap;
             if (channels[index].pending &&
                 (companion ? companion_available && !defer_map
-                           : picture_available && (owner != PreviewOwner::Camera ||
-                                                   camera_picture_written))) {
+                           : picture_available && picture_written)) {
                 auto& channel = channels[index];
                 result.preview = PreviewTicket{owner, std::exchange(channel.pending, 0),
                                                channel.map_hint};

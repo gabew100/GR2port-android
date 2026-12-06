@@ -120,16 +120,19 @@ void MapResizeRetainsItsOwnTicketSize() {
     assert(queue.Take(CompanionMap, resized) == 2);
 }
 
-void CameraCannotUseAnUnstampedPicture() {
+void GeneralPicturePreviewsRequireAStampedWrite() {
     PreviewQueue<int> queue;
-    const auto capture = queue.Request(Camera);
+    const auto camera = queue.Request(Camera);
     const auto pause = queue.Request(PauseMap);
-    const auto unstamped = queue.Plan(true, false, false, false);
-    assert(unstamped.preview && unstamped.preview->id == pause);
-    assert(queue.HasPending(Camera));
     assert(!queue.Plan(true, false, false, false).preview);
-    const auto stamped = queue.Plan(true, false, false, true);
-    assert(stamped.preview && stamped.preview->id == capture);
+    assert(queue.HasPending(Camera) && queue.HasPending(PauseMap));
+    const auto draw = queue.Request(CompanionMap);
+    const auto dedicated = queue.Plan(true, true, false, false);
+    assert(dedicated.preview && dedicated.preview->id == draw);
+    const auto first = queue.Plan(true, false, false, true);
+    const auto second = queue.Plan(true, false, false, true);
+    assert(first.preview && first.preview->id == camera);
+    assert(second.preview && second.preview->id == pause);
 }
 
 void NoCaptureOwnerStarvesUnderContinuousDemand() {
@@ -212,7 +215,7 @@ int main() {
     CancellationRetiresOnlyItsOwnQueuedInflightAndReadyData();
     ANewerRequestRetiresOlderWorkWithoutCancel();
     MapResizeRetainsItsOwnTicketSize();
-    CameraCannotUseAnUnstampedPicture();
+    GeneralPicturePreviewsRequireAStampedWrite();
     NoCaptureOwnerStarvesUnderContinuousDemand();
     ExplicitSaveRequiresTheCorrectFrameAndWriter();
     ScreenshotFileReopensAndFailedOutputIsNotPublished();

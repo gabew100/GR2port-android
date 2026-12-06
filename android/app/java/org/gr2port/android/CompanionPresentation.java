@@ -1581,9 +1581,9 @@ final class CompanionPresentation extends Presentation {
                 Trace.endSection();
             }
             Bitmap result = bitmap;
-            // Dedicated map uses CLOCK_BOOTTIME from the guest draw. The ordinary pause-map
-            // fallback does not yet carry production metadata.
-            long frameTime = stamp[0] != 0 ? stamp[0] : SystemClock.elapsedRealtime();
+            // An ordinary pause-map picture has no dedicated page/view stamp, but both paths
+            // must carry a source timestamp, never the time the readback reached Java.
+            long frameTime = stamp[0];
             handler.post(() -> publishMapFrame(request, mode, result, frameTime, stamp[1], stamp[2], stamp[3],
                     (int)stamp[4], SystemClock.elapsedRealtime()));
         });
@@ -1631,7 +1631,7 @@ final class CompanionPresentation extends Presentation {
         Trace.beginSection("GR2MapPresent");
         try {
             nativeMapView.showFrame(result);
-            // Carry the exact accepted preview ticket, including the unstamped pause map.
+            // Carry the exact accepted preview ticket, including the ordinary pause map.
             // Native QA markers supply the owner; never infer it from current Java state.
             if (isolatedCompanionQa && request > 0 && Trace.isEnabled()) {
                 Trace.beginSection("GR2MapPublishedTicket=" + request);

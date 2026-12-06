@@ -345,8 +345,7 @@ void Record(Memory& memory, vk::CommandBuffer cmd, const Scene::Header& header, 
     g_preview_inflight = plan.preview;
     g_map_stamp_inflight = map ? std::optional{header.ui.companion_map_stamp} : std::nullopt;
     g_picture_source_inflight =
-        plan.preview && plan.preview->owner == PreviewOwner::Camera ? picture_source
-                                                                    : CompanionPicture::Source{};
+        plan.preview && !map ? picture_source : CompanionPicture::Source{};
 #endif
 }
 

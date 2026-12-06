@@ -127,6 +127,15 @@ public class CompanionMapSourceAgeTest {
         assertTrue(Traces.ages.isEmpty());
     }
 
+    @Test public void ordinaryPauseMapRequiresFreshSourceTimeEvenWithoutDedicatedIdentity() throws Exception {
+        frame(PAUSE, 1, bitmap(), 0, 1000, 0, 0, 0);
+        frame(PAUSE, 1, bitmap(), 1000, 1000 + CompanionUiState.MAP_INPUT_MS, 0, 0, 0);
+        assertTrue(Traces.publications.isEmpty());
+        frame(PAUSE, 1, bitmap(), 1000, 1001, 0, 0, 0);
+        assertEquals(List.of(PRESENT), Traces.publications);
+        assertTrue(Traces.ages.isEmpty()); // Still not a dedicated guest draw.
+    }
+
     @Test public void staleFutureAndRejectedFramesPublishNothing() throws Exception {
         frame(DISTRICT, 1, bitmap(), 1000, 1000 + CompanionUiState.MAP_INPUT_MS, 10, 20, 30);
         frame(DISTRICT, 1, bitmap(), 1001, 1000, 10, 20, 30);

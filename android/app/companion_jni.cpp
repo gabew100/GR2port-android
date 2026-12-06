@@ -846,16 +846,18 @@ jobject PreviewBitmap(JNIEnv* env, jclass presentation, Gr2Port::Screenshot::Pre
 
 bool IsCurrentMapPreview(const Gr2Port::Screenshot::Preview& frame) {
     using namespace Gr2Port;
+    const u64 now_ms = ViewfinderClockMs();
+    constexpr u64 MaxAgeMs = 500; // Keep in step with CompanionUiState.MAP_INPUT_MS.
     if (!frame.companion_map_stamp) {
-        // The ordinary pause map still uses the general picture until it has its own stamped path.
-        return !PlayerControl::CompanionMapOpen() && PlayerControl::NativeMapOpen();
+        // A stamped game-picture write is not yet proof of the exact pause-map draw.
+        const auto source = frame.picture_source;
+        return source.epoch && source.produced_at_ms && now_ms >= source.produced_at_ms &&
+               now_ms - source.produced_at_ms < MaxAgeMs &&
+               !PlayerControl::CompanionMapOpen() && PlayerControl::NativeMapOpen() &&
+               source.epoch == PlayerControl::CompanionInputEpoch(false);
     }
     const auto& captured = *frame.companion_map_stamp;
     const auto current = PlayerControl::CurrentCompanionMapFrameStamp();
-    timespec now{};
-    if (clock_gettime(CLOCK_BOOTTIME, &now) != 0) return false;
-    const u64 now_ms = static_cast<u64>(now.tv_sec) * 1000 + now.tv_nsec / 1000000;
-    constexpr u64 MaxAgeMs = 500; // Keep in step with CompanionUiState.MAP_INPUT_MS.
     return captured.page_generation != 0 && captured.view_generation != 0 &&
            captured.page_generation == current.page_generation &&
            captured.view_generation == current.view_generation && captured.produced_at_ms != 0 &&
@@ -870,9 +872,9 @@ Java_org_gr2port_android_CompanionPresentation_nativeMapFrame(JNIEnv* env, jclas
     using namespace Gr2Port::Screenshot;
     auto frame = TakePreview(PreviewOwner::CompanionMap, static_cast<u64>(request));
     if (!frame) frame = TakePreview(PreviewOwner::PauseMap, static_cast<u64>(request));
-    if (!frame || !IsCurrentMapPreview(*frame)) return nullptr;
+    if (!frame || !IsCurrentMapPreview(*frame) || !stamp || env->GetArrayLength(stamp) != 5)
+        return nullptr;
     if (frame->companion_map_stamp) {
-        if (!stamp || env->GetArrayLength(stamp) != 5) return nullptr;
         const auto& captured = *frame->companion_map_stamp;
         const jlong values[]{static_cast<jlong>(captured.produced_at_ms),
                              static_cast<jlong>(captured.page_generation),
@@ -880,9 +882,11 @@ Java_org_gr2port_android_CompanionPresentation_nativeMapFrame(JNIEnv* env, jclas
                              static_cast<jlong>(captured.projection_revision),
                              static_cast<jlong>(captured.view_state) << 8}; // Same bits as nativeState.
         env->SetLongArrayRegion(stamp, 0, 5, values);
-        if (env->ExceptionCheck()) return nullptr;
+    } else {
+        const jlong produced = static_cast<jlong>(frame->picture_source.produced_at_ms);
+        env->SetLongArrayRegion(stamp, 0, 1, &produced);
     }
-    return PreviewBitmap(env, presentation, *frame);
+    return env->ExceptionCheck() ? nullptr : PreviewBitmap(env, presentation, *frame);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
