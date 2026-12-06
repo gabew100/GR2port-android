@@ -37,6 +37,10 @@ final class CompanionSavedPhotos {
     static final int THUMBNAIL_EDGE = 160;
     static final int MAX_REVIEW_EDGE = 2048;
 
+    static boolean validReceipt(String name) {
+        return name != null && name.length() <= 96 && RECEIPT.matcher(name).matches();
+    }
+
     /** No full-size decode for filmstrip entries, even on a 4K source. */
     static Bitmap thumbnail(Context context, String receipt) {
         return decode(context, receipt, THUMBNAIL_EDGE, THUMBNAIL_EDGE);
@@ -49,8 +53,7 @@ final class CompanionSavedPhotos {
     }
 
     private static Bitmap decode(Context context, String receipt, int width, int height) {
-        if (context == null || receipt == null || receipt.length() > 96 || width <= 0 || height <= 0
-                || !RECEIPT.matcher(receipt).matches()) return null;
+        if (context == null || !validReceipt(receipt) || width <= 0 || height <= 0) return null;
         try {
             // SDL_GetAndroidInternalStoragePath() is Context.getFilesDir(). Only app-owned paths
             // below that trusted root are permitted. Do not follow a symlink at any of those levels.

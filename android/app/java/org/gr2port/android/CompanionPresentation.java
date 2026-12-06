@@ -185,6 +185,14 @@ final class CompanionPresentation extends Presentation {
     private long reviewGeneration;
     private LinearLayout photoShelf, photoStrip, cameraActions;
     private Button backToLive, reviewLatest;
+    private Button galleryButton, olderPhotos, newerPhotos;
+    private LinearLayout galleryPager;
+    private TextView photoShelfTitle, galleryStatus;
+    private boolean galleryOpen, galleryUnavailable, galleryLoading;
+    private int galleryPage;
+    private long galleryGeneration;
+    private java.util.concurrent.Future<?> galleryRead;
+    private final ArrayList<String> galleryReceipts = new ArrayList<>();
     private TextView cameraCaption;
     private Button cameraButton, hideButton, rollButton, captureButton, framingButton;
     private boolean smootherFraming;
@@ -555,6 +563,8 @@ final class CompanionPresentation extends Presentation {
         worker.shutdownNow();
         assetWorker.shutdownNow();
         frameWorker.shutdownNow();
+        CompanionPhotoCatalog.cancelRead(galleryRead);
+        galleryRead = null;
         photoWorker.shutdownNow();
         super.onStop();
     }
@@ -3151,13 +3161,35 @@ final class CompanionPresentation extends Presentation {
         backToLive = button("Back to live view", this::returnToLiveCamera);
         append(body, backToLive, 6);
         backToLive.setVisibility(View.GONE);
+        galleryButton = button("Saved gallery", () -> {
+            if (photoStrip == null || tab != CAMERA_TAB || stopped) return;
+            galleryOpen = !galleryOpen;
+            galleryPage = 0;
+            ++galleryGeneration;
+            CompanionPhotoCatalog.cancelRead(galleryRead);
+            galleryRead = null;
+            galleryReceipts.clear();
+            if (galleryOpen) loadPhotoGallery();
+            else rebuildPhotoStrip();
+        });
+        append(body, galleryButton, 6);
         photoShelf = column();
-        photoShelf.addView(heading("Session photos", 18));
+        photoShelfTitle = heading("Session photos", 18);
+        photoShelf.addView(photoShelfTitle);
+        galleryStatus = label("", 13, MUTED);
+        galleryStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        photoShelf.addView(galleryStatus);
         android.widget.HorizontalScrollView stripScroll =
                 new android.widget.HorizontalScrollView(getContext());
         photoStrip = horizontal();
         stripScroll.addView(photoStrip);
         photoShelf.addView(stripScroll);
+        galleryPager = horizontal();
+        newerPhotos = button("Newer", () -> changeGalleryPage(-1));
+        olderPhotos = button("Older", () -> changeGalleryPage(1));
+        galleryPager.addView(newerPhotos, weight());
+        galleryPager.addView(olderPhotos, weight());
+        photoShelf.addView(galleryPager);
         append(body, photoShelf, 8);
         rebuildPhotoStrip();
         try {
@@ -3222,17 +3254,75 @@ final class CompanionPresentation extends Presentation {
         String filename = nativeScreenshotResult(screenshotRequest);
         if (filename == null) return;
         screenshotRequest = 0;
-        setText(screenshotStatus, filename.isEmpty() ? "Screenshot not saved. Try again." :
+        boolean valid = CompanionSavedPhotos.validReceipt(filename);
+        setText(screenshotStatus, !valid ? "Screenshot not saved. Try again." :
                 "Saved to GR2port screenshots: " + filename);
-        if (!filename.isEmpty()) rememberPhoto(filename);
+        if (valid) rememberPhoto(filename);
         updateCameraControls();
     }
 
     private void rememberPhoto(String filename) {
+        if (!CompanionSavedPhotos.validReceipt(filename)) return;
         if (photoReceipts.contains(filename)) return; // The native receipt also survives tab rebuilds.
         photoReceipts.add(0, filename);
         if (photoReceipts.size() > 8) photoThumbs.remove(photoReceipts.remove(photoReceipts.size() - 1));
-        if (tab == CAMERA_TAB && photoStrip != null) rebuildPhotoStrip();
+        android.content.Context app = getContext().getApplicationContext();
+        java.util.concurrent.Future<?> scheduled = CompanionPhotoCatalog.enqueue(() -> {
+            try {
+                CompanionPhotoCatalog.record(app, filename);
+            } catch (java.io.IOException | RuntimeException unavailable) {
+                handler.post(() -> {
+                    if (!stopped && tab == CAMERA_TAB && screenshotStatus != null && screenshotRequest == 0
+                            && !photoReceipts.isEmpty() && filename.equals(photoReceipts.get(0)))
+                        setText(screenshotStatus, "PNG saved, but it couldn't be added to the gallery.");
+                });
+            }
+        });
+        if (scheduled == null)
+            setText(screenshotStatus, "PNG saved, but the gallery is busy and couldn't record it.");
+        if (tab == CAMERA_TAB && photoStrip != null) {
+            if (galleryOpen) loadPhotoGallery();
+            else rebuildPhotoStrip();
+        }
+    }
+
+    private void loadPhotoGallery() {
+        CompanionPhotoCatalog.cancelRead(galleryRead);
+        long generation = ++galleryGeneration;
+        galleryLoading = true;
+        galleryUnavailable = false;
+        galleryReceipts.clear();
+        rebuildPhotoStrip();
+        android.content.Context app = getContext().getApplicationContext();
+        galleryRead = CompanionPhotoCatalog.enqueue(() -> {
+            ArrayList<String> names = null;
+            try { names = CompanionPhotoCatalog.read(app); }
+            catch (java.io.IOException | RuntimeException unavailable) { /* Show unavailable, not empty. */ }
+            final ArrayList<String> result = names;
+            handler.post(() -> {
+                if (stopped || !galleryOpen || tab != CAMERA_TAB || generation != galleryGeneration) return;
+                galleryRead = null;
+                galleryLoading = false;
+                galleryUnavailable = result == null;
+                if (result != null) galleryReceipts.addAll(result);
+                galleryPage = Math.min(galleryPage, Math.max(0,
+                        (galleryReceipts.size() - 1) / CompanionPhotoCatalog.PAGE));
+                rebuildPhotoStrip();
+            });
+        });
+        if (galleryRead == null) {
+            galleryLoading = false;
+            galleryUnavailable = true;
+            rebuildPhotoStrip();
+        }
+    }
+
+    private void changeGalleryPage(int by) {
+        int next = galleryPage + by;
+        if (!galleryOpen || galleryLoading || next < 0
+                || next * CompanionPhotoCatalog.PAGE >= galleryReceipts.size()) return;
+        galleryPage = next;
+        rebuildPhotoStrip();
     }
 
     private void cancelPhotoThumbnails() {
@@ -3244,17 +3334,37 @@ final class CompanionPresentation extends Presentation {
     private void rebuildPhotoStrip() {
         cancelPhotoThumbnails();
         photoStrip.removeAllViews();
-        photoShelf.setVisibility(photoReceipts.isEmpty() ? View.GONE : View.VISIBLE);
+        photoShelf.setVisibility(!galleryOpen && photoReceipts.isEmpty() ? View.GONE : View.VISIBLE);
         reviewLatest.setVisibility(photoReceipts.isEmpty() ? View.GONE : View.VISIBLE);
-        for (int i = 0; i < photoReceipts.size(); i++) {
-            String file = photoReceipts.get(i);
+        setText(galleryButton, galleryOpen ? "Back to session photos" : "Saved gallery");
+        setText(photoShelfTitle, galleryOpen ? "Saved gallery" : "Session photos");
+        galleryStatus.setVisibility(galleryOpen ? View.VISIBLE : View.GONE);
+        java.util.List<String> names = galleryOpen ? galleryReceipts : photoReceipts;
+        int start = galleryOpen ? galleryPage * CompanionPhotoCatalog.PAGE : 0;
+        int end = Math.min(names.size(), start + CompanionPhotoCatalog.PAGE);
+        galleryPager.setVisibility(galleryOpen && names.size() > CompanionPhotoCatalog.PAGE ? View.VISIBLE : View.GONE);
+        newerPhotos.setEnabled(start > 0);
+        olderPhotos.setEnabled(end < names.size());
+        if (galleryOpen) setText(galleryStatus, galleryLoading ? "Loading saved captures."
+                : galleryUnavailable ? "Saved gallery unavailable. Close and reopen to retry."
+                : names.isEmpty() ? "No recorded port screenshots yet. Game Picture Roll is separate."
+                : "Port screenshots " + (start + 1) + "–" + end + " of " + names.size()
+                        + " · Latest " + CompanionPhotoCatalog.LIMIT + " receipts");
+        if (start > end) return;
+        // Keep only the session eight and the single visible archive page, not 64 decoded thumbnails.
+        java.util.HashSet<String> keep = new java.util.HashSet<>(photoReceipts);
+        keep.addAll(names.subList(start, end));
+        photoThumbs.keySet().retainAll(keep);
+        for (int i = start; i < end; i++) {
+            String file = names.get(i);
             FrameLayout item = new FrameLayout(getContext());
             item.setBackgroundColor(PANEL);
             item.setFocusable(true);
-            item.setContentDescription(i == 0 ? "Review latest saved photo" : "Review saved photo " + (i + 1));
+            item.setContentDescription(galleryOpen ? "Review saved port screenshot " + (i + 1)
+                    : i == 0 ? "Review latest saved photo" : "Review saved photo " + (i + 1));
             item.setOnClickListener(v -> openSavedPhoto(file));
             LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(dp(80), dp(54));
-            if (i != 0) slot.setMarginStart(dp(6));
+            if (i != start) slot.setMarginStart(dp(6));
             photoStrip.addView(item, slot);
             ImageView thumb = new ImageView(getContext());
             thumb.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -3288,7 +3398,8 @@ final class CompanionPresentation extends Presentation {
     }
 
     private void openSavedPhoto(String filename) {
-        if (stopped || tab != CAMERA_TAB || cameraPreview == null || !photoReceipts.contains(filename))
+        if (stopped || tab != CAMERA_TAB || cameraPreview == null || (!photoReceipts.contains(filename)
+                && !(galleryOpen && galleryReceipts.contains(filename))))
             return;
         clearCameraActionFeedback();
         retireCameraPreviewRequest();
@@ -3353,6 +3464,16 @@ final class CompanionPresentation extends Presentation {
     }
 
     private void leavePhotoReviewPage() {
+        ++galleryGeneration;
+        CompanionPhotoCatalog.cancelRead(galleryRead);
+        galleryRead = null;
+        galleryOpen = galleryLoading = galleryUnavailable = false;
+        galleryPage = 0;
+        galleryReceipts.clear();
+        photoThumbs.keySet().retainAll(photoReceipts);
+        galleryButton = olderPhotos = newerPhotos = null;
+        photoShelfTitle = galleryStatus = null;
+        galleryPager = null;
         ++reviewGeneration;
         reviewedPhoto = null;
         cancelPhotoReviewJob();

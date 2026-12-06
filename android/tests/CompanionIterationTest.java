@@ -1435,9 +1435,9 @@ public class CompanionIterationTest {
         page(1);
         page(3);
         assertEquals("Saving PNG…", text("screenshotStatus"));
-        ScreenshotWriter.result = "scene.png";
+        ScreenshotWriter.result = "CUSA03694_20261205_231000_123_game_000001.png";
         call("pollScreenshot", new Class<?>[0]);
-        assertEquals("Saved to GR2port screenshots: scene.png", text("screenshotStatus"));
+        assertEquals("Saved to GR2port screenshots: " + ScreenshotWriter.result, text("screenshotStatus"));
         save = (Button) get("captureButton");
         assertTrue(save.isEnabled());
         ScreenshotWriter.result = null;

@@ -60,7 +60,17 @@ public class CompanionPhotoReviewTest {
         view.onCreate(null);
     }
 
-    @After public void stop() { view.onStop(); }
+    @After public void stop() throws Exception {
+        view.onStop();
+        drainCatalog();
+    }
+
+    private static void drainCatalog() throws Exception {
+        java.util.concurrent.CountDownLatch fence = new java.util.concurrent.CountDownLatch(1);
+        CompanionPhotoCatalog.enqueue(fence::countDown);
+        assertTrue(fence.await(15, TimeUnit.SECONDS));
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+    }
 
     private Object get(String name) throws Exception {
         Field f = CompanionPresentation.class.getDeclaredField(name);
@@ -156,5 +166,100 @@ public class CompanionPhotoReviewTest {
                 old, name(1), preview, Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888));
         assertNull(current.getDrawable());
         assertEquals("Game view", current.getContentDescription());
+    }
+
+    @Test public void archiveSurvivesRecreationWithoutNativeReceiptAndPagesOnlyOnRequest() throws Exception {
+        for (int i = 0; i < 11; ++i) saved(i);
+        drainCatalog();
+        view.onStop();
+        Receipt.filename = null;
+        view = new CompanionPresentation(app, app.getSystemService(DisplayManager.class).getDisplay(0), 3);
+        view.onCreate(null);
+        assertTrue(((List<?>)get("photoReceipts")).isEmpty());
+        assertTrue(((List<?>)get("galleryReceipts")).isEmpty());
+        assertEquals(View.GONE, ((View)get("photoShelf")).getVisibility());
+        assertTrue(((View)get("galleryButton")).performClick());
+        drainCatalog();
+        assertEquals(8, ((LinearLayout)get("photoStrip")).getChildCount());
+        assertTrue(((TextView)get("galleryStatus")).getText().toString().contains("1–8 of 11"));
+        assertFalse(((View)get("newerPhotos")).isEnabled());
+        assertTrue(((View)get("olderPhotos")).performClick());
+        assertEquals(3, ((LinearLayout)get("photoStrip")).getChildCount());
+        assertFalse(((View)get("olderPhotos")).isEnabled());
+        assertTrue(((View)get("newerPhotos")).isEnabled());
+        ImageView preview = (ImageView)get("cameraPreview");
+        preview.layout(0, 0, 160, 80);
+        assertTrue(((LinearLayout)get("photoStrip")).getChildAt(0).performClick());
+        assertEquals(name(2), get("reviewedPhoto"));
+        finishDecode();
+        assertTrue(((TextView)get("cameraPreviewStatus")).getText().toString().contains("unavailable"));
+        assertTrue(((View)get("backToLive")).performClick());
+        assertTrue(((View)get("galleryButton")).performClick());
+        assertEquals(View.GONE, ((View)get("photoShelf")).getVisibility());
+        assertNull(get("reviewedPhoto"));
+    }
+
+    @Test public void closedOrLeftGalleryIgnoresLateRead() throws Exception {
+        saved(2);
+        assertTrue(((View)get("galleryButton")).performClick());
+        assertTrue(((View)get("galleryButton")).performClick());
+        drainCatalog();
+        assertTrue(((List<?>)get("galleryReceipts")).isEmpty());
+        assertEquals(1, ((LinearLayout)get("photoStrip")).getChildCount());
+        assertTrue(((View)get("galleryButton")).performClick());
+        call("showPage", new Class<?>[]{int.class}, 0);
+        drainCatalog();
+        assertFalse((Boolean)get("galleryOpen"));
+        assertNull(get("photoStrip"));
+    }
+
+    @Test public void rapidTogglesAndNewCapturesDoNotQueueObsoleteReads() throws Exception {
+        java.util.concurrent.CountDownLatch started = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch unblock = new java.util.concurrent.CountDownLatch(1);
+        assertNotNull(CompanionPhotoCatalog.enqueue(() -> {
+            started.countDown();
+            try { unblock.await(15, TimeUnit.SECONDS); }
+            catch (InterruptedException stop) { Thread.currentThread().interrupt(); }
+        }));
+        try {
+            assertTrue(started.await(10, TimeUnit.SECONDS));
+            View toggle = (View)get("galleryButton");
+            for (int i = 0; i < 100; ++i) toggle.performClick();
+            toggle.performClick(); // A fresh load queues behind the test's blocked worker.
+            saved(1);
+            saved(2);
+            saved(2);
+            Field pool = CompanionPhotoCatalog.class.getDeclaredField("IO");
+            pool.setAccessible(true);
+            java.util.concurrent.ThreadPoolExecutor io = (java.util.concurrent.ThreadPoolExecutor)pool.get(null);
+            assertEquals(3, io.getQueue().size()); // Two distinct writes, one latest read.
+        } finally { unblock.countDown(); }
+        drainCatalog();
+        assertEquals(java.util.Arrays.asList(name(2), name(1)), get("galleryReceipts"));
+        assertEquals(2, ((LinearLayout)get("photoStrip")).getChildCount());
+    }
+
+    @Test public void failedArchiveWriteNeverClaimsThatOriginalWasLost() throws Exception {
+        Path index = app.getNoBackupFilesDir().toPath().resolve("companion-photo-receipts-v1");
+        byte[] bad = "not-a-receipt".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        Files.write(index, bad);
+        saved(1);
+        drainCatalog();
+        assertTrue(((TextView)get("screenshotStatus")).getText().toString().contains("PNG saved, but"));
+        assertEquals(1, ((List<?>)get("photoReceipts")).size());
+        assertTrue(((View)get("galleryButton")).performClick());
+        drainCatalog();
+        assertTrue(((TextView)get("galleryStatus")).getText().toString().contains("unavailable"));
+        assertArrayEquals(bad, Files.readAllBytes(index));
+    }
+
+    @Test public void lateCatalogErrorDoesNotReplaceNextCaptureStatus() throws Exception {
+        Path index = app.getNoBackupFilesDir().toPath().resolve("companion-photo-receipts-v1");
+        Files.write(index, new byte[]{7});
+        saved(1);
+        set("screenshotRequest", 23L);
+        ((TextView)get("screenshotStatus")).setText("Saving PNG.");
+        drainCatalog();
+        assertEquals("Saving PNG.", ((TextView)get("screenshotStatus")).getText().toString());
     }
 }
