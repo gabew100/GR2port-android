@@ -142,6 +142,8 @@ final class CompanionPresentation extends Presentation {
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    // GPK reads and artwork decoding must never block live gauges or journal samples.
+    private final ExecutorService assetWorker = Executors.newSingleThreadExecutor();
     private final ExecutorService frameWorker = Executors.newSingleThreadExecutor();
     private final Button[] tabs = new Button[TAB_LABELS.length];
     private LinearLayout root, mapPanel, body, liveJournal;
@@ -482,6 +484,7 @@ final class CompanionPresentation extends Presentation {
         } catch (UnsatisfiedLinkError ignored) { }
         handler.removeCallbacksAndMessages(null);
         worker.shutdownNow();
+        assetWorker.shutdownNow();
         frameWorker.shutdownNow();
         photoWorker.shutdownNow();
         super.onStop();
@@ -2686,7 +2689,7 @@ final class CompanionPresentation extends Presentation {
     private void loadPageAssets(long now) {
         if ((tab == MAP_TAB || tab == MISSIONS_TAB) && missionText == null && !missionLoading && now >= missionRetry) {
             missionLoading = true;
-            worker.execute(() -> {
+            assetWorker.execute(() -> {
                 JSONObject result = readText(true);
                 handler.post(() -> {
                     if (stopped) return;
@@ -2702,7 +2705,7 @@ final class CompanionPresentation extends Presentation {
         if (tab != GEAR_TAB) return;
         if (skillText == null && !skillLoading && now >= skillRetry) {
             skillLoading = true;
-            worker.execute(() -> {
+            assetWorker.execute(() -> {
                 JSONObject result = readText(false);
                 handler.post(() -> {
                     if (stopped) return;
@@ -2715,7 +2718,7 @@ final class CompanionPresentation extends Presentation {
         }
         if (gearArt == null && !artLoading && now >= artRetry) {
             artLoading = true;
-            worker.execute(() -> {
+            assetWorker.execute(() -> {
                 Bitmap[] result = readGearArt();
                 handler.post(() -> {
                     if (stopped) return;
