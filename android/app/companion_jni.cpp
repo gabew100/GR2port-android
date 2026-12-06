@@ -374,10 +374,9 @@ Java_org_gr2port_android_CompanionPresentation_nativeMenuArt(JNIEnv* env, jclass
         constexpr int stone_count = 15;
         const auto byte_array = env->FindClass("[B");
         if (!byte_array) return nullptr;
-        constexpr int ribbon_offset = 2 + stone_count + upgrade_sprites.size();
-        constexpr int backdrop_offset = ribbon_offset + 2;
-        constexpr int command_offset = backdrop_offset + 2;
-        const auto result = env->NewObjectArray(command_offset + 2, byte_array, nullptr);
+        // Java only decodes the Gear slots starting at 2. The map is a native render.
+        constexpr int gear_end = 2 + stone_count + upgrade_sprites.size();
+        const auto result = env->NewObjectArray(gear_end, byte_array, nullptr);
         if (!result) return nullptr;
         auto write = [&](int slot, std::span<const u8> texture) {
             std::vector<u8> png;
@@ -387,12 +386,6 @@ Java_org_gr2port_android_CompanionPresentation_nativeMenuArt(JNIEnv* env, jclass
             env->SetObjectArrayElement(result, slot, bytes);
             env->DeleteLocalRef(bytes);
         };
-        if (const auto chart = PromptPacks::ReadGameResource("gcd/map_background.gcdv")) {
-            write(0, FindMenuTexture(*chart, 0));
-        }
-        if (const auto pointer = PromptPacks::ReadGameResource("gcd/map_pointer.gcdv")) {
-            write(1, FindMenuTexture(*pointer, 0));
-        }
         for (int i = 0; i < stone_count; ++i) {
             char path[40];
             std::snprintf(path, sizeof(path), "gcd/talisman_color_%d_%d.gnf", i / 5 + 1, i % 5 + 1);
@@ -404,20 +397,6 @@ Java_org_gr2port_android_CompanionPresentation_nativeMenuArt(JNIEnv* env, jclass
             for (size_t i = 0; i < upgrade_sprites.size(); ++i) {
                 write(2 + stone_count + static_cast<int>(i), FindMenuTexture(*upgrades, upgrade_sprites[i]));
             }
-        }
-        if (const auto ribbons = PromptPacks::ReadGameResource("gcd/top_menu_button.gcdv")) {
-            write(ribbon_offset, FindMenuTexture(*ribbons, 1));
-            write(ribbon_offset + 1, FindMenuTexture(*ribbons, 4));
-        }
-        if (const auto backdrop = PromptPacks::ReadGameResource("gcd/top_menu_bg.gcdv")) {
-            write(backdrop_offset, FindMenuTexture(*backdrop, 4));
-            write(backdrop_offset + 1, FindMenuTexture(*backdrop, 8));
-        }
-        if (const auto plate = PromptPacks::ReadGameResource("gcd/common_text_g_base_44.gnf")) {
-            write(command_offset, *plate);
-        }
-        if (const auto plate = PromptPacks::ReadGameResource("gcd/common_text_g_base.gnf")) {
-            write(command_offset + 1, *plate);
         }
         return result;
     } catch (...) {
