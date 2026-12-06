@@ -77,6 +77,7 @@ jobs:
           python3 android/tests/test_companion_map_trace.py
           python3 -B android/tests/test_companion_qa_package.py
           python3 -B android/tests/test_companion_qa_stage.py
+          python3 -B android/tests/test_companion_qa_preflight.py
       - name: Test Companion native preview, waypoint and game text
         run: |
           g++ -std=c++20 -pthread -Isrc android/tests/CompanionPreviewQueueTest.cpp \

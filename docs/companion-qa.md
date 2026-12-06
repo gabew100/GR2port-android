@@ -44,7 +44,12 @@ separate debug app ID (`org.gr2port.android.companionqa`) and launcher label
 `android/scripts/package_game.py` inputs plus `--companion-qa` instead of
 `--unsigned-release`. Confirm the expected ID before installation with
 `aapt2 dump badging gr2port-companion-qa.apk` and verify its checksum against the
-same build's artifact. Use fresh imports and copies of saves in QA app storage.
+same build's artifact. After installing the identified QA package, run
+`python android/scripts/verify_companion_qa.py --serial <QA-device> --apk-sha256 <expected-checksum>`
+to verify the device model, application identity, debuggable QA sandbox, and
+exact installed bytes without opening a screen or changing files. This is an
+identity check only; separately verify the device is idle before any test input.
+Use fresh imports and copies of saves in QA app storage.
 To copy an already-extracted local dump, open the QA launcher first to create its
 game folder, then run `python android/scripts/stage_game.py --companion-qa
 --serial <QA-device> --title-id <CUSAxxxxx> --base <local-base> --update <local-update>`.
