@@ -192,6 +192,40 @@ public class CompanionCameraActionFeedbackTest {
         assertEquals(0L, get("viewfinderRequest"));
     }
 
+    private static List<?> layoutListeners(android.view.View target) throws Exception {
+        Field field = android.view.View.class.getDeclaredField("mListenerInfo");
+        field.setAccessible(true);
+        Object info = field.get(target);
+        if (info == null) return List.of();
+        Field listeners = info.getClass().getDeclaredField("mOnLayoutChangeListeners");
+        listeners.setAccessible(true);
+        List<?> result = (List<?>)listeners.get(info);
+        return result == null ? List.of() : result;
+    }
+
+    @Test public void savedReviewCancelsUnlaidPreviewListenerOnReplacementAndTabExit() throws Exception {
+        var target = (android.view.View)get("cameraPreview");
+        int initialCount = layoutListeners(target).size();
+        String first = "gr2port-20261206-123456.png", second = "gr2port-20261206-123457.png";
+        @SuppressWarnings("unchecked") List<String> receipts = (List<String>)get("photoReceipts");
+        receipts.addAll(List.of(first, second));
+        call("openSavedPhoto", new Class<?>[]{String.class}, first);
+        assertEquals(initialCount + 1, layoutListeners(target).size());
+        call("openSavedPhoto", new Class<?>[]{String.class}, second);
+        assertEquals(initialCount + 1, layoutListeners(target).size());
+        target.layout(0, 0, 100, 0);
+        assertEquals(initialCount + 1, layoutListeners(target).size());
+        tab(0);
+        assertEquals(initialCount, layoutListeners(target).size());
+        tab(3);
+        target = (android.view.View)get("cameraPreview");
+        initialCount = layoutListeners(target).size();
+        call("openSavedPhoto", new Class<?>[]{String.class}, first);
+        assertEquals(initialCount + 1, layoutListeners(target).size());
+        view.onStop();
+        assertEquals(initialCount, layoutListeners(target).size());
+    }
+
     @Test public void pictureRollIsAnInstructionNotAnAcknowledgement() throws Exception {
         button("rollButton").performClick();
         assertEquals(0, Guest.presses);

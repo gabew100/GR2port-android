@@ -191,6 +191,8 @@ final class CompanionPresentation extends Presentation {
             new java.util.concurrent.ThreadPoolExecutor(1, 1, 0L, java.util.concurrent.TimeUnit.SECONDS,
                     new java.util.concurrent.LinkedBlockingQueue<>());
     private java.util.concurrent.Future<?> reviewJob;
+    private ImageView reviewLayoutTarget;
+    private View.OnLayoutChangeListener reviewLayoutListener;
     private String reviewedPhoto;
     private long reviewGeneration;
     private LinearLayout photoShelf, photoStrip, cameraActions;
@@ -653,6 +655,7 @@ final class CompanionPresentation extends Presentation {
         CompanionPhotoCatalog.cancelRead(galleryRead);
         galleryRead = null;
         retireReviewFavorite();
+        cancelPhotoReviewJob();
         photoWorker.shutdownNow();
         super.onStop();
     }
@@ -3919,14 +3922,13 @@ final class CompanionPresentation extends Presentation {
         if (target.getWidth() > 0 && target.getHeight() > 0) {
             decodePhotoReview(generation, filename, target);
         } else {
-            target.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
-                @Override public void onLayoutChange(View v, int l, int t, int r, int b,
-                                                      int ol, int ot, int or, int ob) {
-                    if (r == l || b == t) return;
-                    target.removeOnLayoutChangeListener(this);
-                    if (currentReview(generation, filename, target)) decodePhotoReview(generation, filename, target);
-                }
-            });
+            reviewLayoutTarget = target;
+            reviewLayoutListener = (v, l, t, r, b, ol, ot, or, ob) -> {
+                if (r <= l || b <= t || !currentReview(generation, filename, target)) return;
+                clearPhotoReviewLayoutListener();
+                decodePhotoReview(generation, filename, target);
+            };
+            target.addOnLayoutChangeListener(reviewLayoutListener);
         }
     }
 
@@ -4084,7 +4086,16 @@ final class CompanionPresentation extends Presentation {
         }
     }
 
+    private void clearPhotoReviewLayoutListener() {
+        if (reviewLayoutTarget != null && reviewLayoutListener != null) {
+            reviewLayoutTarget.removeOnLayoutChangeListener(reviewLayoutListener);
+        }
+        reviewLayoutTarget = null;
+        reviewLayoutListener = null;
+    }
+
     private void cancelPhotoReviewJob() {
+        clearPhotoReviewLayoutListener();
         if (reviewJob != null) {
             reviewJob.cancel(false);
             reviewJob = null;
