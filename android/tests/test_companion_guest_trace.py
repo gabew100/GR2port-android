@@ -1,13 +1,19 @@
 # SPDX-FileCopyrightText: 2026 GR2port Android contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-"""Exercise the Perfetto SQL on synthetic intervals; no game data or capture required."""
+"""Synthetic intervals only. Set TRACE_PROCESSOR to additionally exercise the native importer."""
+import csv
+import io
+import os
 import sqlite3
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
 
-QUERY = (Path(__file__).resolve().parents[1] / "scripts" / "companion_guest_trace.sql").read_text()
+QUERY_PATH = Path(__file__).resolve().parents[1] / "scripts" / "companion_guest_trace.sql"
+QUERY = QUERY_PATH.read_text()
 MS = 1_000_000
 
 
@@ -68,6 +74,57 @@ class GuestTraceTest(unittest.TestCase):
                          self.query(events, [(101, 0, 1000, "Running")])["GR2GuestJournal"])
         self.assertEqual([0, 0, None, None, None, None, None, None],
                          self.query(end=0)["GR2GuestJournal"])
+
+    @unittest.skipUnless(os.environ.get("TRACE_PROCESSOR"), "optional Perfetto Trace Processor")
+    def test_perfetto_atrace_and_sched_switch(self):
+        # Minimal positive-varint / length-delimited protobuf encoding, to avoid a protoc or
+        # pip dependency. All process, scheduler and slice events below are synthetic.
+        def varint(n):
+            data = bytearray()
+            while n >= 128:
+                data.append((n & 127) | 128)
+                n >>= 7
+            return bytes(data) + bytes([n])
+
+        def integer(tag, n):
+            return varint(tag * 8) + varint(n)
+
+        def message(tag, data):
+            if isinstance(data, str):
+                data = data.encode()
+            return varint(tag * 8 + 2) + varint(len(data)) + data
+
+        def event(ms, tid, tag, payload):  # FtraceEventBundle.event
+            return message(2, integer(1, (1000 + ms) * MS) + integer(2, tid) + message(tag, payload))
+
+        def switch(ms, prev, nxt):
+            def comm(tid):
+                return "guest" if tid else "swapper"
+            payload = (message(1, comm(prev)) + integer(2, prev) + integer(3, 100)
+                       + integer(4, 0) + message(5, comm(nxt)) + integer(6, nxt) + integer(7, 100))
+            return event(ms, prev, 4, payload)
+
+        def marker(ms, text):
+            return event(ms, 901, 3, message(2, text))
+
+        process = integer(1, 900) + integer(2, 1) + message(3, "org.gr2port.android.companionqa")
+        thread = integer(1, 901) + message(2, "guest") + integer(3, 900)
+        tree = message(1, process) + message(2, thread)
+        # 10 ms elapsed on the sampling thread, of which 2 ms are preempted.
+        events = (switch(0, 0, 901) + marker(10, "B|900|GR2GuestMetrics") + switch(14, 901, 0)
+                  + switch(16, 0, 901) + marker(20, "E|900") + switch(50, 901, 0))
+        timeline = message(1, integer(8, 1000 * MS) + message(2, tree))
+        timeline += message(1, message(1, integer(1, 0) + events))
+        with tempfile.TemporaryDirectory() as temp:
+            fixture = Path(temp) / "synthetic.pftrace"
+            fixture.write_bytes(timeline)
+            result = subprocess.run([os.environ["TRACE_PROCESSOR"], "query", "--format", "csv",
+                                     "-f", str(QUERY_PATH), str(fixture)],
+                                    text=True, capture_output=True, check=True)
+        rows = {r["name"]: r for r in csv.DictReader(io.StringIO(result.stdout))}
+        metrics = rows["GR2GuestMetrics"]
+        self.assertEqual((1, 1), (int(metrics["samples"]), int(metrics["cpu_samples"])))
+        self.assertEqual((10, 8), (float(metrics["p95_wall_ms"]), float(metrics["p95_cpu_ms"])))
 
 
 if __name__ == "__main__":
