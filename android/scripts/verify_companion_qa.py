@@ -82,6 +82,7 @@ meta "$game/$update/sce_sys/param.sfo" "$canonical/$update/sce_sys/param.sfo"
 inside '{save}' '{save}'
 n=0
 for folder in '{save}'/data[0-9][0-9][0-9][0-9]; do
+    [ ! -L "$folder" ] || exit 1
     if [ -d "$folder" ]; then
         meta "$folder/sce_sys/param.sfo" "$folder/sce_sys/param.sfo"
         n=$((n+1))

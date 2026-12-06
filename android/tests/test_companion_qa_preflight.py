@@ -1,9 +1,11 @@
 # SPDX-FileCopyrightText: 2026 GR2port Android contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 
+import os
 import sys
 import shlex
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -109,6 +111,90 @@ class Preflight(unittest.TestCase):
 
                 with self.assertRaisesRegex(ValueError, message):
                     verify_fixture(PROBE, "CUSA03694", fixture_read)
+
+
+@unittest.skipUnless(os.name == "posix", "requires a POSIX shell and symlinks")
+class FixtureShell(unittest.TestCase):
+    title = "CUSA03694"
+    package = ("run-as", QA_PACKAGE)
+    private = f"/data/user/0/{QA_PACKAGE}"
+    storage = "/storage/emulated/0"
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory(prefix="companion-qa-")
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name).resolve()
+        self.external = self.root / "storage" / "Android" / "data" / QA_PACKAGE / "files"
+        (self.root / "sdcard").symlink_to(self.root / "storage", target_is_directory=True)
+        self.saves = self.root / "private" / "files" / "GR2port" / "savedata" / self.title
+        self.write_metadata(self.saves / "data0001")
+
+    @staticmethod
+    def write_metadata(folder):
+        metadata = folder / "sce_sys" / "param.sfo"
+        metadata.parent.mkdir(parents=True, exist_ok=True)
+        metadata.write_bytes(b"fixture")
+        return metadata
+
+    def add_game(self, imported):
+        folder = self.external / ("game-import" if imported else "game")
+        patch = self.title + ("-patch" if imported else "-patch-1.11")
+        return self.write_metadata(folder / self.title), self.write_metadata(folder / patch)
+
+    def read(self, adb, *args):
+        self.assertEqual(PROBE, adb)
+        if args == (*self.package, "pwd"):
+            return self.private
+        if args == (*self.package, "readlink", "-f", "/sdcard"):
+            return self.storage
+        if args == (*self.package, "readlink", "-f", self.private):
+            return self.private
+        self.assertEqual((*self.package, "sh", "-c"), args[:-1])
+        script, = shlex.split(args[-1])
+        # Keep the exact shell logic and quoting, relocating only the three
+        # Android roots into the disposable test fixture.
+        for android, local in ((self.private, "private"), (self.storage, "storage"),
+                               ("/sdcard", "sdcard")):
+            self.assertIn(android, script)
+            script = script.replace(android, str(self.root / local))
+        return subprocess.check_output(["sh", "-c", script], text=True, timeout=5).strip()
+
+    def probe(self):
+        return verify_fixture(PROBE, self.title, self.read)
+
+    def test_staged_and_launcher_import_layouts(self):
+        self.add_game(imported=False)
+        self.assertEqual(1, self.probe())
+        self.add_game(imported=True)
+        self.write_metadata(self.saves / "data0012")
+        self.write_metadata(self.saves / "notes0002")
+        self.assertEqual(2, self.probe())
+
+    def test_incomplete_import_cannot_pass_via_staged_fallback(self):
+        self.add_game(imported=False)
+        _, patch = self.add_game(imported=True)
+        patch.write_bytes(b"")
+        with self.assertRaisesRegex(ValueError, "missing or redirected"):
+            self.probe()
+
+    def test_redirected_metadata_is_rejected_even_if_readable(self):
+        base, patch = self.add_game(imported=True)
+        patch.unlink()
+        patch.symlink_to(base)
+        with self.assertRaisesRegex(ValueError, "missing or redirected"):
+            self.probe()
+
+    def test_slot_symlinks_fail_even_when_a_valid_slot_exists(self):
+        self.add_game(imported=True)
+        link = self.saves / "data0002"
+        for target in ("data0001", "missing"):
+            with self.subTest(target=target):
+                link.symlink_to(target, target_is_directory=True)
+                try:
+                    with self.assertRaisesRegex(ValueError, "missing or redirected"):
+                        self.probe()
+                finally:
+                    link.unlink()
 
 
 if __name__ == "__main__":
