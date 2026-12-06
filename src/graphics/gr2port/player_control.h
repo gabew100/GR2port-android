@@ -77,6 +77,7 @@ enum class MapDisplay : u32 {
     Menu = 4,
     DistrictReady = 8,
     Waypoint = 16,
+    BrowseHeld = 32,
 };
 
 void SetCompanionHostForeground(bool active);
@@ -84,6 +85,7 @@ void SetCompanionActive(bool active);
 u64 CompanionInputEpoch(bool needs_controls);
 bool ApplyCompanionInput(u64 epoch, bool needs_controls, void (*apply)(void*), void* data);
 void SetCompanionMapRequested(bool requested);
+bool SetCompanionMapHoldAfterPan(bool hold);
 bool CompanionMapOpen();
 u32 CompanionMapDisplay();
 // Reads only host-owned geometry of the requested displayed district frame. nullopt is
@@ -107,7 +109,8 @@ struct MapTransitionReply {
 };
 MapTransitionReply MapTransitionResult(u64 request);
 void CancelMapTransition(u64 request);
-bool DragCompanionMap(float x, float y, bool active);
+bool DragCompanionMap(float x, float y, bool active, u64 page = 0, u64 view = 0,
+                      u64 projection = 0);
 void CancelCompanionMapDrag();
 u64 TapCompanionMap(u64 projection_revision, float x, float y, float radius);
 // Clear only the waypoint actually displayed in this District frame, never its replacement.

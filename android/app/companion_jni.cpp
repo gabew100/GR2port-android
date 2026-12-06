@@ -648,6 +648,13 @@ Java_org_gr2port_android_CompanionPresentation_nativeMapDrag(JNIEnv*, jclass, jf
     return Gr2Port::PlayerControl::DragCompanionMap(x, y, active);
 }
 
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_gr2port_android_CompanionPresentation_nativeMapHoldDrag(
+    JNIEnv*, jclass, jfloat x, jfloat y, jlong page, jlong view, jlong projection) {
+    if (page <= 0 || view <= 0 || projection <= 0) return false;
+    return Gr2Port::PlayerControl::DragCompanionMap(x, y, true, page, view, projection);
+}
+
 extern "C" JNIEXPORT jlong JNICALL
 Java_org_gr2port_android_CompanionPresentation_nativeMapTap(JNIEnv*, jclass, jlong projection,
                                                            jfloat x, jfloat y, jfloat radius) {
@@ -782,6 +789,11 @@ extern "C" JNIEXPORT void JNICALL
 Java_org_gr2port_android_CompanionPresentation_nativeSetMapRequested(JNIEnv*, jclass, jboolean requested) {
     Gr2Port::PlayerControl::SetCompanionMapRequested(requested);
     if (!requested) CancelMapPreviews();
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_gr2port_android_CompanionPresentation_nativeSetMapHoldAfterPan(JNIEnv*, jclass, jboolean hold) {
+    return Gr2Port::PlayerControl::SetCompanionMapHoldAfterPan(hold);
 }
 
 extern "C" JNIEXPORT jlong JNICALL

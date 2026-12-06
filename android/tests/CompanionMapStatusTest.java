@@ -3,11 +3,15 @@
 package org.gr2port.android;
 
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.graphics.Bitmap;
+import android.graphics.Rect;
 import android.hardware.display.DisplayManager;
+import android.os.SystemClock;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.TextView;
 import java.lang.reflect.Field;
@@ -31,6 +35,24 @@ public class CompanionMapStatusTest {
     public static class Source extends ShadowDialog {
         static long[] reply;
         static int genericAction, transitionAction;
+        static boolean holdAccepted;
+        static int holdRequests;
+        static int autoDrags;
+        static long[] holdDragSource;
+        @Implementation protected static boolean nativeMapDrag(float x, float y, boolean active) {
+            if (active) ++autoDrags;
+            return true;
+        }
+        @Implementation protected static boolean nativeMapHoldDrag(float x, float y, long page, long view,
+                long projection) {
+            holdDragSource = new long[]{page, view, projection};
+            return true;
+        }
+        @Implementation protected static boolean nativeSetMapHoldAfterPan(boolean hold) {
+            ++holdRequests;
+            return holdAccepted;
+        }
+        @Implementation protected static void nativeSetMapRequested(boolean want) { }
         @Implementation protected static boolean nativeAction(int action) {
             genericAction = action; return true;
         }
@@ -45,12 +67,24 @@ public class CompanionMapStatusTest {
         }
     }
 
-    private static final int DISTRICT = 32 | 64 | 2048, FOLLOWING = 512;
+    private static final int DISTRICT = 32 | 64 | 2048, FOLLOWING = 512, HELD = 8192;
     private CompanionPresentation p;
     @Before public void setUp() {
         Source.reply = null;
         Source.genericAction = Source.transitionAction = -1;
-        Context c = RuntimeEnvironment.getApplication();
+        Source.holdAccepted = true;
+        Source.holdRequests = 0;
+        Source.autoDrags = 0;
+        Source.holdDragSource = null;
+        open(false);
+    }
+    private void open(boolean qa) {
+        if (p != null) p.onStop();
+        Context c = new ContextWrapper(RuntimeEnvironment.getApplication()) {
+            @Override public String getPackageName() {
+                return qa ? "org.gr2port.android.companionqa" : "org.gr2port.android";
+            }
+        };
         p = new CompanionPresentation(c, c.getSystemService(DisplayManager.class).getDisplay(0), 0);
         p.onCreate(null);
     }
@@ -93,6 +127,92 @@ public class CompanionMapStatusTest {
         set("nativeMapRequest", 7L);
         frame(7L, 100L, 100L);
         assertEquals(View.GONE, status().getVisibility());
+    }
+
+    @Test public void heldBrowseIsNotAnOrdinaryBuildControlOrInference() throws Exception {
+        enterMap(); firstFrame();
+        assertNull(get("mapFollowModeButton"));
+        set("nativeMapRequest", 8L);
+        frame(8L, DISTRICT, 1, 2, 4, 2048 | HELD, 102, 103);
+        assertEquals(View.GONE, ((TextView)get("mapFollow")).getVisibility());
+        assertEquals(0, Source.holdRequests);
+    }
+
+    @Test public void qaPolicyRequiresAcceptanceAndAFreshPostOptInHeldDraw() throws Exception {
+        open(true);
+        enterMap();
+        long now = SystemClock.elapsedRealtime();
+        set("mapDemandPublished", true);
+        set("nativeMapRequest", 8L);
+        frame(8L, DISTRICT, 1, 2, 3, 2048 | FOLLOWING, now, now);
+        Button follow = (Button)get("mapFollowModeButton");
+        TextView badge = (TextView)get("mapFollow");
+        assertEquals("Auto", follow.getText().toString());
+        assertEquals(View.VISIBLE, follow.getVisibility());
+        invoke("queueMapPan", new Class<?>[]{float.class,float.class}, .02f, .04f);
+        assertEquals(1, Source.autoDrags);
+        assertNull(Source.holdDragSource);
+
+        Source.holdAccepted = false;
+        assertTrue(follow.performClick());
+        assertEquals("Auto", follow.getText().toString());
+        Source.holdAccepted = true;
+        assertTrue(follow.performClick());
+        assertEquals(2, Source.holdRequests);
+        assertEquals("Hold", follow.getText().toString());
+        assertEquals("Following Kat", badge.getText().toString());
+        set("nativeMapRequest", 9L);
+        frame(9L, DISTRICT, 1, 2, 4, 2048 | HELD, now, now);
+        assertEquals(View.GONE, badge.getVisibility()); // retired policy's receipt
+        set("nativeMapRequest", 10L);
+        frame(10L, DISTRICT, 1, 2, 5, 2048 | HELD, now + 1, now + 1);
+        assertEquals("Map held", badge.getText().toString());
+        invoke("queueMapPan", new Class<?>[]{float.class,float.class}, .03f, .05f);
+        assertArrayEquals(new long[]{1,2,5}, Source.holdDragSource);
+        assertEquals(1, Source.autoDrags);
+        int world = 32 | 64 | 256;
+        set("gameState", world);
+        set("nativeMapRequest", 11L);
+        frame(11L, world, 1, 2, 6, 256, now + 2, now + 2);
+        invoke("queueMapPan", new Class<?>[]{float.class,float.class}, .02f, .04f);
+        assertEquals(2, Source.autoDrags); // World keeps its old drag path, even while opted in.
+        assertEquals(View.GONE, follow.getVisibility());
+        tick(now + 502);
+        assertEquals(View.GONE, badge.getVisibility());
+        assertEquals(View.GONE, follow.getVisibility());
+
+        invoke("updateMapDemand", new Class<?>[0]); // leaving the running visit
+        assertEquals("Auto", follow.getText().toString());
+        assertEquals(false, get("mapHoldAfterPan"));
+    }
+
+    @Test @Config(qualifiers = "w320dp-h360dp-mdpi")
+    public void qaBrowseChoiceDoesNotCrowdOtherControlsOnSmallDisplay() throws Exception {
+        open(true);
+        p.setActivityForeground(true);
+        enterMap();
+        set("gameState", DISTRICT | 4096);
+        set("nativeMapRequest", 7L);
+        frame(7L, DISTRICT, 1, 2, 3, 2048 | FOLLOWING, 100, 100);
+        ViewGroup root = (ViewGroup)get("root");
+        root.measure(View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY),
+                     View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY));
+        root.layout(0, 0, 320, 360);
+        Rect follow = bounds(root, "mapFollowModeButton");
+        assertTrue(follow.toString(), follow.width() >= 48 && follow.height() >= 48 &&
+                follow.left >= 0 && follow.top >= 0 && follow.right <= 320 && follow.bottom <= 360);
+        for (String name : new String[]{"zoomInButton", "zoomOutButton", "centerMapButton",
+                "clearMapWaypoint", "mapMarkers"}) {
+            assertFalse(name, Rect.intersects(follow, bounds(root, name)));
+        }
+    }
+
+    private Rect bounds(ViewGroup root, String name) throws Exception {
+        View view = (View)get(name);
+        assertEquals(name, View.VISIBLE, view.getVisibility());
+        Rect box = new Rect(0, 0, view.getWidth(), view.getHeight());
+        root.offsetDescendantRectToMyCoords(view, box);
+        return box;
     }
 
     @Test public void followBadgeUsesOnlyTheAcceptedDrawNotTheLatestPolledFollowingBit() throws Exception {

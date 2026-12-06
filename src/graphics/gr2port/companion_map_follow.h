@@ -11,6 +11,46 @@
 
 namespace Gr2Port::PlayerControl::Detail {
 
+// Publish the request, policy, and visit generation in one atomic word. Closing/reopening
+// (or quickly clearing/re-enabling Hold) cannot be mistaken for the same guest scope.
+struct CompanionMapVisit {
+    using Word = std::uint64_t;
+    static constexpr Word EnabledBit = 1, HoldBit = 2, Flags = 3, NextEpoch = 4;
+
+    static constexpr bool Enabled(Word word) { return (word & EnabledBit) != 0; }
+    static constexpr bool Hold(Word word) { return (word & Flags) == Flags; }
+    static constexpr Word Request(Word current, bool enabled) {
+        if (Enabled(current) == enabled) return current;
+        return Replace(current, enabled ? EnabledBit : 0);
+    }
+    static constexpr Word SelectHold(Word current, bool hold) {
+        if (!Enabled(current) || Hold(current) == hold) return current;
+        return Replace(current, hold ? Flags : EnabledBit);
+    }
+
+private:
+    static constexpr Word Replace(Word current, Word flags) {
+        const auto next = (current & ~Flags) + NextEpoch;
+        return (next != 0 ? next : NextEpoch) | flags;
+    }
+};
+
+// A qualified page can temporarily go through World/opening/no area and come back with
+// the same pointer or page generation. The intervening unknown is still a boundary.
+class CompanionMapDistrictGate {
+public:
+    std::uint64_t Observe(std::uint64_t exact_page) {
+        if (page != exact_page) {
+            page = exact_page;
+            if (++epoch == 0) ++epoch;
+        }
+        return exact_page ? epoch : 0;
+    }
+
+private:
+    std::uint64_t page = 0, epoch = 0;
+};
+
 // Guest-thread policy only. Keep this across a same-district marker redraw, but retire the scope
 // on host/presentation, journal-title, map-demand or district changes. These are local epochs,
 // not save identities or guest pointers. The selected policy can outlive its transient state.
@@ -26,6 +66,13 @@ public:
     };
     enum class Surface { Unavailable, District, World, Menu, PauseMap };
     enum class Status { None, Following, Held };
+
+    static Scope Qualify(std::uint64_t visit, std::uint64_t host, std::uint64_t journal,
+                         std::uint64_t page, bool is_district, bool exact_loaded_area) {
+        if (!CompanionMapVisit::Hold(visit) || !is_district || !exact_loaded_area) return {};
+        const Scope source{host, journal, visit, page};
+        return source ? source : Scope{};
+    }
 
     void ObserveScope(Scope observed) {
         if (!observed) observed = {};

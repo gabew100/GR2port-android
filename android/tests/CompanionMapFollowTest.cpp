@@ -15,6 +15,7 @@ int main() {
     using Surface = Follow::Surface;
     using Status = Follow::Status;
     using Scope = Follow::Scope;
+    using Visit = Gr2Port::PlayerControl::Detail::CompanionMapVisit;
     const Clock::time_point t = Clock::time_point{} + 10s;
     constexpr Scope district{1, 10, 100, 1000};
     constexpr Follow::Pan origin{1.f, 2.f}, shifted{1.f, 3.f};
@@ -91,6 +92,42 @@ int main() {
     assert(!map.HoldAfterAppliedPan({}, Surface::District, origin, shifted));
     assert(!map.Center(district, Surface::District));
     map.ObserveScope({3, 10, 100, 1000});
+    assert(map.GetStatus(Surface::District, true, t) == Status::Following);
+
+    // Packed values are the actual atomic runtime input. Off/on between guest ticks
+    // must be different, and a newly opened map must default to timed follow.
+    constexpr auto demand = Visit::Request(0, true);
+    constexpr auto opt_in = Visit::SelectHold(demand, true);
+    constexpr auto off = Visit::Request(opt_in, false);
+    constexpr auto reopened = Visit::Request(off, true);
+    static_assert(Visit::Enabled(demand) && !Visit::Hold(demand));
+    static_assert(Visit::SelectHold(0, true) == 0);
+    static_assert(Visit::Hold(opt_in) && opt_in != demand && !Visit::Enabled(off));
+    static_assert(Visit::Enabled(reopened) && !Visit::Hold(reopened) && reopened != demand);
+    static_assert(Visit::SelectHold(reopened, true) != opt_in);
+    static_assert(Visit::SelectHold(Visit::SelectHold(opt_in, false), true) != opt_in);
+    static_assert(Visit::Request(opt_in, true) == opt_in);
+    static_assert(Visit::SelectHold(opt_in, true) == opt_in);
+    Gr2Port::PlayerControl::Detail::CompanionMapDistrictGate gate;
+    const auto first = gate.Observe(1);
+    assert(first && first == gate.Observe(1));
+    assert(!gate.Observe(0)); // area absent/different, World or transition; don't wait for page rebuild
+    const auto returned = gate.Observe(1);
+    assert(returned && returned != first && returned == gate.Observe(1));
+    assert(gate.Observe(2) != returned);
+    assert(!Follow::Qualify(reopened, 1, 1, returned, true, true));
+    assert(!Follow::Qualify(opt_in, 0, 1, returned, true, true));
+    assert(!Follow::Qualify(opt_in, 1, 0, returned, true, true));
+    assert(!Follow::Qualify(opt_in, 1, 1, 0, true, true));
+    assert(!Follow::Qualify(opt_in, 1, 1, returned, false, true));
+    assert(!Follow::Qualify(opt_in, 1, 1, returned, true, false));
+    const auto admitted = Follow::Qualify(opt_in, 1, 1, first, true, true);
+    const auto recovered = Follow::Qualify(opt_in, 1, 1, returned, true, true);
+    map.ObserveScope(admitted);
+    assert(map.HoldAfterAppliedPan(admitted, Surface::District, origin, shifted));
+    map.ObserveScope({});
+    map.ObserveScope(recovered);
+    assert(!map.HoldAfterAppliedPan(admitted, Surface::District, origin, shifted));
     assert(map.GetStatus(Surface::District, true, t) == Status::Following);
 
     std::puts("Companion map follow: legacy timing, explicit hold, Center and lifecycle boundaries passed");

@@ -85,7 +85,7 @@ final class CompanionPresentation extends Presentation {
     private static final int STATE_CAMERA = 4, STATE_VIEWFINDER_HIDDEN = 8, STATE_BUSY = 16,
             STATE_NATIVE_MAP = 32, STATE_COMPANION_MAP = 64, STATE_LIVE_CONTROLS = 128,
             STATE_MAP_WORLD = 256, STATE_MAP_FOLLOWING = 512, STATE_MAP_MENU = 1024,
-            STATE_DISTRICT_READY = 2048, STATE_ACTIVE_WAYPOINT = 4096;
+            STATE_DISTRICT_READY = 2048, STATE_ACTIVE_WAYPOINT = 4096, STATE_MAP_BROWSE_HELD = 8192;
     private static final long MAP_TIMEOUT_MS = 3000;
     private static final long WORLD_MAP_IDLE_CAPTURE_MS = 80;
     private static final long MAP_INTERACTION_TAIL_MS = 240;
@@ -125,6 +125,7 @@ final class CompanionPresentation extends Presentation {
     private static native long nativeRequestViewfinder(boolean hide);
     private static native int nativeTakeViewfinderResult(long request);
     private static native void nativeSetMapRequested(boolean requested);
+    private static native boolean nativeSetMapHoldAfterPan(boolean hold);
     private static native long nativeRequestMapFrame(int width, int height, boolean cropHeader);
     private static native Bitmap nativeMapFrame(long request, long[] stamp);
     private static native boolean nativeMapFrameIsCurrent(long page, long view);
@@ -133,6 +134,7 @@ final class CompanionPresentation extends Presentation {
                                                           long first, long second);
     private static native void nativeRetireInspector(long ticket);
     private static native boolean nativeMapDrag(float x, float y, boolean active);
+    private static native boolean nativeMapHoldDrag(float x, float y, long page, long view, long projection);
     private static native void nativeCancelMapDrag();
     private static native long nativeMapTap(long projection, float x, float y, float radius);
     // The menu tap and explicit view buttons share one acknowledged native transaction.
@@ -171,6 +173,9 @@ final class CompanionPresentation extends Presentation {
     private int liveGems = -1;
     private String metricPayload;
     private Button worldMapButton, quickMenuButton, zoomInButton, zoomOutButton, centerMapButton, selectMapButton;
+    private Button mapFollowModeButton;
+    private boolean mapHoldAfterPan;
+    private long mapHoldNotBefore;
     private Button clearMapWaypoint, missionObjectiveButton;
     private NativeMapView nativeMapView;
     private CompanionCompositionPreview cameraPreview;
@@ -220,7 +225,7 @@ final class CompanionPresentation extends Presentation {
     private int cameraToggleGeneration;
     private boolean cameraWantsOpen, cameraActionOwnsStatus;
     private final int initialTab;
-    private final boolean traceMapTickets;
+    private final boolean isolatedCompanionQa;
     private int tab = -1;
     private int gameState = -1;
     private boolean stopped;
@@ -346,7 +351,7 @@ final class CompanionPresentation extends Presentation {
 
     CompanionPresentation(Context context, Display display, CompanionViewState state, int gameLanguage) {
         super(context, display, android.R.style.Theme_Material_NoActionBar);
-        traceMapTickets = "org.gr2port.android.companionqa".equals(context.getPackageName());
+        isolatedCompanionQa = "org.gr2port.android.companionqa".equals(context.getPackageName());
         tabText = CompanionTabText.forConsoleLanguage(gameLanguage);
         if (state == null) state = CompanionViewState.DEFAULT;
         initialTab = CompanionUiState.clampTab(state.tab, tabs.length);
@@ -851,6 +856,19 @@ final class CompanionPresentation extends Presentation {
         zoomOutButton = mapControl(controls, "−", "Zoom out", MAP_ZOOM_OUT);
         centerMapButton = mapControl(controls, "◎", "Center on Kat", MAP_CENTER);
         selectMapButton = mapControl(controls, "✓", "Select district", MAP_SELECT);
+        // Runtime validation of held browsing is intentionally limited to the separate QA APK.
+        if (isolatedCompanionQa) {
+            mapFollowModeButton = button("", this::toggleMapFollowMode);
+            mapFollowModeButton.setTextSize(12);
+            mapFollowModeButton.setSingleLine();
+            mapFollowModeButton.setPadding(dp(4), 0, dp(4), 0);
+            mapFollowModeButton.setVisibility(View.GONE);
+            LinearLayout.LayoutParams followControlSpace = new LinearLayout.LayoutParams(dp(54), -2);
+            if (controlsAcross) followControlSpace.setMarginStart(dp(5));
+            else followControlSpace.bottomMargin = dp(5);
+            controls.addView(mapFollowModeButton, followControlSpace);
+            updateMapFollowModeButton();
+        }
         FrameLayout.LayoutParams controlSpace = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
         controlSpace.setMargins(dp(8), dp(8), dp(8), 0);
         picture.addView(controls, controlSpace);
@@ -1152,13 +1170,19 @@ final class CompanionPresentation extends Presentation {
         zoomOutButton.setEnabled(controls && !inMenu);
         boolean liveDistrict = displayedDistrictReady();
         centerMapButton.setEnabled(liveDistrict);
+        if (mapFollowModeButton != null) {
+            mapFollowModeButton.setVisibility(liveDistrict ? View.VISIBLE : View.GONE);
+            mapFollowModeButton.setEnabled(liveDistrict);
+        }
         selectMapButton.setVisibility(world ? View.VISIBLE : View.GONE);
         selectMapButton.setEnabled(controls);
         clearMapWaypoint.setVisibility(canClearMapWaypoint() ? View.VISIBLE : View.GONE);
         clearMapWaypoint.setEnabled(mapWaypointRequest == 0);
         // A missing/unready player marker also clears Following. That does not establish Browse.
-        String follow = liveDistrict && (nativeMapFrameDisplay & STATE_MAP_FOLLOWING) != 0
-                ? "Following Kat" : "";
+        String follow = !liveDistrict ? ""
+                : mapHoldAfterPan && nativeMapFrameTime > mapHoldNotBefore
+                    && (nativeMapFrameDisplay & STATE_MAP_BROWSE_HELD) != 0 ? "Map held"
+                : (nativeMapFrameDisplay & STATE_MAP_FOLLOWING) != 0 ? "Following Kat" : "";
         setText(mapFollow, follow);
         mapFollow.setVisibility(follow.isEmpty() ? View.GONE : View.VISIBLE);
         if (!hasFrame || !controls) {
@@ -1175,6 +1199,41 @@ final class CompanionPresentation extends Presentation {
         return mapInputReady && state(STATE_COMPANION_MAP) && (gameState & surface) == STATE_DISTRICT_READY &&
                 nativeMapFramePage > 0 && nativeMapFrameView > 0 && nativeMapFrameProjection > 0 &&
                 (nativeMapFrameDisplay & surface) == STATE_DISTRICT_READY;
+    }
+
+    private void toggleMapFollowMode() {
+        updateMapInput(SystemClock.elapsedRealtime());
+        if (!isolatedCompanionQa || !displayedDistrictReady() || !mapDemandPublished) return;
+        final boolean hold = !mapHoldAfterPan;
+        nativeMapView.cancelGesture();
+        try {
+            if (!nativeSetMapHoldAfterPan(hold)) return;
+        } catch (UnsatisfiedLinkError unavailable) {
+            return;
+        }
+        mapHoldAfterPan = hold;
+        mapHoldNotBefore = SystemClock.elapsedRealtime();
+        // No badge follows a queued policy change: wait for positively stamped Held again.
+        nativeMapFrameDisplay &= ~STATE_MAP_BROWSE_HELD;
+        updateMapFollowModeButton();
+        updateMapFrameState();
+    }
+
+    private void updateMapFollowModeButton() {
+        if (mapFollowModeButton == null) return;
+        mapFollowModeButton.setSelected(mapHoldAfterPan);
+        setText(mapFollowModeButton, mapHoldAfterPan ? "Hold" : "Auto");
+        mapFollowModeButton.setContentDescription(mapHoldAfterPan
+                ? "Hold map position after dragging. Tap for auto-follow."
+                : "Auto-follow Kat after five seconds. Tap to hold the map after dragging.");
+    }
+
+    private boolean queueMapPan(float x, float y) {
+        if (mapHoldAfterPan && displayedDistrictReady()) {
+            return nativeMapHoldDrag(x, y, nativeMapFramePage, nativeMapFrameView,
+                                     nativeMapFrameProjection);
+        }
+        return nativeMapDrag(x, y, true); // Auto and World preserve their original path.
     }
 
     // Only the Android host can confirm the companion is paused. A late frame, retained style
@@ -1550,6 +1609,7 @@ final class CompanionPresentation extends Presentation {
             return;
         }
         boolean first = nativeMapFrameTime == 0 || nativeMapFrameMode != mode;
+        if (!mapHoldAfterPan || frameTime <= mapHoldNotBefore) display &= ~STATE_MAP_BROWSE_HELD;
         boolean displayChanged = nativeMapFrameDisplay != display;
         nativeMapFrameMode = mode;
         nativeMapFrameDisplay = display;
@@ -1563,7 +1623,7 @@ final class CompanionPresentation extends Presentation {
             nativeMapView.showFrame(result);
             // Carry the exact accepted preview ticket, including the unstamped pause map.
             // Native QA markers supply the owner; never infer it from current Java state.
-            if (traceMapTickets && request > 0 && Trace.isEnabled()) {
+            if (isolatedCompanionQa && request > 0 && Trace.isEnabled()) {
                 Trace.beginSection("GR2MapPublishedTicket=" + request);
                 Trace.endSection();
             }
@@ -1766,7 +1826,7 @@ final class CompanionPresentation extends Presentation {
                         // The dedicated map owns continuous panning. Rejection means its view
                         // changed or cannot pan, not that the game should get a D-pad press.
                         if (state(STATE_MAP_MENU) ||
-                                !nativeMapDrag(dx / frameBounds.width(), dy / frameBounds.width(), true)) {
+                                !queueMapPan(dx / frameBounds.width(), dy / frameBounds.width())) {
                             cancelGesture();
                             break;
                         }
@@ -4168,6 +4228,11 @@ final class CompanionPresentation extends Presentation {
         boolean wanted = pollScheduledForHost && tab == MAP_TAB;
         if (mapDemandPublished == wanted) return;
         mapDemandPublished = wanted;
+        if (!wanted) {
+            mapHoldAfterPan = false;
+            mapHoldNotBefore = 0;
+            updateMapFollowModeButton();
+        }
         try { nativeSetMapRequested(wanted); } catch (UnsatisfiedLinkError ignored) { }
     }
 

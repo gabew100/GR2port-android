@@ -25,6 +25,7 @@
 #include "graphics/gr2port/companion_control_readiness.h"
 #include "graphics/gr2port/companion_journal_scope.h"
 #include "graphics/gr2port/companion_map_clear.h"
+#include "graphics/gr2port/companion_map_follow.h"
 #include "graphics/gr2port/companion_marker_inspector_set.h"
 #include "graphics/gr2port/companion_waypoint_registry.h"
 #include "graphics/gr2port/companion_map_transition.h"
@@ -79,7 +80,8 @@ u64 metrics_generation = 0, journal_generation = 0;
 // Journal samples and acknowledged waypoint changes share this event order under metrics_mutex.
 u64 waypoint_revision = 0;
 std::atomic<bool> companion_active{false};
-std::atomic<bool> companion_map_requested{false};
+using MapVisit = Detail::CompanionMapVisit;
+std::atomic<MapVisit::Word> companion_map_visit{};
 std::atomic<Clock::duration::rep> companion_map_seen{0};
 std::atomic<u32> companion_map_display{0};
 std::atomic<MapAction> companion_map_action{MapAction::None};
@@ -99,6 +101,13 @@ Clock::time_point companion_area_since;
 Clock::time_point companion_markers_since;
 Clock::time_point companion_press_until;
 Clock::time_point companion_follow_after;
+using MapFollow = Detail::CompanionMapFollow<Clock>;
+MapFollow companion_follow; // guest controls thread only
+Detail::CompanionMapDistrictGate companion_follow_district; // guest controls thread only
+struct DisplayedMapDrag {
+    u64 page = 0, view = 0, projection = 0;
+    bool operator==(const DisplayedMapDrag&) const = default;
+};
 MapAction companion_held_action = MapAction::None;
 // A request belongs to the presented page/view, not to the HUD navigation waypoint.
 enum class ObjectivePhase { Start, AwaitMenu, SelectIssued, AwaitDistrict };
@@ -121,6 +130,9 @@ struct MapDrag {
     float x = 0;
     float y = 0;
     bool touching = false;
+    bool has_motion = false;
+    bool hold_motion = false;
+    DisplayedMapDrag first_follow, last_follow;
 };
 std::mutex companion_drag_mutex;
 MapDrag companion_drag;
@@ -243,6 +255,7 @@ struct MapProjection {
     unsigned surface = 0;
     u64 draw_session{};
     Detail::MapClearSource clear_source{};
+    MapFollow::Scope follow_scope{};
     std::optional<DisplayedDistrictPinchFrame> district_pinch;
     std::array<VAddr, QuickMenuRows> selectable_quick_rows{};
     bool readable = false;
@@ -366,6 +379,8 @@ void DestroyCompanionMap() {
     companion_pending_markers = {};
     companion_restore_view.reset();
     companion_follow_after = {};
+    companion_follow.ObserveScope({});
+    companion_follow_district.Observe(0);
     std::lock_guard lock(companion_drag_mutex);
     companion_drag = {};
     companion_tap.reset();
@@ -415,6 +430,40 @@ unsigned MapSurface(VAddr page) {
     if (quick_state == 2) return base | 4;
     if (quick_state > 1) return 0;
     return Read<u32>(page + MapPageState) == (world ? WorldMapActive : DistrictMapActive) ? base : 0;
+}
+
+MapFollow::Scope ObserveMapFollowScope(VAddr page) {
+    using namespace MenuKit;
+    const auto visit = companion_map_visit.load(std::memory_order_acquire);
+    u64 host = 0, journal_generation = 0;
+    const bool district_page = MapVisit::Hold(visit) && page &&
+        Read<u32>(page + MapPageState) == DistrictMapActive &&
+        !(Read<u32>(page + MapPageFlags) & MapPageWorld);
+    bool exact_area = false;
+    if (district_page && companion_map_area) {
+        // Unlike the 500 ms redraw debounce, an absent or changed loaded area immediately
+        // retires a hold. World or its opening state also retires it, even if Kat is still
+        // physically in the same area while the player picks a different district.
+        const VAddr manager = Read<VAddr>(Game(AreaManager));
+        exact_area = manager && manager == companion_map_manager && !Read<u8>(manager + 0x348) &&
+            Read<VAddr>(manager + 0x330) == companion_map_area &&
+            Read<VAddr>(Game(HudMap)) == companion_map_hud;
+        if (exact_area) {
+            std::lock_guard lock(readiness_mutex);
+            const auto journal = journal_scope.Read();
+            if (journal.phase == Detail::CompanionJournalScope::Phase::Gameplay &&
+                visit == companion_map_visit.load(std::memory_order_acquire)) {
+                host = control_readiness.Epoch(false, MapBootMilliseconds());
+                journal_generation = journal.generation;
+            }
+        }
+    }
+    const auto district = companion_follow_district.Observe(host ? companion_map_page_generation : 0);
+    const auto scope = MapFollow::Qualify(visit, host, journal_generation, district,
+                                         district_page, exact_area);
+    companion_follow.ObserveScope(scope);
+    companion_follow.SetHoldAfterPan(static_cast<bool>(scope));
+    return scope;
 }
 
 bool SelectQuickMenuRow(VAddr quick, size_t selected) {
@@ -505,7 +554,8 @@ Detail::MarkerFrame MarkerFrameFromStamp(const Scene::CompanionMapFrameStamp& st
 }
 
 void RememberMapProjection(VAddr page, Scene::CompanionMapFrameStamp stamp, unsigned surface,
-                           u64 draw_session, Detail::MapClearSource clear_source) {
+                           u64 draw_session, Detail::MapClearSource clear_source,
+                           MapFollow::Scope follow_scope) {
     using namespace MenuKit;
     auto& projection = companion_map_projections[stamp.projection_revision % MapProjectionHistory];
     std::lock_guard lock(projection.snapshot_mutex);
@@ -513,6 +563,7 @@ void RememberMapProjection(VAddr page, Scene::CompanionMapFrameStamp stamp, unsi
     projection.surface = surface;
     projection.draw_session = draw_session;
     projection.clear_source = clear_source;
+    projection.follow_scope = follow_scope;
     projection.district_pinch.reset();
     projection.selectable_quick_rows.fill(0);
     if (projection.surface & 4) {
@@ -874,7 +925,14 @@ u64 UpdateCompanionMapInput(VAddr input, MapAction tapped_action, Clock::time_po
         companion_held_action = AdvanceMapObjective(page, companion_held_action, now, objective_select_id);
         if (companion_held_action == MapAction::Center) {
             // Center never means Back, even when the source turned into World after the tap.
-            if (MapSurface(page) == 1) companion_follow_after = {};
+            if (MapSurface(page) == 1) {
+                companion_follow_after = {};
+                if (companion_follow.Center(ObserveMapFollowScope(page), MapFollow::Surface::District)) {
+                    // An already queued drag must not immediately restore a hold after Center.
+                    std::lock_guard lock(companion_drag_mutex);
+                    companion_drag = {};
+                }
+            }
             companion_held_action = MapAction::None;
         } else if (companion_held_action >= MapAction::Left && companion_held_action <= MapAction::Down) {
             companion_follow_after = now + MapBrowseTime;
@@ -896,7 +954,32 @@ u64 UpdateCompanionMapInput(VAddr input, MapAction tapped_action, Clock::time_po
     return WriteMapInput(input, previous, companion_held_action) ? objective_select_id : 0;
 }
 
-void UpdateCompanionMapView(VAddr page, VAddr controls, Clock::time_point now) {
+struct CandidateHeldPan {
+    MapFollow::Scope scope;
+    MapPoint before;
+    MapPoint requested;
+};
+
+bool IsDisplayedPanSource(DisplayedMapDrag shown, MapFollow::Scope scope,
+                          const Scene::CompanionMapFrameStamp& current, u64 now) {
+    if (!shown.page || !shown.view || !shown.projection) return false;
+    const auto& slot = companion_map_projections[shown.projection % MapProjectionHistory];
+    // The guest controls thread is also this slot's sole writer.
+    return slot.surface == 1 && slot.stamp.page_generation == shown.page &&
+           slot.stamp.view_generation == shown.view && slot.follow_scope == scope &&
+           ProjectionIsCurrent(slot.stamp, current, shown.projection, now);
+}
+
+bool CanApplyHeldPan(const MapDrag& drag, MapFollow::Scope scope) {
+    if (!scope || !drag.first_follow.projection || !drag.last_follow.projection) return false;
+    const auto current = CurrentCompanionMapFrameStamp();
+    const auto now = MapBootMilliseconds();
+    return IsDisplayedPanSource(drag.first_follow, scope, current, now) &&
+           (drag.first_follow == drag.last_follow ||
+            IsDisplayedPanSource(drag.last_follow, scope, current, now));
+}
+
+std::optional<CandidateHeldPan> UpdateCompanionMapView(VAddr page, VAddr controls, Clock::time_point now) {
     using namespace MenuKit;
     const VAddr marker = Read<VAddr>(page + MapPagePlayerMarker);
     const VAddr actor = Read<VAddr>(Game(PlayerActor));
@@ -910,6 +993,7 @@ void UpdateCompanionMapView(VAddr page, VAddr controls, Clock::time_point now) {
     const bool world = flags & MapPageWorld;
     const bool menu_open = MapMenuOpen(page);
     const bool can_drag = !menu_open && state == (world ? WorldMapActive : DistrictMapActive);
+    const auto hold_scope = ObserveMapFollowScope(page);
     companion_map_can_drag.store(can_drag, std::memory_order_relaxed);
     MapDrag drag;
     {
@@ -917,7 +1001,12 @@ void UpdateCompanionMapView(VAddr page, VAddr controls, Clock::time_point now) {
         drag = std::exchange(companion_drag, {.touching = can_drag && companion_drag.touching});
     }
     if (menu_open) companion_follow_after = now + MapBrowseTime;
-    if (!can_drag) return;
+    if (!can_drag) return {};
+    if (drag.hold_motion && (world || !CanApplyHeldPan(drag, hold_scope))) {
+        drag = {}; // Old/unstamped QA motion can neither move nor hold the new view.
+        std::lock_guard lock(companion_drag_mutex);
+        if (!companion_drag.has_motion) companion_drag.touching = false;
+    }
     if (!world && companion_restore_view) {
         const auto view = std::exchange(companion_restore_view, {});
         if (view->pan) Write(page + DistrictPan, *view->pan);
@@ -928,24 +1017,31 @@ void UpdateCompanionMapView(VAddr page, VAddr controls, Clock::time_point now) {
     }
     const bool panning = drag.x != 0 || drag.y != 0;
     if (drag.touching || panning) companion_follow_after = now + MapBrowseTime;
-    if (!world && marker && Read<u8>(marker + MapMarkerReady) && now >= companion_follow_after) {
+    const bool held = hold_scope &&
+        companion_follow.GetStatus(MapFollow::Surface::District, false, now) == MapFollow::Status::Held;
+    if (!world && !held && marker && Read<u8>(marker + MapMarkerReady) &&
+        now >= companion_follow_after) {
         const auto position = Read<MapPoint>(marker + MapMarkerPosition);
         const auto origin = Read<MapPoint>(page + MapPageOrigin);
         Write(page + DistrictPan, MapPoint{-origin[0] - position[0], -origin[1] - position[1]});
     }
-    if (!panning) return;
+    if (!panning) return {};
 
     const float zoom = Read<float>(page + MapPageZoom);
     const float scale = zoom * (world ? 9.0f : Read<float>(page + DistrictScale));
-    if (!std::isfinite(scale) || scale <= 0) return;
+    if (!std::isfinite(scale) || scale <= 0) return {};
     // The game projects 20 map units across its 16:9 viewport at unit scale.
     const float units = MapViewportUnits / scale;
     const VAddr pan = page + (world ? WorldPan : DistrictPan);
     const auto offset = Read<MapPoint>(pan);
     const auto limits = Read<MapPoint>(page + (world ? WorldPanLimits : DistrictPanLimits));
-    Write(pan, MapPoint{std::clamp(offset[0] + drag.x * units, -limits[0], limits[0]),
-                        std::clamp(offset[1] - drag.y * units, -limits[1], limits[1])});
+    const MapPoint next{std::clamp(offset[0] + drag.x * units, -limits[0], limits[0]),
+                        std::clamp(offset[1] - drag.y * units, -limits[1], limits[1])};
+    Write(pan, next);
     Write(page + MapPageFlags, flags | MapPagePanning);
+    if (drag.hold_motion && ObserveMapFollowScope(page) == hold_scope)
+        return CandidateHeldPan{hold_scope, offset, next};
+    return {};
 }
 
 void DrawCompanionMap(VAddr page) {
@@ -966,8 +1062,8 @@ void DrawCompanionMap(VAddr page) {
 
 void UpdateCompanionMap(VAddr controls) {
     using namespace MenuKit;
-    const bool wanted = companion_active.load(std::memory_order_relaxed) &&
-                        companion_map_requested.load(std::memory_order_relaxed);
+    const auto visit = companion_map_visit.load(std::memory_order_acquire);
+    const bool wanted = companion_active.load(std::memory_order_relaxed) && MapVisit::Enabled(visit);
     if (!wanted && !companion_map_page) return;
 
     const VAddr menu = Read<VAddr>(Game(PauseMenu));
@@ -1030,7 +1126,7 @@ void UpdateCompanionMap(VAddr controls) {
     const MapAction tap = companion_held_action == MapAction::None ?
                               ConsumeMapTap(companion_map_page, hud) : MapAction::None;
     const u64 objective_select_id = UpdateCompanionMapInput(input, tap, now);
-    UpdateCompanionMapView(companion_map_page, controls, now);
+    const auto candidate_hold = UpdateCompanionMapView(companion_map_page, controls, now);
     // The district-opening update starts the map tutorial in the shared caption HUD.
     // Its 0x118 gate at 0x12b57ea only starts it from zero. Use a temporary value outside
     // the two hint stages so the companion page cannot start or advance that tutorial.
@@ -1059,6 +1155,7 @@ void UpdateCompanionMap(VAddr controls) {
         (capture_pinch || state == DistrictMapActive) ? CompanionInputEpoch(false) : 0;
     const u64 before_target = map_clear_targets.Observe(state == DistrictMapActive && draw_session
                                                             ? ReadMapClearTarget() : std::nullopt);
+    const auto before_follow = ObserveMapFollowScope(companion_map_page);
     DrawCompanionMap(companion_map_page);
     const u64 item_range = u64{first} << 32 | Read<u32>(taken);
     Write(input, input_data);
@@ -1066,29 +1163,54 @@ void UpdateCompanionMap(VAddr controls) {
     const bool menu_open = MapMenuOpen(companion_map_page);
     const bool district_ready = !world && !menu_open && state == DistrictMapActive;
     const VAddr player = Read<VAddr>(companion_map_page + MapPagePlayerMarker);
-    const bool following = district_ready && player && Read<u8>(player + MapMarkerReady) &&
-                           now >= companion_follow_after;
     const unsigned surface = MapSurface(companion_map_page);
+    const auto after_follow = ObserveMapFollowScope(companion_map_page);
+    auto shown_follow = surface == 1 && before_follow == after_follow
+                            ? after_follow : MapFollow::Scope{};
     // A draw can run guest code. Don't attach its successor's identity to the outgoing image.
     const u64 after_target = map_clear_targets.Observe(before_target && district_ready && surface == 1
                                                            ? ReadMapClearTarget() : std::nullopt);
     const u64 target = Detail::StableMapDrawTarget(before_target, after_target);
-    const u32 display =
-        (world ? std::to_underlying(MapDisplay::World) : 0) |
-        (following ? std::to_underlying(MapDisplay::Following) : 0) |
-        (menu_open ? std::to_underlying(MapDisplay::Menu) : 0) |
-        (district_ready ? std::to_underlying(MapDisplay::DistrictReady) : 0) |
-        (target ? std::to_underlying(MapDisplay::Waypoint) : 0);
-    const auto stamp = PublishCompanionMapStamp(pool, item_range, display, surface);
+    u32 display;
+    Scene::CompanionMapFrameStamp stamp;
     {
         std::lock_guard lock(companion_drag_mutex);
+        std::unique_lock foreground(readiness_mutex, std::defer_lock);
+        if (shown_follow) {
+            // Give the bitmap's immutable stamp the same ordering as a host or policy edge.
+            // The ordinary/default map path never takes this extra readiness lock.
+            foreground.lock();
+            const auto journal = journal_scope.Read();
+            if (companion_map_visit.load(std::memory_order_acquire) != shown_follow.demand ||
+                control_readiness.Epoch(false, MapBootMilliseconds()) != shown_follow.host ||
+                !journal.Accepts(shown_follow.journal)) {
+                shown_follow = {};
+            } else if (candidate_hold && candidate_hold->scope == shown_follow) {
+                const auto actual = Read<MapPoint>(companion_map_page + DistrictPan);
+                if (actual == candidate_hold->requested)
+                    companion_follow.HoldAfterAppliedPan(shown_follow, MapFollow::Surface::District,
+                                                          candidate_hold->before, actual);
+            }
+        }
+        const bool held = shown_follow && companion_follow.GetStatus(
+            MapFollow::Surface::District, false, now) == MapFollow::Status::Held;
+        const bool following = district_ready && !held && (!MapVisit::Hold(visit) || shown_follow) &&
+                               player && Read<u8>(player + MapMarkerReady) &&
+                               now >= companion_follow_after;
+        display = (world ? std::to_underlying(MapDisplay::World) : 0) |
+                  (following ? std::to_underlying(MapDisplay::Following) : 0) |
+                  (menu_open ? std::to_underlying(MapDisplay::Menu) : 0) |
+                  (district_ready ? std::to_underlying(MapDisplay::DistrictReady) : 0) |
+                  (target ? std::to_underlying(MapDisplay::Waypoint) : 0) |
+                  (held ? std::to_underlying(MapDisplay::BrowseHeld) : 0);
+        stamp = PublishCompanionMapStamp(pool, item_range, display, surface);
         transition.Draw({stamp.page_generation, stamp.view_generation, stamp.projection_revision,
                          surface}, Clock::now());
     }
     ObserveObjectiveDraw(objective_select_id, stamp);
     RememberMapProjection(companion_map_page, stamp, surface, capture_pinch ? draw_session : 0,
                           {stamp.page_generation, stamp.view_generation, stamp.projection_revision,
-                           draw_session, target});
+                           draw_session, target}, shown_follow);
     companion_map_display.store(display, std::memory_order_relaxed);
     companion_map_seen.store(now.time_since_epoch().count(), std::memory_order_relaxed);
 }
@@ -1949,7 +2071,11 @@ void SetCompanionActive(bool active) {
 }
 
 void SetCompanionMapRequested(bool requested) {
-    companion_map_requested.store(requested, std::memory_order_relaxed);
+    {
+        std::lock_guard lock(companion_drag_mutex);
+        const auto previous = companion_map_visit.load(std::memory_order_relaxed);
+        companion_map_visit.store(MapVisit::Request(previous, requested), std::memory_order_release);
+    }
     if (!requested) {
         InterruptMapObjective();
         companion_map_seen.store(0, std::memory_order_relaxed);
@@ -1964,10 +2090,22 @@ void SetCompanionMapRequested(bool requested) {
     }
 }
 
+bool SetCompanionMapHoldAfterPan(bool hold) {
+    std::lock_guard lock(companion_drag_mutex);
+    const auto visit = companion_map_visit.load(std::memory_order_relaxed);
+    if (!MapVisit::Enabled(visit) || (hold && !CompanionMapOpen())) return false;
+    const auto next = MapVisit::SelectHold(visit, hold);
+    if (next != visit) {
+        companion_map_visit.store(next, std::memory_order_release);
+        companion_drag.first_follow = companion_drag.last_follow = {};
+    }
+    return true;
+}
+
 bool CompanionMapOpen() {
     const auto seen = companion_map_seen.load(std::memory_order_relaxed);
     return companion_active.load(std::memory_order_relaxed) &&
-           companion_map_requested.load(std::memory_order_relaxed) && seen != 0 &&
+           MapVisit::Enabled(companion_map_visit.load(std::memory_order_acquire)) && seen != 0 &&
            Clock::now() - Clock::time_point(Clock::duration(seen)) < std::chrono::seconds(1);
 }
 
@@ -2124,13 +2262,29 @@ void CancelMapTransition(u64 request) {
     transition.Cancel(request);
 }
 
-bool DragCompanionMap(float x, float y, bool active) {
+bool DragCompanionMap(float x, float y, bool active, u64 page, u64 view, u64 projection) {
     if (!std::isfinite(x) || !std::isfinite(y)) return false;
     std::lock_guard lock(companion_drag_mutex);
     if (!CompanionMapOpen() || !companion_map_can_drag.load(std::memory_order_relaxed) ||
         transition.Pending(Clock::now())) {
         if (!active) companion_drag = {};
         return false;
+    }
+    if (x != 0.f || y != 0.f) {
+        const DisplayedMapDrag source{page, view, projection};
+        companion_drag.hold_motion |= projection != 0;
+        if (!companion_drag.has_motion) {
+            companion_drag.first_follow = source;
+            companion_drag.has_motion = true;
+        } else if (!projection || page != companion_drag.first_follow.page ||
+                   view != companion_drag.first_follow.view) {
+            // The combined motion must stay in an exact, uninterrupted displayed view.
+            companion_drag.first_follow = {};
+        }
+        if (!companion_drag.last_follow.projection ||
+            projection >= companion_drag.last_follow.projection)
+            companion_drag.last_follow = source;
+        else companion_drag.first_follow = {}; // Reordered samples cannot bracket the batch.
     }
     companion_drag.x = std::clamp(companion_drag.x + x, -1.0f, 1.0f);
     companion_drag.y = std::clamp(companion_drag.y + y, -1.0f, 1.0f);
