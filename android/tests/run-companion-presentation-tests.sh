@@ -15,6 +15,7 @@ javac -encoding UTF-8 -cp "$ANDROID_JAR:$ROBOLECTRIC_CLASSPATH" -d "$build" \
     android/app/java/org/gr2port/android/CompanionMarkerInspector.java \
     android/app/java/org/gr2port/android/CompanionObjectiveHistory.java \
     android/app/java/org/gr2port/android/CompanionCompositionPreview.java \
+    android/app/java/org/gr2port/android/CompanionMissionSearch.java \
     android/app/java/org/gr2port/android/CompanionUiState.java \
     android/app/java/org/gr2port/android/CompanionSavedPhotos.java \
     android/app/java/org/gr2port/android/CompanionTalismanComparison.java \
@@ -36,6 +37,7 @@ javac -encoding UTF-8 -cp "$ANDROID_JAR:$ROBOLECTRIC_CLASSPATH" -d "$build" \
     android/tests/CompanionCleanMapTest.java \
     android/tests/CompanionGearProgressTest.java \
     android/tests/CompanionCameraActionFeedbackTest.java \
+    android/tests/CompanionMissionSearchTest.java \
     android/tests/CompanionInventoryPresentationTest.java
 java -cp "$build:$ROBOLECTRIC_CLASSPATH:$ANDROID_JAR" \
     org.junit.runner.JUnitCore org.gr2port.android.CompanionIterationTest \
@@ -47,4 +49,4 @@ java -cp "$build:$ROBOLECTRIC_CLASSPATH:$ANDROID_JAR" \
     org.gr2port.android.CompanionUpgradePlanTest org.gr2port.android.CompanionMarkerInspectorTest \
     org.gr2port.android.CompanionObjectiveHistoryTest org.gr2port.android.CompanionCameraCadenceTest \
     org.gr2port.android.CompanionCleanMapTest org.gr2port.android.CompanionGearProgressTest \
-    org.gr2port.android.CompanionCameraActionFeedbackTest
+    org.gr2port.android.CompanionCameraActionFeedbackTest org.gr2port.android.CompanionMissionSearchTest

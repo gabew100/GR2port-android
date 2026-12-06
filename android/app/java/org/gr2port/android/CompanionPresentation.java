@@ -226,6 +226,9 @@ final class CompanionPresentation extends Presentation {
     private JSONObject journal = new JSONObject();
     private String journalPayload = "{}";
     private boolean journalLive;
+    private boolean missionSearchOpen;
+    private String missionQuery = "";
+    private int missionLetterPage, missionResultPage, missionSearchRender;
     private final CompanionObjectiveHistory objectiveHistory = new CompanionObjectiveHistory();
     private Button objectiveHistoryToggle;
     private TextView earlierObjectives;
@@ -510,6 +513,7 @@ final class CompanionPresentation extends Presentation {
 
     @Override protected void onStop() {
         stopped = true;
+        closeMissionSearch();
         clearInventoryComparison(false);
         closeMarkerInspector();
         cancelMapObjective();
@@ -628,6 +632,7 @@ final class CompanionPresentation extends Presentation {
         boolean knownBoundary = observedJournalGeneration != 0;
         observedJournalGeneration = generation;
         if (!knownBoundary) return;
+        closeMissionSearch();
         // An observed title entry retires previous guest information, but does not identify a
         // save or prove a load finished. The user's navigation preferences remain independent.
         gameDataGeneration++;
@@ -1554,6 +1559,7 @@ final class CompanionPresentation extends Presentation {
 
     private void showPage(int index) {
         if (index == tab) return;
+        closeMissionSearch();
         if (index != MAP_TAB) {
             cancelMapObjective();
             mapWaypointRequest = 0;
@@ -1707,6 +1713,7 @@ final class CompanionPresentation extends Presentation {
         boolean live = sample != null && payload.charAt(0) == '1';
         boolean freshnessChanged = journalLive != live;
         journalLive = live;
+        if (!live) closeMissionSearch();
         objectiveHistory.observe(live && gameState >= 0 ? sample : null);
         validateUpgradeTargets(live && gameState >= 0 ? sample : null);
         if (!live && compareFirst != null) clearInventoryComparison(true);
@@ -1735,7 +1742,8 @@ final class CompanionPresentation extends Presentation {
         updateMapMission();
         updateHeaderGems();
         if (tab == MISSIONS_TAB) {
-            if (freshnessChanged || journalChanged(previous, "CurrentMissionName", "ReadyMissionName",
+            if (freshnessChanged || (missionSearchOpen && missionSearchFieldsChanged(previous)) ||
+                    journalChanged(previous, "CurrentMissionName", "ReadyMissionName",
                     "MissionReplay", "EventCheckPoint", "availableMissions") ||
                     !oldTrackedSection.equals(trackedMissionOutsideReadyList())) {
                 renderLiveJournal();
@@ -1868,6 +1876,7 @@ final class CompanionPresentation extends Presentation {
 
     private void renderLiveJournal() {
         if (liveJournal == null) return;
+        ++missionSearchRender;
         liveJournal.removeAllViews();
         missionObjectiveButton = null;
         missionObjectiveText = null;
@@ -1877,7 +1886,13 @@ final class CompanionPresentation extends Presentation {
         updateMissionWaypointUi();
         updateJournalStatus();
         if (journal.length() == 0) return;
-        if (tab == MISSIONS_TAB) renderMissions();
+        if (tab == MISSIONS_TAB) {
+            if (missionSearchOpen && journalLive && gameState >= 0) {
+                renderMissionSearch();
+            } else {
+                renderMissions();
+            }
+        }
         if (tab == GEAR_TAB) renderGear();
     }
 
@@ -1928,6 +1943,10 @@ final class CompanionPresentation extends Presentation {
             updateMissionObjectiveText();
             append(liveJournal, card, 14);
         }
+        if (journalLive && gameState >= 0) append(liveJournal, searchControl("Search live missions", () -> {
+            missionSearchOpen = true;
+            refreshMissionSearch();
+        }), 8);
         boolean selectedOutsideList = !trackedMissionOutsideReadyList(current, ready).isEmpty();
         if (selectedOutsideList) {
             TextView title = label("Tracked mission", 13, GOLD);
@@ -1959,6 +1978,124 @@ final class CompanionPresentation extends Presentation {
             shown = true;
         }
         if (!shown) append(liveJournal, label("No ready missions in this filter", 14, MUTED), 10);
+    }
+
+    // Unlike the live Missions home, this opt-in view must not use cached journal IDs or title aliases.
+    private boolean missionSearchFieldsChanged(JSONObject previous) {
+        for (String key : new String[]{"CurrentMissionName", "availableMissions", "selectedMission", "waypointRevision"}) {
+            Object a = previous.opt(key), b = journal.opt(key);
+            if (a == b) continue;
+            if (a == null || b == null || a.getClass() != b.getClass() || !a.toString().equals(b.toString())) return true;
+        }
+        return false;
+    }
+
+    private void closeMissionSearch() {
+        missionSearchOpen = false;
+        missionQuery = "";
+        missionLetterPage = missionResultPage = 0;
+    }
+
+    private void refreshMissionSearch() {
+        renderLiveJournal();
+        scroll.scrollTo(0, 0);
+    }
+
+    private Button searchControl(String text, Runnable action) {
+        int render = missionSearchRender;
+        return button(text, () -> {
+            if (!stopped && render == missionSearchRender && tab == MISSIONS_TAB && journalLive && gameState >= 0)
+                action.run();
+        });
+    }
+
+    private void renderMissionSearch() {
+        CompanionMissionSearch.Titles titles = id -> {
+            Object title = missionText == null ? null : missionText.opt(id);
+            return title instanceof String ? (String)title : "";
+        };
+        CompanionMissionSearch.Results results = CompanionMissionSearch.find(journalLive && gameState >= 0,
+                journal, waypointRevision, trackedMission, titles, missionQuery);
+        append(liveJournal, searchControl("Back to missions", () -> {
+            closeMissionSearch();
+            refreshMissionSearch();
+        }), 2);
+        append(liveJournal, heading("Search live missions", 22), 6);
+        if (!results.readyKnown) append(liveJournal, label("Ready list unavailable", 13, MUTED), 2);
+        append(liveJournal, label(missionQuery.isEmpty() ? "Tap letters from a mission name or ID." :
+                "Starts with: " + missionQuery, 15, PAPER), 4);
+        if (!missionQuery.isEmpty()) {
+            LinearLayout edit = horizontal();
+            edit.addView(searchControl("Undo letter", () -> {
+                java.text.BreakIterator chars = java.text.BreakIterator.getCharacterInstance(Locale.ROOT);
+                chars.setText(missionQuery);
+                missionQuery = missionQuery.substring(0, chars.preceding(missionQuery.length()));
+                missionLetterPage = missionResultPage = 0;
+                refreshMissionSearch();
+            }), weight());
+            edit.addView(searchControl("Clear search", () -> {
+                missionQuery = "";
+                missionLetterPage = missionResultPage = 0;
+                refreshMissionSearch();
+            }), weight());
+            append(liveJournal, edit, 2);
+        }
+        // No EditText or IME: touch search must leave the game window focused. Render a bounded
+        // set of possible next letters from authorized titles only, including non-Latin titles.
+        ArrayList<String> letters = new ArrayList<>(results.next);
+        final int letterSize = 8, resultSize = 8;
+        missionLetterPage = Math.min(missionLetterPage, Math.max(0, (letters.size() - 1) / letterSize));
+        int firstLetter = missionLetterPage * letterSize;
+        int columns = Math.max(1, Math.min(8, (int)(availableWidth() - 32) / 56));
+        LinearLayout keys = null;
+        for (int i = firstLetter; i < Math.min(firstLetter + letterSize, letters.size()); i++) {
+            if ((i - firstLetter) % columns == 0) {
+                keys = horizontal();
+                append(liveJournal, keys, 2);
+            }
+            String letter = letters.get(i);
+            Button key = searchControl(letter, () -> {
+                missionQuery += letter;
+                missionLetterPage = missionResultPage = 0;
+                refreshMissionSearch();
+            });
+            key.setContentDescription("Add " + letter + " to mission search");
+            keys.addView(key, weight());
+        }
+        if (letters.size() > letterSize) {
+            int pages = (letters.size() + letterSize - 1) / letterSize;
+            append(liveJournal, searchControl("More letters (" + (missionLetterPage + 1) + "/" + pages + ")", () -> {
+                missionLetterPage = (missionLetterPage + 1) % pages;
+                refreshMissionSearch();
+            }), 2);
+        }
+        if (results.rows.isEmpty()) {
+            append(liveJournal, label(missionQuery.isEmpty() ? "No live missions reported" :
+                    "No live missions match this search", 15, MUTED), 6);
+            return;
+        }
+        missionResultPage = Math.min(missionResultPage, (results.rows.size() - 1) / resultSize);
+        int first = missionResultPage * resultSize;
+        int end = Math.min(first + resultSize, results.rows.size());
+        append(liveJournal, label("Showing " + (first + 1) + "–" + end + " of " + results.rows.size(), 13, GOLD), 6);
+        for (int i = first; i < end; i++) {
+            CompanionMissionSearch.Row row = results.rows.get(i);
+            String status = row.current ? "Current" : row.ready ? "Ready" : "";
+            if (row.selected) status = status.isEmpty() ? "Tracked" : status + " · Tracked";
+            append(liveJournal, heading(row.title.isEmpty() ? row.id : row.title, 17), 4);
+            append(liveJournal, label((row.title.isEmpty() ? "Title unavailable" : row.id) + " · " + status, 13, MUTED), 0);
+            rule(liveJournal);
+        }
+        if (results.rows.size() > resultSize) {
+            LinearLayout paging = horizontal();
+            Button prev = searchControl("Previous results", () -> { --missionResultPage; refreshMissionSearch(); });
+            Button next = searchControl("Next results", () -> { ++missionResultPage; refreshMissionSearch(); });
+            prev.setEnabled(first > 0);
+            next.setEnabled(end < results.rows.size());
+            paging.addView(prev, weight());
+            paging.addView(next, weight());
+            append(liveJournal, paging, 4);
+        }
     }
 
     private void renderMissionFilters(Set<String> ready) {
@@ -2113,7 +2250,7 @@ final class CompanionPresentation extends Presentation {
             missionWaypointMessage = clearingMissionWaypoint ? "Could not clear the waypoint" :
                     "Mission waypoint unavailable here";
         }
-        if (confirmed && tab == MISSIONS_TAB && !oldTrackedSection.equals(trackedMissionOutsideReadyList()))
+        if (confirmed && tab == MISSIONS_TAB && (missionSearchOpen || !oldTrackedSection.equals(trackedMissionOutsideReadyList())))
             renderLiveJournal();
         else
             updateMissionWaypointUi();
@@ -3054,6 +3191,10 @@ final class CompanionPresentation extends Presentation {
 
     void setActivityForeground(boolean foreground) {
         activityForeground = foreground;
+        if (!foreground && missionSearchOpen) {
+            closeMissionSearch();
+            renderLiveJournal();
+        }
         updateMarkerInspector();
         if (!foreground) {
             // Keep the tab and any saved-photo review/receipt, never a live touch target.
