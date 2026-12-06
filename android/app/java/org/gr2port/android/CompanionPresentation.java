@@ -1418,6 +1418,14 @@ final class CompanionPresentation extends Presentation {
         Trace.beginSection("GR2MapPresent");
         try {
             nativeMapView.showFrame(result);
+            // Native's dedicated post-draw stamp and the UI acceptance sample both use
+            // CLOCK_BOOTTIME ms. The ordinary pause-map receipt uses fallback time and has
+            // no source identity. Only trace bounded ages of accepted dedicated frames.
+            if ((mode & STATE_COMPANION_MAP) != 0 && page > 0 && view > 0 && projection > 0
+                    && Trace.isEnabled()) {
+                Trace.beginSection("GR2MapSourceAgeMs=" + (now - frameTime));
+                Trace.endSection();
+            }
             updateMapInput(now);
             if (displayChanged) updateMapFrameState();
             updateMarkerInspector(); // Page/view can change between two equally fresh district frames.
