@@ -776,9 +776,11 @@ Java_org_gr2port_android_CompanionPresentation_nativeSetMapRequested(JNIEnv*, jc
 }
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_org_gr2port_android_CompanionPresentation_nativeRequestMapFrame(JNIEnv*, jclass) {
+Java_org_gr2port_android_CompanionPresentation_nativeRequestMapFrame(
+    JNIEnv*, jclass, jint width, jint height, jboolean crop_header) {
     using namespace Gr2Port::Screenshot;
-    if (Gr2Port::PlayerControl::CompanionMapOpen()) return RequestPreview(PreviewOwner::CompanionMap);
+    if (Gr2Port::PlayerControl::CompanionMapOpen())
+        return RequestPreview(PreviewOwner::CompanionMap, {width, height, crop_header == JNI_TRUE});
     return Gr2Port::PlayerControl::NativeMapOpen() ? RequestPreview(PreviewOwner::PauseMap) : 0;
 }
 

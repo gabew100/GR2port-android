@@ -41,7 +41,7 @@ struct Preview {
 };
 
 // Requests a single readback without saving a screenshot or playing a sound.
-u64 RequestPreview(PreviewOwner owner);
+u64 RequestPreview(PreviewOwner owner, MapPreviewSizeHint map_hint = {});
 /// Retires this owner's queued, submitted, or ready preview, not an explicit saved screenshot.
 void CancelPreview(PreviewOwner owner);
 /// Render thread before recording UI. A request arriving later is picked up on the next frame.

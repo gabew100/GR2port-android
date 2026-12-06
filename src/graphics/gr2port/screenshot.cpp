@@ -23,6 +23,7 @@
 #include "graphics/gr2port/screenshot_file.h"
 #ifdef __ANDROID__
 #include "graphics/gr2port/capture_receipt.h"
+#include "graphics/gr2port/companion_map_preview_size.h"
 #endif
 #include "graphics/gr2port/settings.h"
 #include "graphics/gr2port/ui.h"
@@ -180,8 +181,8 @@ std::optional<std::string> CompanionSaveResult(u64 request) {
     return g_capture.Poll(request);
 }
 
-u64 RequestPreview(PreviewOwner owner) {
-    return g_preview_queue.Request(owner);
+u64 RequestPreview(PreviewOwner owner, MapPreviewSizeHint map_hint) {
+    return g_preview_queue.Request(owner, map_hint);
 }
 
 void CancelPreview(PreviewOwner owner) {
@@ -254,21 +255,30 @@ void Record(Memory& memory, vk::CommandBuffer cmd, const Scene::Header& header, 
 #endif
     vk::Extent2D extent = Ui::TargetExtent(target);
 #ifdef __ANDROID__
+    // Right-size copies that already require a scale blit. A small source remains a direct
+    // copy; adding a blit just to shrink it is not a measured performance improvement.
     constexpr u32 MapPreviewWidth = 1280;
     if (map && extent.width > MapPreviewWidth) {
-        const vk::Extent2D reduced{MapPreviewWidth, extent.height * MapPreviewWidth / extent.width};
+        const auto hint = plan.preview->map_hint;
+        const auto size = CompanionMapPreview::ChooseExtent(
+            {extent.width, extent.height}, hint.width, hint.height, hint.crop_header);
+        if (!size.width || !size.height)
+            return;
+        const vk::Extent2D reduced{size.width, size.height};
         if (!g_map_preview.image || g_map_preview.extent != reduced) {
+            auto replacement = memory.CreateImage(Ui::TargetFormat, reduced,
+                                                  vk::ImageUsageFlagBits::eTransferDst |
+                                                      vk::ImageUsageFlagBits::eTransferSrc |
+                                                      vk::ImageUsageFlagBits::eSampled,
+                                                  vk::ImageAspectFlagBits::eColor);
+            // A map-only request may retry. Never fall back to an oversized readback on OOM.
+            if (!replacement.image)
+                return;
             memory.Destroy(g_map_preview);
-            g_map_preview = memory.CreateImage(Ui::TargetFormat, reduced,
-                                               vk::ImageUsageFlagBits::eTransferDst |
-                                                   vk::ImageUsageFlagBits::eTransferSrc |
-                                                   vk::ImageUsageFlagBits::eSampled,
-                                               vk::ImageAspectFlagBits::eColor);
+            g_map_preview = replacement;
         }
-        if (g_map_preview.image) {
-            scaled = &g_map_preview;
-            extent = reduced;
-        }
+        scaled = &g_map_preview;
+        extent = reduced;
     }
 #endif
     const u64 bytes = u64{extent.width} * extent.height * PixelBytes;

@@ -131,6 +131,9 @@ public class CompanionIterationTest {
         set("nativeMapRequest", 35L);
         set("nativeMapRequestTime", 105L);
         set("nativeMapRequestMode", district);
+        set("nativeMapRequestWidth", 240);
+        set("nativeMapRequestHeight", 180);
+        set("nativeMapRequestCrop", true);
         set("nativeMapLoading", true); // A short worker read is still in flight.
         call("pollNativeMap", new Class<?>[]{long.class}, 130L);
         assertEquals("Keep the request while still on District", 35L, get("nativeMapRequest"));
@@ -144,9 +147,34 @@ public class CompanionIterationTest {
         assertFalse((boolean) get("mapInputReady"));
         assertFalse((boolean) get("nativeMapLoading"));
         set("nativeMapRequest", 36L);
+        set("nativeMapRequestCrop", false);
         publishMap(36L, world, bitmap, 140L, 140L);
         assertEquals(world, get("nativeMapFrameMode"));
         assertEquals(140L, get("nativeMapFrameTime"));
+        assertTrue((boolean) get("mapInputReady"));
+    }
+
+    @Test public void resizedMapDoesNotPublishTheOldSizedRequest() throws Exception {
+        int district = 32 | 64 | 2048;
+        ImageView map = openMap(district, 100L);
+        var oldImage = map.getDrawable();
+        set("nativeMapRequest", 42L);
+        set("nativeMapRequestWidth", 240);
+        set("nativeMapRequestHeight", 180);
+        set("nativeMapRequestCrop", true);
+        Bitmap bitmap = Bitmap.createBitmap(160, 96, Bitmap.Config.ARGB_8888);
+        map.layout(0, 0, 180, 124);
+        publishMap(42L, district, bitmap, 125L, 130L);
+        assertSame(oldImage, map.getDrawable());
+        assertEquals(100L, get("nativeMapFrameTime"));
+        assertEquals(0L, get("nativeMapRequest"));
+
+        set("nativeMapRequest", 43L);
+        set("nativeMapRequestWidth", 180);
+        set("nativeMapRequestHeight", 124);
+        publishMap(43L, district, bitmap, 145L, 150L);
+        assertNotSame(oldImage, map.getDrawable());
+        assertEquals(145L, get("nativeMapFrameTime"));
         assertTrue((boolean) get("mapInputReady"));
     }
 

@@ -83,6 +83,24 @@ void ANewerRequestRetiresOlderWorkWithoutCancel() {
     assert(!queue.Take(Camera, after));
 }
 
+void MapResizeRetainsItsOwnTicketSize() {
+    PreviewQueue<int> queue;
+    const auto old = queue.Request(CompanionMap, {800, 450, true});
+    const auto before = queue.Plan(true, true, false).preview;
+    assert(before && before->id == old && before->map_hint.width == 800 &&
+           before->map_hint.height == 450 && before->map_hint.crop_header);
+    const auto resized = queue.Request(CompanionMap, {520, 400, false});
+    assert(!queue.Publish(*before, 1));
+    const auto camera = queue.Request(Camera, {300, 300, true}); // Cannot resize Camera.
+    const auto picture = queue.Plan(true, true, true);
+    assert(picture.save && picture.preview->id == camera && picture.preview->map_hint.width == 0);
+    const auto after = queue.Plan(true, true, false).preview;
+    assert(after && after->id == resized && after->map_hint.width == 520 &&
+           after->map_hint.height == 400 && !after->map_hint.crop_header);
+    assert(queue.Publish(*after, 2));
+    assert(queue.Take(CompanionMap, resized) == 2);
+}
+
 void NoCaptureOwnerStarvesUnderContinuousDemand() {
     PreviewQueue<int> queue;
     std::array<int, 3> delivered{};
@@ -161,8 +179,9 @@ int main() {
     PreviewOwnersDoNotOverwriteEachOther();
     CancellationRetiresOnlyItsOwnQueuedInflightAndReadyData();
     ANewerRequestRetiresOlderWorkWithoutCancel();
+    MapResizeRetainsItsOwnTicketSize();
     NoCaptureOwnerStarvesUnderContinuousDemand();
     ExplicitSaveRequiresTheCorrectFrameAndWriter();
     ScreenshotFileReopensAndFailedOutputIsNotPublished();
-    std::puts("6 Companion preview and screenshot ownership checks passed");
+    std::puts("7 Companion preview and screenshot ownership checks passed");
 }

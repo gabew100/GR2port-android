@@ -120,7 +120,7 @@ final class CompanionPresentation extends Presentation {
     private static native long nativeRequestViewfinder(boolean hide);
     private static native int nativeTakeViewfinderResult(long request);
     private static native void nativeSetMapRequested(boolean requested);
-    private static native long nativeRequestMapFrame();
+    private static native long nativeRequestMapFrame(int width, int height, boolean cropHeader);
     private static native Bitmap nativeMapFrame(long request, long[] stamp);
     private static native boolean nativeMapFrameIsCurrent(long page, long view);
     private static native boolean nativeMapDrag(float x, float y, boolean active);
@@ -184,6 +184,8 @@ final class CompanionPresentation extends Presentation {
     private long mapTransitionPage, mapTransitionView, mapTransitionProjection, mapTransitionSettledAt;
     private boolean mapTransitionSettled;
     private int nativeMapFrameMode, nativeMapRequestMode;
+    private int nativeMapRequestWidth, nativeMapRequestHeight;
+    private boolean nativeMapRequestCrop;
     private long nativeMapFramePage, nativeMapFrameView, nativeMapFrameProjection;
     private boolean mapInputReady;
     private long mapWaypointRequest, mapWaypointUntil;
@@ -958,21 +960,30 @@ final class CompanionPresentation extends Presentation {
             updateMapHeader();
         }
         int currentMode = mapMode();
-        // Do not let a frame for a previous view hold up the capture for this one.
+        boolean dedicated = state(STATE_COMPANION_MAP);
+        int width = dedicated ? nativeMapView.getWidth() : 0;
+        int height = dedicated ? nativeMapView.getHeight() : 0;
+        boolean crop = dedicated && !state(STATE_MAP_WORLD);
+        // A size change retires only this capture, not the native map generation.
         if (nativeMapRequest != 0 &&
-                (nativeMapRequestMode != currentMode || now - nativeMapRequestTime >= 1000))
+                (nativeMapRequestMode != currentMode || now - nativeMapRequestTime >= 1000 ||
+                 nativeMapRequestWidth != width || nativeMapRequestHeight != height ||
+                 nativeMapRequestCrop != crop))
             retireMapPreviewRequest();
         if (nativeMapLoading) return;
         if (nativeMapRequest == 0) {
             if (waitForIdleWorldCapture(now, currentMode)) return;
             Trace.beginSection("GR2MapRequest");
             try {
-                nativeMapRequest = nativeRequestMapFrame();
+                nativeMapRequest = nativeRequestMapFrame(width, height, crop);
             } finally {
                 Trace.endSection();
             }
             nativeMapRequestTime = now;
             nativeMapRequestMode = currentMode;
+            nativeMapRequestWidth = width;
+            nativeMapRequestHeight = height;
+            nativeMapRequestCrop = crop;
             if (nativeMapRequest == 0) return;
         }
         long request = nativeMapRequest;
@@ -1016,6 +1027,10 @@ final class CompanionPresentation extends Presentation {
         if (stopped || !nativeMapVisible || nativeMapRequest != request || result == null) return;
         nativeMapRequest = 0;
         if (mode != mapMode()) return;
+        if (nativeMapRequestWidth > 0 && nativeMapRequestHeight > 0 &&
+                (nativeMapRequestWidth != nativeMapView.getWidth() ||
+                 nativeMapRequestHeight != nativeMapView.getHeight() ||
+                 nativeMapRequestCrop != (state(STATE_COMPANION_MAP) && !state(STATE_MAP_WORLD)))) return;
         // Time spent waiting for the UI thread must not extend the life of a frame.
         if (!CompanionUiState.freshFrame(frameTime, now, CompanionUiState.MAP_INPUT_MS) ||
                 !isMapFrameCurrent(page, view)) {

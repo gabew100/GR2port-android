@@ -14,11 +14,19 @@ namespace Gr2Port::Screenshot {
 
 enum class PreviewOwner { Camera, PauseMap, CompanionMap };
 
+// Physical dimensions of the Companion map surface, not the device or game resolution.
+struct MapPreviewSizeHint {
+    std::int32_t width = 0;
+    std::int32_t height = 0;
+    bool crop_header = false;
+};
+
 namespace Detail {
 
 struct PreviewTicket {
     PreviewOwner owner;
     std::uint64_t id;
+    MapPreviewSizeHint map_hint{};
 };
 
 struct PreviewCopyPlan {
@@ -30,10 +38,13 @@ struct PreviewCopyPlan {
 template <class PixelFrame>
 class PreviewQueue {
 public:
-    std::uint64_t Request(PreviewOwner owner) {
+    std::uint64_t Request(PreviewOwner owner, MapPreviewSizeHint map_hint = {}) {
         std::lock_guard lock(mutex);
         const std::uint64_t id = ++sequence;
-        channels[Index(owner)] = {.latest = id, .pending = id, .ready = std::nullopt};
+        channels[Index(owner)] = {.latest = id, .pending = id,
+                                   .map_hint = owner == PreviewOwner::CompanionMap ? map_hint
+                                                                                 : MapPreviewSizeHint{},
+                                   .ready = std::nullopt};
         return id;
     }
 
@@ -60,7 +71,9 @@ public:
             const bool companion = owner == PreviewOwner::CompanionMap;
             if (channels[index].pending &&
                 (companion ? companion_available && !defer_map : picture_available)) {
-                result.preview = PreviewTicket{owner, std::exchange(channels[index].pending, 0)};
+                auto& channel = channels[index];
+                result.preview = PreviewTicket{owner, std::exchange(channel.pending, 0),
+                                               channel.map_hint};
                 next_owner = (index + 1) % channels.size();
                 break;
             }
@@ -96,6 +109,7 @@ private:
     struct Channel {
         std::uint64_t latest = 0;
         std::uint64_t pending = 0;
+        MapPreviewSizeHint map_hint{};
         std::optional<PixelFrame> ready;
     };
 
