@@ -158,7 +158,8 @@ final class CompanionPresentation extends Presentation {
     private Button worldMapButton, quickMenuButton, zoomInButton, zoomOutButton, centerMapButton, selectMapButton;
     private Button clearMapWaypoint, missionObjectiveButton;
     private NativeMapView nativeMapView;
-    private ImageView cameraPreview;
+    private CompanionCompositionPreview cameraPreview;
+    private CompanionCompositionPreview.Guide compositionGuide = CompanionCompositionPreview.Guide.OFF;
     private TextView cameraPreviewStatus, cameraStatus;
     private TextView screenshotStatus;
     private long screenshotRequest;
@@ -2309,8 +2310,8 @@ final class CompanionPresentation extends Presentation {
         LinearLayout content = compact() ? column() : horizontal();
         FrameLayout image = new FrameLayout(getContext());
         image.setBackgroundColor(0xff09090f);
-        cameraPreview = new ImageView(getContext());
-        cameraPreview.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        cameraPreview = new CompanionCompositionPreview(getContext());
+        cameraPreview.setGuide(compositionGuide);
         cameraPreview.setContentDescription("Game view");
         image.addView(cameraPreview, new FrameLayout.LayoutParams(-1, -1));
         cameraPreviewStatus = label("Waiting for game view", 14, MUTED);
@@ -2338,6 +2339,18 @@ final class CompanionPresentation extends Presentation {
         });
         append(actions, reviewLatest, 5);
         append(actions, rollButton, 5);
+        // Place the optional guides after the primary actions, not over the photo or shutter.
+        Button guideButton = button("Guides: " + compositionGuide.label, () -> {});
+        guideButton.setContentDescription("Preview guides: " + compositionGuide.label + ". Tap to change. Saved photos are unchanged.");
+        final CompanionCompositionPreview preview = cameraPreview;
+        guideButton.setOnClickListener(v -> {
+            if (preview != cameraPreview || reviewedPhoto != null) return;
+            compositionGuide = compositionGuide.next();
+            preview.setGuide(compositionGuide);
+            setText(guideButton, "Guides: " + compositionGuide.label);
+            guideButton.setContentDescription("Preview guides: " + compositionGuide.label + ". Tap to change. Saved photos are unchanged.");
+        });
+        append(actions, guideButton, 5);
         cameraStatus = label("", 13, GOLD);
         cameraStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         append(actions, cameraStatus, 5);
@@ -2477,6 +2490,7 @@ final class CompanionPresentation extends Presentation {
         long generation = ++reviewGeneration;
         cancelPhotoReviewJob();
         cameraActions.setVisibility(View.GONE);
+        cameraPreview.setLive(false);
         backToLive.setVisibility(View.VISIBLE);
         setText(cameraCaption, "Saved photo");
         cameraPreview.setContentDescription("Saved photo: " + filename);
@@ -2551,6 +2565,7 @@ final class CompanionPresentation extends Presentation {
         cancelPhotoReviewJob();
         cameraPreview.setContentDescription("Game view");
         cameraPreview.setImageDrawable(null);
+        cameraPreview.setLive(true);
         setText(cameraCaption, "Game view");
         backToLive.setVisibility(View.GONE);
         cameraActions.setVisibility(View.VISIBLE);

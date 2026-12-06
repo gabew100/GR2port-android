@@ -12,6 +12,7 @@ trap 'rm -rf -- "$build"' EXIT
 javac -encoding UTF-8 -cp "$ANDROID_JAR:$ROBOLECTRIC_CLASSPATH" -d "$build" \
     android/app/java/org/gr2port/android/CompanionPresentation.java \
     android/app/java/org/gr2port/android/CompanionViewState.java \
+    android/app/java/org/gr2port/android/CompanionCompositionPreview.java \
     android/app/java/org/gr2port/android/CompanionUiState.java \
     android/app/java/org/gr2port/android/CompanionSavedPhotos.java \
     android/app/java/org/gr2port/android/CompanionTalismanComparison.java \
@@ -24,10 +25,12 @@ javac -encoding UTF-8 -cp "$ANDROID_JAR:$ROBOLECTRIC_CLASSPATH" -d "$build" \
     android/tests/CompanionTalismanComparisonUiTest.java \
     android/tests/CompanionViewStateTest.java \
     android/tests/CompanionAssetSchedulingTest.java \
+    android/tests/CompanionCompositionGuidesTest.java \
     android/tests/CompanionInventoryPresentationTest.java
 java -cp "$build:$ROBOLECTRIC_CLASSPATH:$ANDROID_JAR" \
     org.junit.runner.JUnitCore org.gr2port.android.CompanionIterationTest \
     org.gr2port.android.CompanionSavedPhotosTest org.gr2port.android.CompanionTalismanInventoryTest \
     org.gr2port.android.CompanionPhotoReviewTest org.gr2port.android.CompanionInventoryPresentationTest \
     org.gr2port.android.CompanionViewStateTest org.gr2port.android.CompanionTalismanComparisonTest \
-    org.gr2port.android.CompanionTalismanComparisonUiTest org.gr2port.android.CompanionAssetSchedulingTest
+    org.gr2port.android.CompanionTalismanComparisonUiTest org.gr2port.android.CompanionAssetSchedulingTest \
+    org.gr2port.android.CompanionCompositionGuidesTest
