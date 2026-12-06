@@ -439,21 +439,55 @@ bool SetMapWaypoint(VAddr hud, u32 key) {
     return true;
 }
 
+bool SelectableMapMarkerFlags(auto read) {
+    return read(0x77) && !read(0x7a) && !read(0x7b) && !read(0x74) && !read(0x75);
+}
+
 bool SelectableMapMarker(VAddr marker) {
-    using namespace MenuKit;
-    return marker && Read<u8>(marker + 0x77) && !Read<u8>(marker + 0x7a) &&
-           !Read<u8>(marker + 0x7b) && !Read<u8>(marker + 0x74) && !Read<u8>(marker + 0x75);
+    return marker && SelectableMapMarkerFlags(
+                         [&](VAddr offset) { return MenuKit::Read<u8>(marker + offset); });
 }
 
 MapMarkerIdentity ReadMapMarkerIdentity(VAddr marker) {
     return {MenuKit::Read<u32>(marker + 4), MenuKit::Read<u32>(marker + 8)};
 }
 
+bool ValidMapMarkerRange(VAddr begin, VAddr end) {
+    return begin && end >= begin && end - begin <= MaxMapMarkers * sizeof(VAddr) &&
+           (end - begin) % sizeof(VAddr) == 0;
+}
+
 bool ReadMapMarkerRange(VAddr page, VAddr& begin, VAddr& end) {
     begin = MenuKit::Read<VAddr>(page + MapPageMarkersBegin);
     end = MenuKit::Read<VAddr>(page + MapPageMarkersEnd);
-    return begin && end >= begin && end - begin <= MaxMapMarkers * sizeof(VAddr) &&
-           (end - begin) % sizeof(VAddr) == 0;
+    return ValidMapMarkerRange(begin, end);
+}
+
+bool VerifyUniqueLiveMapMarker(VAddr page, MapMarkerIdentity identity) {
+    auto* memory = Core::Memory::Instance();
+    if (!memory) return false;
+    // A deliberate tap is infrequent. Take a checked read of the whole bounded pointer list
+    // here, not every draw, and release the guest memory lock before calling into the game.
+    Core::MemoryManager::GuestCopyScope guest_copy(memory);
+    static_assert(MapPageMarkersEnd == MapPageMarkersBegin + sizeof(VAddr));
+    std::array<VAddr, 2> range{};
+    if (!ReadGuest(page + MapPageMarkersBegin, range) || !ValidMapMarkerRange(range[0], range[1]))
+        return false;
+    std::array<VAddr, MaxMapMarkers> entries;
+    const auto size = range[1] - range[0];
+    if (!size || !ReadGuestBytes(range[0], entries.data(), size)) return false;
+    return Detail::HasUniqueLiveMapMarker(size / sizeof(VAddr), identity, [&](size_t index) {
+        const VAddr marker = entries[index];
+        if (!marker) return Detail::LiveMapMarker{true, {}};
+        std::array<u8, 0x7c> data;
+        if (!ReadGuest(marker, data)) return Detail::LiveMapMarker{false, {}};
+        if (!SelectableMapMarkerFlags([&](size_t offset) { return data[offset]; }))
+            return Detail::LiveMapMarker{true, {}};
+        MapMarkerIdentity observed;
+        std::memcpy(&observed.first, data.data() + 4, sizeof(observed.first));
+        std::memcpy(&observed.second, data.data() + 8, sizeof(observed.second));
+        return Detail::LiveMapMarker{true, observed};
+    });
 }
 
 Detail::MarkerFrame MarkerFrameFromStamp(const Scene::CompanionMapFrameStamp& stamp) {
@@ -511,24 +545,6 @@ void RememberMapProjection(VAddr page, Scene::CompanionMapFrameStamp stamp, unsi
     projection.readable = true;
 }
 
-std::optional<MapMarkerIdentity> FindDisplayedMapMarker(const MapProjection& projection,
-                                                         MapPoint point, float radius) {
-    std::optional<MapMarkerIdentity> nearest;
-    float best = radius * radius;
-    for (size_t i = 0; i < projection.count; ++i) {
-        const auto& marker = projection.markers[i];
-        const float dx = marker.point[0] - point[0];
-        const float dy = std::min(std::abs(marker.point[1] - point[1]),
-                                  std::abs(marker.point[1] - .018f - point[1]));
-        const float distance = dx * dx + dy * dy;
-        if (distance < best) {
-            best = distance;
-            nearest = marker.marker;
-        }
-    }
-    return nearest;
-}
-
 bool ProjectionIsCurrent(const Scene::CompanionMapFrameStamp& displayed,
                          const Scene::CompanionMapFrameStamp& current, u64 revision, u64 now_ms) {
     return revision && displayed.projection_revision == revision && displayed.page_generation &&
@@ -577,26 +593,21 @@ MapAction HandleMapTap(VAddr page, VAddr hud, const MapTap& tap, int& result) {
         return MapAction::None;
     }
 
-    if (!in_district || !projection.readable) return MapAction::None;
-    const auto nearest = FindDisplayedMapMarker(projection, tap.position, tap.radius);
-    if (!nearest) {
-        result = -2;
-        return MapAction::None;
-    }
-
-    // Do not retarget to whatever moved underneath the touch. The exact displayed
-    // identity must still be eligible in the current guest scene.
-    VAddr begin = 0, end = 0;
-    if (!ReadMapMarkerRange(page, begin, end)) return MapAction::None;
-    for (VAddr entry = begin; entry < end; entry += sizeof(VAddr)) {
-        const VAddr marker = Read<VAddr>(entry);
-        if (!SelectableMapMarker(marker) || ReadMapMarkerIdentity(marker) != *nearest) continue;
-        using MarkerKeyRoutine = u32 PS4_SYSV_ABI (*)(VAddr, u32, u32);
-        const auto key_for_marker = Read<MarkerKeyRoutine>(Read<VAddr>(hud) + HudMarkerKeyMethod);
-        const u32 key = Core::Recompiled::Call(key_for_marker, hud, nearest->first, nearest->second);
-        if (key != EmptyMarkerKey && SetMapWaypoint(hud, key)) result = 1;
-        break;
-    }
+    if (!in_district || projection.surface != 1 || MapSurface(page) != 1 ||
+        projection.count > projection.markers.size()) return MapAction::None;
+    const auto outcome = Detail::ApplyDisplayedMapMarkerTap(
+        projection.readable && projection.all_geometry_finite,
+        std::span{projection.markers}.first(projection.count), tap.position, tap.radius,
+        [&](MapMarkerIdentity identity) { return VerifyUniqueLiveMapMarker(page, identity); },
+        [&](MapMarkerIdentity identity) {
+            // Only the exact, uniquely observed displayed pair is allowed to resolve a guest key.
+            using MarkerKeyRoutine = u32 PS4_SYSV_ABI (*)(VAddr, u32, u32);
+            const auto key_for_marker = Read<MarkerKeyRoutine>(Read<VAddr>(hud) + HudMarkerKeyMethod);
+            const u32 key = Core::Recompiled::Call(key_for_marker, hud, identity.first, identity.second);
+            return key != EmptyMarkerKey && SetMapWaypoint(hud, key);
+        });
+    if (outcome == Detail::MapMarkerTapResult::Applied) result = 1;
+    else if (outcome == Detail::MapMarkerTapResult::Miss) result = -2;
     return MapAction::None;
 }
 

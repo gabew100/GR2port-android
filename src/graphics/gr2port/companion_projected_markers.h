@@ -44,6 +44,65 @@ struct MarkerFrame {
 constexpr std::uint64_t ProjectedMarkerMaxAgeMs = 500;
 constexpr std::size_t ProjectedMarkerSourceLimit = 512;
 
+struct LiveMapMarker {
+    bool readable;
+    std::optional<MapMarkerIdentity> selectable;
+};
+
+// One positive match is not enough until the rest of the eligible set is readable.
+template <typename ReadMarker>
+bool HasUniqueLiveMapMarker(std::size_t count, MapMarkerIdentity identity, ReadMarker read) {
+    if (count > ProjectedMarkerSourceLimit) return false;
+    bool found = false;
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto marker = read(i);
+        if (!marker.readable) return false;
+        if (marker.selectable != identity) continue;
+        if (found) return false;
+        found = true;
+    }
+    return found;
+}
+
+enum class MapMarkerTapResult { Unavailable, Miss, Applied };
+
+// Select the same hit geometry as the visible legacy markers (including icon offset), but
+// never turn ambiguous or incomplete evidence into a different action. The live check and
+// guest setter are both deferred; the setter is reachable only after the exact pair is unique.
+template <typename MatchLive, typename SetWaypoint>
+MapMarkerTapResult ApplyDisplayedMapMarkerTap(bool complete, std::span<const ProjectedMapMarker> copy,
+                                            std::array<float, 2> point, float radius,
+                                            MatchLive match, SetWaypoint set_waypoint) {
+    if (!complete || copy.size() > ProjectedMarkerSourceLimit || !std::isfinite(point[0]) ||
+        !std::isfinite(point[1]) || !std::isfinite(radius) || radius <= 0.f)
+        return MapMarkerTapResult::Unavailable;
+
+    const ProjectedMapMarker* nearest = nullptr;
+    float best = radius * radius;
+    bool tied = false;
+    for (const auto& marker : copy) {
+        if (!std::isfinite(marker.point[0]) || !std::isfinite(marker.point[1]))
+            return MapMarkerTapResult::Unavailable;
+        const float dx = marker.point[0] - point[0];
+        const float dy = std::min(std::abs(marker.point[1] - point[1]),
+                                  std::abs(marker.point[1] - .018f - point[1]));
+        const float distance = dx * dx + dy * dy;
+        if (distance < best) {
+            best = distance;
+            nearest = &marker;
+            tied = false;
+        } else if (nearest && distance == best) {
+            tied = true;
+        }
+    }
+    if (!nearest) return MapMarkerTapResult::Miss;
+    const auto identity = nearest->marker;
+    if (tied || std::ranges::count(copy, identity, &ProjectedMapMarker::marker) != 1 ||
+        !match(identity) || !set_waypoint(identity))
+        return MapMarkerTapResult::Unavailable;
+    return MapMarkerTapResult::Applied;
+}
+
 constexpr bool MatchesMarkerFrame(MarkerFrame shown, MarkerFrame current, std::uint64_t page,
                                   std::uint64_t view, std::uint64_t projection, std::uint64_t now) {
     return page && view && projection && shown.district && current.district && shown.page == page &&
