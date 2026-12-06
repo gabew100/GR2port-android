@@ -261,8 +261,14 @@ void Record(Memory& memory, vk::CommandBuffer cmd, const Scene::Header& header, 
                                      header.ui.companion_map_stamp.page_generation != 0 &&
                                      Ui::TargetExtent(header.ui.companion_map - 1).width != 0;
     const bool stamped_picture = picture_available && CurrentCompanionPicture(picture_source);
-    const auto queued_capture = stamped_picture && companion_save_requested
-                                    ? g_capture.Queued(picture_source) : 0;
+    // Time out a queued save even if no picture is being written and no view is
+    // polling its receipt. An invalid source checks expiration but cannot start a save.
+    const auto queued_capture =
+        companion_save_requested
+            ? g_capture.Queued(stamped_picture ? picture_source : CompanionPicture::Source{})
+            : 0;
+    if (!game_save_requested && !queued_capture && !g_preview_queue.HasPending())
+        return;
     auto plan = g_preview_queue.Plan(picture_available, companion_available,
                                      queued_capture || game_save_requested,
                                      stamped_picture ? picture_source.produced_at_ms : 0);

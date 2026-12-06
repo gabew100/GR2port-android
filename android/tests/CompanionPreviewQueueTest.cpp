@@ -248,6 +248,18 @@ void ExplicitSaveRequiresTheCorrectFrameAndWriter() {
     assert(save.Poll(expires, late + std::chrono::seconds(10)) == "" && !save.HasPending());
 }
 
+void QueuedSaveTimesOutWithoutAPictureOrReceiptPoll() {
+    using Receipt = Gr2Port::Screenshot::Detail::CaptureReceipt;
+    const auto now = Receipt::Clock::now();
+    Receipt save;
+    const auto id = save.Request({3, 100}, now);
+    assert(id && save.HasPending());
+    assert(save.Queued({}, now + std::chrono::seconds(9)) == 0 && save.HasPending());
+    assert(save.Queued({}, now + std::chrono::seconds(10)) == 0 && !save.HasPending());
+    assert(save.Poll(id, now + std::chrono::seconds(10)) == "");
+    assert(!save.Claim(id, {3, 101}, now + std::chrono::seconds(10)));
+}
+
 void ScreenshotFileReopensAndFailedOutputIsNotPublished() {
     namespace fs = std::filesystem;
     using Gr2Port::Screenshot::Detail::WriteScreenshotFile;
@@ -285,6 +297,7 @@ int main() {
     RenderDemandClearsWithoutRetiringInflightWork();
     NoCaptureOwnerStarvesUnderContinuousDemand();
     ExplicitSaveRequiresTheCorrectFrameAndWriter();
+    QueuedSaveTimesOutWithoutAPictureOrReceiptPoll();
     ScreenshotFileReopensAndFailedOutputIsNotPublished();
-    std::puts("12 Companion preview, camera session, trace and screenshot ownership checks passed");
+    std::puts("13 Companion preview, camera session, trace and screenshot ownership checks passed");
 }
