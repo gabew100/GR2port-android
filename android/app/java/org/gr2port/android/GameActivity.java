@@ -38,7 +38,7 @@ public final class GameActivity extends SDLActivity {
     private boolean frameGenerationRequested;
     private DisplayManager displays;
     private CompanionPresentation companion;
-    private int companionTab;
+    private CompanionViewState companionState = CompanionViewState.DEFAULT;
     private int preferredCompanionDisplay = Display.INVALID_DISPLAY;
     private String preferredCompanionDisplayName;
     private TouchControls touchControls;
@@ -118,6 +118,7 @@ public final class GameActivity extends SDLActivity {
 
     @Override protected void onCreate(Bundle saved) {
         ++activeGames;
+        companionState = CompanionViewState.readFrom(saved);
         super.onCreate(saved);
         if (!mBrokenLibraries && mLayout != null) {
             touchControls = new TouchControls(this);
@@ -216,9 +217,15 @@ public final class GameActivity extends SDLActivity {
         --activeGames;
     }
 
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        if (companion != null) companionState = companion.viewState();
+        companionState.writeTo(out);
+    }
+
     private void closeCompanion() {
         if (companion != null) {
-            companionTab = companion.selectedTab();
+            companionState = companion.viewState();
             companion.dismiss();
             companion = null;
         }
@@ -316,7 +323,7 @@ public final class GameActivity extends SDLActivity {
                 companion.getDisplay().getDisplayId() == target.getDisplayId()) return;
         closeCompanion();
         try {
-            companion = new CompanionPresentation(this, target, companionTab);
+            companion = new CompanionPresentation(this, target, companionState);
             companion.setActivityForeground(resumed);
             companion.show();
             preferredCompanionDisplay = target.getDisplayId();

@@ -242,12 +242,28 @@ final class CompanionPresentation extends Presentation {
     }
 
     CompanionPresentation(Context context, Display display, int selectedTab) {
+        this(context, display, new CompanionViewState(selectedTab, null, null, 0, 0));
+    }
+
+    CompanionPresentation(Context context, Display display, CompanionViewState state) {
         super(context, display, android.R.style.Theme_Material_NoActionBar);
-        initialTab = CompanionUiState.clampTab(selectedTab, TAB_LABELS.length);
+        if (state == null) state = CompanionViewState.DEFAULT;
+        initialTab = CompanionUiState.clampTab(state.tab, TAB_LABELS.length);
+        missionFilter = state.filter;
+        powerUp = state.gear == CompanionViewState.GearSection.UPGRADES;
+        inventoryOpen = state.gear == CompanionViewState.GearSection.INVENTORY;
+        selectedTalisman = state.socket;
+        selectedUpgrade = state.upgrade;
     }
 
     int selectedTab() {
         return tab < 0 ? initialTab : tab;
+    }
+
+    CompanionViewState viewState() {
+        CompanionViewState.GearSection gear = powerUp ? CompanionViewState.GearSection.UPGRADES
+                : inventoryOpen ? CompanionViewState.GearSection.INVENTORY : CompanionViewState.GearSection.EQUIPPED;
+        return new CompanionViewState(selectedTab(), missionFilter, gear, selectedTalisman, selectedUpgrade);
     }
 
     @Override protected void onCreate(Bundle saved) {
@@ -1561,7 +1577,6 @@ final class CompanionPresentation extends Presentation {
     private void renderMissions() {
         String current = CompanionUiState.journalMissionId(journal.optString("CurrentMissionName"));
         Set<String> ready = readyMissions();
-        if (ready.isEmpty()) missionFilter = CompanionUiState.MissionFilter.ALL;
         if (!current.isEmpty()) {
             LinearLayout card = column();
             card.setPadding(dp(16), dp(12), dp(16), dp(12));
