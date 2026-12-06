@@ -4,6 +4,7 @@
 // g++ -std=c++20 -pthread -Isrc android/tests/CompanionPreviewQueueTest.cpp -o /tmp/preview-test
 #include "graphics/gr2port/preview_queue.h"
 #include "graphics/gr2port/capture_receipt.h"
+#include "graphics/gr2port/companion_camera_commands.h"
 #include "graphics/gr2port/companion_map_ticket_trace.h"
 #include "graphics/gr2port/screenshot_file.h"
 
@@ -19,6 +20,21 @@ namespace {
 constexpr auto Camera = PreviewOwner::Camera;
 constexpr auto PauseMap = PreviewOwner::PauseMap;
 constexpr auto CompanionMap = PreviewOwner::CompanionMap;
+
+void CameraPressCannotOutliveItsTabSession() {
+    Gr2Port::CompanionCameraCommands commands;
+    assert(!commands.Active() && !commands.Accepts(commands.Current()));
+    commands.SetActive(true);
+    const auto queued = commands.Current();
+    assert(queued && commands.Accepts(queued));
+    commands.SetActive(true);
+    assert(commands.Accepts(queued));
+    commands.SetActive(false);
+    assert(!commands.Accepts(queued) && !commands.Current());
+    commands.SetActive(true);
+    assert(!commands.Accepts(queued));
+    assert(commands.Accepts(commands.Current()));
+}
 
 void TraceLabelsKeepOwnerAndSignedTicketIdentity() {
     using namespace Gr2Port::Screenshot::Detail;
@@ -236,6 +252,7 @@ void ScreenshotFileReopensAndFailedOutputIsNotPublished() {
 } // namespace
 
 int main() {
+    CameraPressCannotOutliveItsTabSession();
     TraceLabelsKeepOwnerAndSignedTicketIdentity();
     PreviewOwnersDoNotOverwriteEachOther();
     CancellationRetiresOnlyItsOwnQueuedInflightAndReadyData();
@@ -246,5 +263,5 @@ int main() {
     NoCaptureOwnerStarvesUnderContinuousDemand();
     ExplicitSaveRequiresTheCorrectFrameAndWriter();
     ScreenshotFileReopensAndFailedOutputIsNotPublished();
-    std::puts("10 Companion preview, trace ticket and screenshot ownership checks passed");
+    std::puts("11 Companion preview, camera session, trace and screenshot ownership checks passed");
 }

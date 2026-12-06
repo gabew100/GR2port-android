@@ -14,6 +14,7 @@
 #include <time.h>
 #include <SDL3/SDL_timer.h>
 #include "core/libraries/pad/pad.h"
+#include "graphics/gr2port/companion_camera_commands.h"
 #include "graphics/gr2port/photo_ui.h"
 #include "graphics/gr2port/player_control.h"
 #include "graphics/gr2port/settings.h"
@@ -54,7 +55,7 @@ struct ViewfinderRequest {
     ViewfinderResult result = ViewfinderPending;
 };
 std::mutex viewfinder_mutex;
-bool viewfinder_active = false;
+Gr2Port::CompanionCameraCommands camera_commands; // Access only under viewfinder_mutex.
 u64 next_viewfinder_request = 0;
 ViewfinderRequest viewfinder_request;
 
@@ -73,7 +74,7 @@ bool ViewfinderExpired() {
 void SDLCALL ApplyViewfinderRequest(void* userdata) {
     const std::unique_ptr<u64> id(static_cast<u64*>(userdata));
     const std::lock_guard lock(viewfinder_mutex);
-    if (!viewfinder_active || viewfinder_request.id != *id ||
+    if (!camera_commands.Active() || viewfinder_request.id != *id ||
         viewfinder_request.result != ViewfinderPending) return;
     if (ViewfinderExpired()) {
         viewfinder_request.result = ViewfinderTimedOut;
@@ -93,6 +94,11 @@ enum class CompanionAction : int {
 static_assert(static_cast<int>(CompanionAction::MapCenter) -
                   static_cast<int>(CompanionAction::MapLeft) + 1 ==
               static_cast<int>(MapAction::Center));
+
+bool IsCameraPress(CompanionAction action) {
+    return action == CompanionAction::Camera || action == CompanionAction::Collection ||
+           action == CompanionAction::PictureRoll;
+}
 
 bool IsStyle(CompanionAction action) {
     return action <= CompanionAction::Jupiter;
@@ -160,6 +166,7 @@ struct QueuedCompanionPress {
     u64 epoch;
     bool needs_controls;
     bool camera_was_out;
+    u64 camera_session;
 };
 
 void SDLCALL StartCompanionPress(void* userdata) {
@@ -199,10 +206,18 @@ void SDLCALL StartCompanionPress(void* userdata) {
         return;
     }
     auto press = std::make_unique<CompanionPress>(CompanionPress{controller, action});
-    if (!Gr2Port::PlayerControl::ApplyCompanionInput(
+    const auto apply = [&] {
+        return Gr2Port::PlayerControl::ApplyCompanionInput(
             request->epoch, request->needs_controls,
             [](void* data) { ApplyCompanionPress(*static_cast<CompanionPress*>(data), true); },
-            press.get())) {
+            press.get());
+    };
+    const bool applied = [&] {
+        if (!IsCameraPress(action)) return apply();
+        const std::lock_guard lock(viewfinder_mutex);
+        return camera_commands.Accepts(request->camera_session) && apply();
+    }();
+    if (!applied) {
         finish();
         return;
     }
@@ -555,13 +570,19 @@ Java_org_gr2port_android_CompanionPresentation_nativeAction(JNIEnv*, jclass, jin
     const bool needs_controls = !map_action && !camera_command &&
                                 !(command == CompanionAction::Camera && camera);
     const u64 epoch = Gr2Port::PlayerControl::CompanionInputEpoch(needs_controls);
-    if (!epoch || action >= static_cast<int>(CompanionAction::MapCenter) ||
+    const u64 camera_session = [&]() -> u64 {
+        if (!IsCameraPress(command)) return 0;
+        const std::lock_guard lock(viewfinder_mutex);
+        return camera_commands.Current();
+    }();
+    if (!epoch || (IsCameraPress(command) && !camera_session) ||
+        action >= static_cast<int>(CompanionAction::MapCenter) ||
         (map_action && !Gr2Port::PlayerControl::NativeMapOpen()) || (camera_command && !camera) ||
         (IsStyle(command) && camera) || companion_busy.exchange(true)) {
         return JNI_FALSE;
     }
     auto request = std::make_unique<QueuedCompanionPress>(
-        QueuedCompanionPress{command, epoch, needs_controls, camera});
+        QueuedCompanionPress{command, epoch, needs_controls, camera, camera_session});
     if (!SDL_RunOnMainThread(StartCompanionPress, request.get(), false)) {
         companion_busy.store(false);
         return JNI_FALSE;
@@ -592,7 +613,7 @@ Java_org_gr2port_android_CompanionPresentation_nativeGamePictureEpoch(JNIEnv*, j
 extern "C" JNIEXPORT jlong JNICALL
 Java_org_gr2port_android_CompanionPresentation_nativeRequestScreenshot(JNIEnv*, jclass) {
     const std::lock_guard lock(viewfinder_mutex);
-    return viewfinder_active
+    return camera_commands.Active()
         ? static_cast<jlong>(Gr2Port::Screenshot::RequestCompanionSave(CurrentPictureEpoch())) : 0;
 }
 
@@ -612,7 +633,7 @@ extern "C" JNIEXPORT void JNICALL
 Java_org_gr2port_android_CompanionPresentation_nativeSetViewfinderCommandsActive(
     JNIEnv*, jclass, jboolean active) {
     const std::lock_guard lock(viewfinder_mutex);
-    viewfinder_active = active;
+    camera_commands.SetActive(active);
     if (!active) viewfinder_request = {};
 }
 
@@ -624,7 +645,7 @@ Java_org_gr2port_android_CompanionPresentation_nativeRequestViewfinder(
     u64 id;
     {
         const std::lock_guard lock(viewfinder_mutex);
-        if (!viewfinder_active || viewfinder_request.id != 0) return 0;
+        if (!camera_commands.Active() || viewfinder_request.id != 0) return 0;
         id = ++next_viewfinder_request;
         viewfinder_request = {id, started, bool(hide), ViewfinderPending};
     }
