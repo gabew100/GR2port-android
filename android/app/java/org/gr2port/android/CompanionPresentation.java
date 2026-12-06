@@ -153,6 +153,10 @@ final class CompanionPresentation extends Presentation {
     private LinearLayout root, mapPanel, body, liveJournal;
     private ScrollView scroll;
     private LinearLayout brand;
+    private LinearLayout mapInfoStrip;
+    private Button mapLayoutToggle;
+    // Presentation-only, shared by visits to Map but never applied to the game's HUD or other tabs.
+    private boolean cleanMap;
     private TextView areaStatus, mapRegion, mapContext, mapMission, mapObjective, mapFollow, nativeMapStatus;
     private TextView waypointConfirmation, journalStatus, gemsValue, missionObjectiveText;
     private HeaderGauge healthGauge, gravityGauge, specialGauge;
@@ -308,6 +312,7 @@ final class CompanionPresentation extends Presentation {
         }
         root = new LinearLayout(getContext()) {
             private int lastSafeWidth = -1, lastSafeHeight = -1;
+            private boolean lastMap, lastCleanMap, hideGaugesForSpace;
 
             @Override protected void onMeasure(int widthSpec, int heightSpec) {
                 int width = MeasureSpec.getSize(widthSpec) - getPaddingLeft() - getPaddingRight();
@@ -315,20 +320,25 @@ final class CompanionPresentation extends Presentation {
                 boolean boundedMap = tab == MAP_TAB && brand != null && zoomInButton != null &&
                         MeasureSpec.getMode(widthSpec) == MeasureSpec.EXACTLY &&
                         MeasureSpec.getMode(heightSpec) == MeasureSpec.EXACTLY;
-                if (boundedMap && (width != lastSafeWidth || height != lastSafeHeight)) {
+                boolean newViewport = !lastMap || width != lastSafeWidth || height != lastSafeHeight;
+                if (boundedMap && newViewport) {
                     // A transient bar can disappear. Try the gauges again when the usable area changes.
                     float density = getResources().getDisplayMetrics().density;
                     float scale = Math.max(1f, getResources().getConfiguration().fontScale);
-                    boolean wrapsGauges = scale >= 1.3f && width / density / scale < 270 &&
+                    hideGaugesForSpace = scale >= 1.3f && width / density / scale < 270 &&
                             height / density / scale < 330;
-                    brand.setVisibility(wrapsGauges ? View.GONE : View.VISIBLE);
                 }
+                if (boundedMap && (newViewport || cleanMap != lastCleanMap))
+                    brand.setVisibility(cleanMap || hideGaugesForSpace ? View.GONE : View.VISIBLE);
+                lastMap = boundedMap;
+                lastCleanMap = cleanMap;
                 lastSafeWidth = width;
                 lastSafeHeight = height;
                 super.onMeasure(widthSpec, heightSpec);
                 if (boundedMap && brand.getVisibility() == View.VISIBLE &&
                         zoomInButton.getMeasuredHeight() < dp(48)) {
                     // Keep the map actions usable before spending the remaining height on gauges.
+                    hideGaugesForSpace = true;
                     brand.setVisibility(View.GONE);
                     super.onMeasure(widthSpec, heightSpec);
                 }
@@ -673,6 +683,7 @@ final class CompanionPresentation extends Presentation {
         LinearLayout titles = column();
         areaStatus = heading("Map", 27);
         areaStatus.setMaxLines(2);
+        areaStatus.setEllipsize(TextUtils.TruncateAt.END);
         titles.addView(areaStatus);
         mapRegion = label("", 12, MUTED);
         titles.addView(mapRegion);
@@ -682,6 +693,11 @@ final class CompanionPresentation extends Presentation {
                 () -> mapAction(state(STATE_MAP_MENU) ? MAP_BACK : MAP_MENU));
         header.addView(worldMapButton, spacedButton());
         header.addView(quickMenuButton, spacedButton());
+        // Unlike a floating chip this never covers a waypoint, the Markers control, or map gestures.
+        mapLayoutToggle = button("", this::toggleCleanMap);
+        mapLayoutToggle.setSingleLine();
+        updateMapLayoutToggle();
+        header.addView(mapLayoutToggle, spacedButton());
         mapPanel.addView(header);
         rule(mapPanel);
 
@@ -769,6 +785,26 @@ final class CompanionPresentation extends Presentation {
         strip.addView(missionRow, new LinearLayout.LayoutParams(-1, -2));
         strip.addView(mapObjective, new LinearLayout.LayoutParams(-1, -2));
         mapPanel.addView(strip);
+        mapInfoStrip = strip;
+    }
+
+    private void toggleCleanMap() {
+        if (tab != MAP_TAB) return;
+        cleanMap = !cleanMap;
+        // A finger held across the resize must not select a different pixel on release.
+        nativeMapView.cancelGesture();
+        mapInfoStrip.setVisibility(cleanMap ? View.GONE : View.VISIBLE);
+        updateMapLayoutToggle();
+        root.requestLayout(); // Re-evaluate safe-area gauge visibility even if the screen hasn't resized.
+    }
+
+    private void updateMapLayoutToggle() {
+        boolean small = compact();
+        setText(mapLayoutToggle, cleanMap ? (small ? "Restore" : "Restore info") :
+                (small ? "Focus" : "Clean map"));
+        mapLayoutToggle.setContentDescription(cleanMap ? "Restore map information" :
+                "Clean map: hide mission information and gauges");
+        mapLayoutToggle.setSelected(cleanMap);
     }
 
     // Stay bottom-end on a normal display. In a shallow viewport that corner can intersect
@@ -1534,7 +1570,7 @@ final class CompanionPresentation extends Presentation {
         mapPanel.setVisibility(tab == MAP_TAB ? View.VISIBLE : View.GONE);
         // Keep gauges on the other pages when their two-row layout would crowd out the map.
         boolean hideMapGauges = compactVerticalText() && availableWidth() < 270;
-        brand.setVisibility(tab == MAP_TAB && hideMapGauges ? View.GONE : View.VISIBLE);
+        brand.setVisibility(tab == MAP_TAB && (cleanMap || hideMapGauges) ? View.GONE : View.VISIBLE);
         scroll.setVisibility(tab == MAP_TAB ? View.GONE : View.VISIBLE);
         scroll.scrollTo(0, 0);
         body.removeAllViews();
