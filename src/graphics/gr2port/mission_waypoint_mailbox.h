@@ -25,9 +25,16 @@ public:
         Time expires;
     };
 
+    explicit MissionWaypointMailbox(bool foreground = true) : foreground(foreground) {}
+
+    void SetHostForeground(bool active) {
+        foreground = active;
+        if (!active) Stop();
+    }
+
     Id Submit(std::string mission, bool clear, Time now) {
         Expire(now);
-        if (request) return 0; // Never evict a claimed setter, even after its old deadline.
+        if (!foreground || request) return 0; // Never evict a claimed setter.
         if (++last_id == 0) ++last_id;
         request = Request{last_id, std::move(mission), clear, now + std::chrono::seconds(3)};
         return last_id;
@@ -78,6 +85,7 @@ private:
         claimed = false;
     }
 
+    bool foreground;
     Id last_id = 0;
     std::optional<Request> request;
     bool claimed = false;

@@ -159,7 +159,7 @@ u64 last_map_tap = 0;
 int map_tap_result = -1;
 std::mutex mission_waypoint_mutex;
 using MissionMailbox = Detail::MissionWaypointMailbox<Clock, MissionWaypointReply>;
-MissionMailbox mission_waypoints;
+MissionMailbox mission_waypoints{false};
 struct DistrictView {
     std::optional<MapPoint> pan;
     float zoom;
@@ -2039,8 +2039,10 @@ void SetCompanionTitleActive(bool active) {
 }
 
 void SetCompanionHostForeground(bool active) {
-    std::lock_guard lock(readiness_mutex);
+    std::scoped_lock lock(readiness_mutex, mission_waypoint_mutex);
     control_readiness.SetHost(active);
+    // Serialize pause with command submission and claim, not with guest resolution.
+    mission_waypoints.SetHostForeground(active);
 }
 
 u64 CompanionInputEpoch(bool needs_controls) {

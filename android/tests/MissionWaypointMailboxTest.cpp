@@ -59,6 +59,28 @@ void StoppedWhileResolving(bool clear) {
     assert(box.Pending(start + 1s)->id == replacement);
 }
 
+void PausedHostCannotIssueOrReviveAWaypoint() {
+    Box box{false};
+    assert(box.Submit("ep05", false, start) == 0);
+    box.SetHostForeground(true);
+    const auto old = box.Submit("ep05", false, start);
+    const auto resolving = box.Pending(start);
+    assert(old && resolving && resolving->id == old);
+    box.SetHostForeground(false);
+    assert(!box.Pending(start));
+    assert(box.Submit("sm01", true, start) == 0);
+    box.SetHostForeground(true);
+    const auto fresh = box.Submit("sm01", true, start);
+    assert(fresh && fresh != old && !box.Claim(resolving->id, start));
+    assert(box.Result(old, start).status == -1);
+    assert(box.Claim(fresh, start));
+    box.SetHostForeground(false);
+    assert(box.Result(fresh, start).status == 0); // Do not invent failure after commit.
+    box.Finish(fresh, {.status = 1, .revision = 7, .selected = ""});
+    assert(box.Result(fresh, start).revision == 7);
+    assert(box.Submit("ep06", false, start) == 0);
+}
+
 void DeadlinesAreCheckedAtClaimAndDuringPolling() {
     Box box;
     auto id = box.Submit("ep01", false, start);
@@ -126,6 +148,7 @@ int main() {
 
     StoppedWhileResolving(false);
     StoppedWhileResolving(true);
+    PausedHostCannotIssueOrReviveAWaypoint();
     DeadlinesAreCheckedAtClaimAndDuringPolling();
     ClaimedSetterKeepsItsActualOutcome(false);
     ClaimedSetterKeepsItsActualOutcome(true);
