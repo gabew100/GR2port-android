@@ -20,6 +20,21 @@ import java.util.regex.Pattern;
 final class PublicGameLog {
     private static final int MAX_LINE_CHARS = 8192;
     private static final int MAX_EVENTS = 96;
+    private static final int MAX_CRASH_FRAMES = 8;
+    private static final String NUMBER = "([0-9]{1,12})";
+    private static final Pattern LOSS_CAUSE = Pattern.compile(
+            "^GR2port: (the wait for an earlier frame|the frame's submit|"
+                    + "the swapchain's next image|the present) reported it, "
+                    + NUMBER + " ms after frame " + NUMBER + " went to the GPU; the frame recorded last is "
+                    + NUMBER + "$");
+    private static final Pattern LOSS_FRAME = Pattern.compile(
+            "^GR2port: frame " + NUMBER + " drew game frame " + NUMBER
+                    + ": (the world|the screen alone), " + NUMBER + " draws, " + NUMBER + " casters, "
+                    + NUMBER + " indices, " + NUMBER + " passes$");
+    private static final Pattern LOSS_MEMORY = Pattern.compile(
+            "^GR2port: GPU memory at the last frame: " + NUMBER + " MB in use of a budget of "
+                    + NUMBER + " MB, " + NUMBER + " MB of it the renderer's; " + NUMBER
+                    + " buffers live, " + NUMBER + " freed so far$");
     private static final Pattern VULKAN_LINE = Pattern.compile(
             "^\\[Render\\.Vulkan\\] <(?:Trace|Debug|Info|Warning|Error|Critical)> "
                     + "\\([^\\r\\n]{0,96}\\) ([a-z_]+\\.cpp):[0-9]{1,6} [a-zA-Z0-9_]+: (.*)$");
@@ -65,9 +80,42 @@ final class PublicGameLog {
         return Pattern.compile("[{,]\"(" + key + ")\":(" + values + ")(?=[,}])");
     }
 
+    // These messages originate in device_lost.cpp. Match the entire native format:
+    // unknown operations, pointer fields, arbitrary driver strings and raw dumps stay out.
+    private static void addDeviceLossDetail(String message, Map<String, String> details,
+                                            ArrayDeque<String> frames) {
+        Matcher cause = LOSS_CAUSE.matcher(message);
+        if (cause.matches()) {
+            details.put("Reported by", cause.group(1));
+            details.put("Time since last GPU submission", cause.group(2) + " ms");
+            details.put("Last submitted renderer frame", cause.group(3));
+            details.put("Last recorded renderer frame", cause.group(4));
+            return;
+        }
+        Matcher frame = LOSS_FRAME.matcher(message);
+        if (frame.matches()) {
+            if (frames.size() == MAX_CRASH_FRAMES) frames.removeFirst();
+            frames.addLast("Frame " + frame.group(1) + " (game frame " + frame.group(2) + ", "
+                    + ("the world".equals(frame.group(3)) ? "world" : "screen only") + "): "
+                    + frame.group(4) + " draws, " + frame.group(5) + " casters, "
+                    + frame.group(6) + " indices, " + frame.group(7) + " passes");
+            return;
+        }
+        Matcher memory = LOSS_MEMORY.matcher(message);
+        if (memory.matches()) {
+            details.put("GPU memory", memory.group(1) + " / " + memory.group(2) + " MiB ("
+                    + memory.group(3) + " MiB renderer)");
+            details.put("GPU buffers", memory.group(4) + " live, " + memory.group(5) + " freed");
+        } else if ("GR2port: no checkpoints on this GPU".equals(message)) {
+            details.put("GPU checkpoints", "unavailable");
+        }
+    }
+
     static void write(Path source, Writer output) throws IOException {
         Map<String, String> details = new LinkedHashMap<>();
         ArrayDeque<String> events = new ArrayDeque<>();
+        Map<String, String> lossDetails = new LinkedHashMap<>();
+        ArrayDeque<String> crashFrames = new ArrayDeque<>();
         boolean deviceLost = false;
         boolean clipped = false;
         // Crash logs can end in the middle of a UTF-8 code point. Replacement characters never
@@ -81,9 +129,15 @@ final class PublicGameLog {
                 String file = record.group(1);
                 String message = record.group(2);
                 String event = null;
-                if ("device_lost.cpp".equals(file) && "GR2port: the device is lost".equals(message)) {
-                    deviceLost = true;
-                    event = "Vulkan device lost";
+                if ("device_lost.cpp".equals(file)) {
+                    if ("GR2port: the device is lost".equals(message)) {
+                        deviceLost = true;
+                        lossDetails.clear();
+                        crashFrames.clear();
+                        event = "Vulkan device lost";
+                    } else if (deviceLost) {
+                        addDeviceLossDetail(message, lossDetails, crashFrames);
+                    }
                 } else if ("device.cpp".equals(file)) {
                     // This startup record is present even when GPU Crash Catcher is disabled.
                     Matcher renderer = RENDERER_GPU.matcher(message);
@@ -133,7 +187,13 @@ final class PublicGameLog {
         for (Map.Entry<String, String> detail : details.entrySet()) {
             output.write(detail.getKey() + ": " + detail.getValue() + "\n");
         }
-        if (deviceLost) output.write("Vulkan device loss recorded: yes\n");
+        if (deviceLost) {
+            output.write("Vulkan device loss recorded: yes\n");
+            for (Map.Entry<String, String> detail : lossDetails.entrySet()) {
+                output.write(detail.getKey() + ": " + detail.getValue() + "\n");
+            }
+            for (String frame : crashFrames) output.write(frame + "\n");
+        }
         if (clipped) output.write("Only the most recent " + MAX_EVENTS + " recognized events are shown.\n");
         for (String event : events) output.write(event + "\n");
         if (details.isEmpty() && events.isEmpty()) {

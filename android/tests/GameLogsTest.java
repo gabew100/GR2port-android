@@ -40,7 +40,27 @@ public final class GameLogsTest {
                 + catcher + "GR2port catcher: deviceUUID: abcdef-private-id, raw: 0x00112233\n"
                 + catcher + "GR2port catcher: settings {\"upscaler\":\"not a public value secret\","
                 + "\"shadow_quality\":\"max\\\"private\",\"gpu_crash_catcher\":\"secret\"}\n"
-                + failure;
+                + failure
+                + "[Render.Vulkan] <Error> (private-thread) device_lost.cpp:765 Check: "
+                + "GR2port: the wait for an earlier frame reported it, 182 ms after frame 2011 "
+                + "went to the GPU; the frame recorded last is 2012\n"
+                + "[Render.Vulkan] <Error> (private-thread) device_lost.cpp:354 ReportFrames: "
+                + "GR2port: frame 2011 drew game frame 2537: the world, 1600 draws, 127 casters, 5470665 indices, 31 passes\n"
+                + "[Render.Vulkan] <Error> (private-thread) device_lost.cpp:432 ReportMemory: "
+                + "GR2port: GPU memory at the last frame: 1585 MB in use of a budget of 4096 MB, "
+                + "1585 MB of it the renderer's; 1515 buffers live, 7815 freed so far\n"
+                + "[Render.Vulkan] <Error> (private-thread) device_lost.cpp:446 ReportCheckpoints: "
+                + "GR2port: no checkpoints on this GPU\n"
+                + "[Render.Vulkan] <Error> (private-thread) device_lost.cpp:765 Check: "
+                + "GR2port: user@example.invalid reported it, 777 ms after frame 1 "
+                + "went to the GPU; the frame recorded last is 1\n"
+                + "[Render.Vulkan] <Error> (private-thread) device_lost.cpp:354 ReportFrames: "
+                + "GR2port: frame 77 drew game frame 1: the screen alone, 1 draws, 1 casters, 1 indices, 1 passes /private/path\n"
+                + "[Render.Vulkan] <Error> (private-thread) device_lost.cpp:432 ReportMemory: "
+                + "GR2port: GPU memory at the last frame: 900 MB in use of a budget of 900 MB, "
+                + "900 MB of it the renderer's; 0 buffers live, 0 freed so far TOKEN=secret\n"
+                + "[Render.Vulkan] <Error> (private-thread) device_lost.cpp:526 ReportFault: "
+                + "GR2port: fault address 0xdeadbeef; private buffer name\n";
         Files.writeString(latest, source);
         GameLogs.keepPrevious(root);
         check(Files.readString(latest).equals(source), "startup still has the original device-loss marker");
@@ -55,12 +75,17 @@ public final class GameLogsTest {
                 "Driver version: 0x1234", "Driver: ArmProprietary", "upscaler: gsr2",
                 "shadow_quality: medium", "frame_generation: true", "GPU frame stalled: 460 ms",
                 "Render thread blocked (the present): 1200 ms", "No new game frame: 2040 ms",
-                "Vulkan device loss recorded: yes", "GR2port: no Vulkan loader"}) {
+                "Vulkan device loss recorded: yes", "GR2port: no Vulkan loader",
+                "Reported by: the wait for an earlier frame", "Time since last GPU submission: 182 ms",
+                "Last submitted renderer frame: 2011", "Last recorded renderer frame: 2012",
+                "Frame 2011 (game frame 2537, world): 1600 draws, 127 casters, 5470665 indices, 31 passes",
+                "GPU memory: 1585 / 4096 MiB (1585 MiB renderer)", "GPU buffers: 1515 live, 7815 freed",
+                "GPU checkpoints: unavailable"}) {
             check(report.contains(expected), "missing permitted diagnostic: " + expected);
         }
         for (String secret : new String[] {"private-", "private.zip", "private/path", "@",
                 "0xa867", "0xdeadbeef", "0x00112233", "TOKEN=", "secret", "frame 88",
-                "no GPU has what the renderer needs"}) {
+                "no GPU has what the renderer needs", "777 ms", "Frame 77", "900 / 900", "fault address"}) {
             check(!report.contains(secret), "unexpected material in public report: " + secret);
         }
 
