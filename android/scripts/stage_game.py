@@ -10,14 +10,15 @@ import tarfile
 
 
 PACKAGE = "org.gr2port.android"
-DEVICE_FILES = f"/sdcard/Android/data/{PACKAGE}/files"
-DEVICE_DATA = f"{DEVICE_FILES}/game"
+QA_PACKAGE = "org.gr2port.android.companionqa"
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description="Stage an extracted PS4 dump for the debug APK")
     parser.add_argument("--adb", default="adb")
     parser.add_argument("--serial", required=True)
+    parser.add_argument("--companion-qa", action="store_true",
+                        help="Stage only to the isolated debuggable Companion QA app")
     parser.add_argument("--adb-shell", action="store_true",
                         help="Use ADB shell when run-as cannot access app external storage")
     parser.add_argument("--resume", action="store_true",
@@ -25,7 +26,9 @@ def main():
     parser.add_argument("--title-id", required=True)
     parser.add_argument("--base", required=True, type=Path)
     parser.add_argument("--update", required=True, type=Path)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if args.companion_qa and (args.adb_shell or not args.serial.strip()):
+        parser.error("Companion QA requires an explicit serial and QA-only run-as access")
     if not re.fullmatch(r"CUSA[0-9]{5}", args.title_id):
         parser.error("--title-id must be CUSA followed by five digits")
     for path in (args.base, args.update):
@@ -33,8 +36,28 @@ def main():
             parser.error(f"Missing extracted sce_sys/param.sfo in {path}")
 
     adb = [args.adb, "-s", args.serial]
-    identity = [] if args.adb_shell else ["run-as", PACKAGE]
+    package = QA_PACKAGE if args.companion_qa else PACKAGE
+    device_files = f"/sdcard/Android/data/{package}/files"
+    device_data = f"{device_files}/game"
+    identity = [] if args.adb_shell else ["run-as", package]
     shell = [*adb, "shell", "-T", *identity]
+
+    if args.companion_qa:
+        # A working run-as is itself an installed/debuggable-package check. Refuse
+        # the transfer rather than retrying as shell or touching another package.
+        private_root = subprocess.check_output([*shell, "pwd"], text=True).strip()
+        if not re.fullmatch(r"/data/(?:user/[0-9]+|data)/" + re.escape(QA_PACKAGE), private_root):
+            raise RuntimeError("Could not verify the private Companion QA app sandbox")
+        storage = subprocess.check_output([*shell, "readlink", "-f", "/sdcard"], text=True).strip()
+        if not re.fullmatch(r"/(?:storage/emulated/[0-9]+|mnt/user/[0-9]+/primary)", storage):
+            raise RuntimeError("Unrecognized QA external storage root")
+        # Require the directory the QA launcher creates. In particular do not
+        # follow an unexpected redirected game root, or create it as another UID.
+        verified_data = subprocess.check_output([*shell, "readlink", "-f", device_data],
+                                                text=True).strip()
+        if verified_data != storage + device_data.removeprefix("/sdcard"):
+            raise RuntimeError("Unverified Companion QA game destination")
+        subprocess.run([*shell, "test", "-d", device_data], check=True)
 
     def regular_entry(entry):
         if not (entry.isfile() or entry.isdir()):
@@ -61,7 +84,10 @@ def main():
             raise RuntimeError(f"Could not verify promoted destination: {target}")
 
     def stage(source, folder):
-        target = f"{DEVICE_DATA}/{folder}"
+        target = f"{device_data}/{folder}"
+        if args.companion_qa and subprocess.run([*shell, "test", "-L", target],
+                                                check=False).returncode == 0:
+            raise RuntimeError("Refusing linked QA destination")
         expected = {item.relative_to(source).as_posix(): item.stat().st_size
                     for item in source.rglob("*") if item.is_file()}
         have_target = subprocess.run([*shell, "test", "-e", target], check=False)
@@ -72,10 +98,10 @@ def main():
             raise RuntimeError(f"Destination already exists: {target}")
         if args.resume:
             candidates = subprocess.check_output([
-                *shell, "find", DEVICE_FILES, "-maxdepth", "1", "-type", "d",
+                *shell, "find", device_files, "-maxdepth", "1", "-type", "d",
                 "-name", f"'.staging-{folder}-??????'"], text=True).splitlines()
             for work in sorted(candidates):
-                if not re.fullmatch(re.escape(f"{DEVICE_FILES}/.staging-{folder}-") +
+                if not re.fullmatch(re.escape(f"{device_files}/.staging-{folder}-") +
                                     r"[A-Za-z0-9]{6}", work):
                     continue
                 if device_sizes(work) == expected:
@@ -84,7 +110,10 @@ def main():
                     return
                 print(f"Incomplete staging copy left in {work}", flush=True)
         work = subprocess.check_output([*shell, "mktemp", "-d",
-                                        f"{DEVICE_FILES}/.staging-{folder}-XXXXXX"], text=True).strip()
+                                        f"{device_files}/.staging-{folder}-XXXXXX"], text=True).strip()
+        if args.companion_qa and not re.fullmatch(
+                re.escape(f"{device_files}/.staging-{folder}-") + r"[A-Za-z0-9]{6}", work):
+            raise RuntimeError("Unverified QA staging directory")
         print(f"Copying {folder} to the device", flush=True)
         if args.adb_shell:
             # The sync service reports completion after the device writes the files.
