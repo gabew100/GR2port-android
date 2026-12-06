@@ -911,7 +911,7 @@ public class CompanionIterationTest {
         view.setActivityForeground(true);
         view.onStart();
         String live = "1{\"CurrentMissionName\":\"ep04\",\"ReadyMissionName\":\"sm01\","
-                + "\"missionObjective\":\"Find the next marker\"}";
+                + "\"availableMissions\":[\"sm01\"],\"missionObjective\":\"Find the next marker\"}";
         page(1);
         set("gameState", 0);
         journal(live);
@@ -1139,6 +1139,23 @@ public class CompanionIterationTest {
         assertEquals(0L, get("missionWaypointRequest"));
         assertEquals("Clear waypoint Side mission 01", track.getContentDescription());
         assertTrue(track.isEnabled());
+    }
+
+    @Test public void aPartialMissionSectionCannotAuthorizeAnUnverifiedWaypoint() throws Exception {
+        set("gameState", 0);
+        page(1);
+        String reported = "1{\"CurrentMissionName\":\"ep04\",\"ReadyMissionName\":\"sm01\"";
+        journal(reported + "}");
+        View body = (View) get("body");
+        View setButton = labeled(body, "Set waypoint Side mission 01");
+        assertNotNull(setButton);
+        assertFalse(setButton.isEnabled());
+        journal(reported + ",\"availableMissions\":[\"sm01\"]}");
+        assertTrue(labeled(body, "Set waypoint Side mission 01").isEnabled());
+        journal(reported + ",\"availableMissions\":[\"sm01\"],\"selectedMission\":\"sm01\"}");
+        assertTrue(labeled(body, "Clear waypoint Side mission 01").isEnabled());
+        journal(reported + ",\"selectedMission\":\"sm01\"}");
+        assertTrue(labeled(body, "Clear waypoint Side mission 01").isEnabled());
     }
 
     @Test public void titleBoundaryRetiresRecordedGearAndRejectsOldJournalCallbacks() throws Exception {

@@ -18,6 +18,7 @@
 #include <vector>
 #include <nlohmann/json.hpp>
 #include "core/memory.h"
+#include "graphics/gr2port/companion_available_missions.h"
 #include "graphics/gr2port/companion_control_readiness.h"
 #include "graphics/gr2port/companion_journal_scope.h"
 #include "graphics/gr2port/companion_map_transition.h"
@@ -1240,32 +1241,30 @@ const auto& MissionKeys() {
     return keys;
 }
 
-std::vector<std::string> AvailableMissions(VAddr states, VAddr locks, VAddr finished,
-                                           int cleared_episodes) {
-    std::vector<std::string> available;
-    const auto& keys = MissionKeys();
-    const bool complete = VisitDatabase(states, [&](u32 key, VAddr value) {
-        const auto found = keys.find(key);
-        float state = 0;
-        // Opening a mission waypoint in the game menu changes its state from 1 to 2.
-        if (found == keys.end() || !HasTag(value, 1) || !ReadGuest(value + 0x24, state) ||
-            (state != 1.0f && state != 2.0f)) return true;
-        const auto& id = found->second;
-        const auto done = DatabaseNumber(finished, id);
-        if ((done && *done != 0) || (state == 2.0f && !done)) return true;
-        if (id.starts_with("ep")) {
-            const int episode = (id[id.size() - 2] - '0') * 10 + id.back() - '0';
-            if (episode < cleared_episodes) return true;
+std::optional<std::vector<std::string>> AvailableMissions(VAddr states, VAddr locks,
+                                                          VAddr finished,
+                                                          std::optional<int> cleared_episodes) {
+    // DatabaseValue returns zero both for a missing key and a failed tree lookup. Only
+    // a complete VisitDatabase walk proves that a sparse auxiliary flag has no entry.
+    const auto visit = [&](Detail::MissionTable table, const auto& visitor) {
+        switch (table) {
+        case Detail::MissionTable::States: return VisitDatabase(states, visitor, 256);
+        case Detail::MissionTable::Finished: return VisitDatabase(finished, visitor, 1024);
+        case Detail::MissionTable::Locks: return VisitDatabase(locks, visitor, 1024);
         }
-        const VAddr lock = DatabaseValue(locks, id);
-        u8 locked = 0;
-        if (HasTag(lock, 4) && ReadGuest(lock + 0x21, locked) && locked == 1) return true;
-        available.push_back(id);
-        return true;
-    }, 256);
-    if (!complete) return {};
-    std::ranges::sort(available);
-    return available;
+        return false;
+    };
+    const auto number = [](VAddr value) -> std::optional<float> {
+        float n = 0;
+        if (!HasTag(value, 1) || !ReadGuest(value + 0x24, n)) return std::nullopt;
+        return n;
+    };
+    const auto boolean = [](VAddr value) -> std::optional<bool> {
+        u8 flag = 0;
+        if (!HasTag(value, 4) || !ReadGuest(value + 0x21, flag) || flag > 1) return std::nullopt;
+        return flag == 1;
+    };
+    return Detail::CollectAvailableMissions(MissionKeys(), visit, number, boolean, cleared_episodes);
 }
 
 std::string SampleMissionObjective(Core::MemoryManager* memory) {
@@ -1320,10 +1319,12 @@ std::string SampleJournal(std::string objective) {
     }
     const VAddr mission_menu = DatabaseValue(saved, "Menu");
     const VAddr mission_states = DatabaseValue(mission_menu, "EventStateFlags");
-    if (HasTag(mission_states, 0)) {
-        result["availableMissions"] = AvailableMissions(
+    const auto clear_count = result.find("ClearEpisodeNum");
+    if (auto available = AvailableMissions(
             mission_states, DatabaseValue(mission_menu, "EventLockFlags"),
-            DatabaseValue(saved, "EventFinishedFlags"), result.value("ClearEpisodeNum", 0));
+            DatabaseValue(saved, "EventFinishedFlags"),
+            clear_count != result.end() ? std::optional{clear_count->get<int>()} : std::nullopt)) {
+        result["availableMissions"] = std::move(*available);
     }
     VAddr hud = 0;
     if (const VAddr state = ReadHudState(); state && ReadGlobal(HudMap, hud) && hud) {

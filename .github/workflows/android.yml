@@ -107,6 +107,9 @@ jobs:
           g++ -std=c++20 -pthread -Wall -Wextra -Isrc android/tests/CompanionJournalScopeTest.cpp \
             -o "$RUNNER_TEMP/companion-journal-scope-test"
           "$RUNNER_TEMP/companion-journal-scope-test"
+          g++ -std=c++20 -Wall -Wextra -Isrc android/tests/CompanionAvailableMissionsTest.cpp \
+            -o "$RUNNER_TEMP/companion-available-missions-test"
+          "$RUNNER_TEMP/companion-available-missions-test"
           g++ -std=c++20 -Wall -Wextra -Isrc android/tests/CompanionPinchAnchorTest.cpp \
             -o "$RUNNER_TEMP/companion-pinch-anchor-test"
           "$RUNNER_TEMP/companion-pinch-anchor-test"

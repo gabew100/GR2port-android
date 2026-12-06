@@ -1768,6 +1768,15 @@ final class CompanionPresentation extends Presentation {
         return ready;
     }
 
+    private boolean verifiedReadyMission(String mission) {
+        JSONArray available = journal.optJSONArray("availableMissions");
+        if (available == null) return false; // Missing is not a completed scan.
+        for (int i = 0; i < available.length(); i++) {
+            if (mission.equals(CompanionUiState.canonicalMissionId(available.optString(i)))) return true;
+        }
+        return false;
+    }
+
     private String trackedMissionOutsideReadyList() {
         if (trackedMission.isEmpty()) return "";
         String current = CompanionUiState.journalMissionId(journal.optString("CurrentMissionName"));
@@ -1919,16 +1928,18 @@ final class CompanionPresentation extends Presentation {
             rule(liveJournal);
             appendReadyMission(trackedMission);
         }
+        boolean readyListKnown = journal.optJSONArray("availableMissions") != null;
+        if (!readyListKnown && journal.length() != 0) {
+            append(liveJournal, label("Ready missions unavailable", 15, MUTED), 13);
+        }
         if (ready.isEmpty()) {
-            if (current.isEmpty() && !selectedOutsideList) {
-                boolean reported = journal.has("CurrentMissionName") || journal.has("ReadyMissionName") ||
-                        journal.has("availableMissions");
-                append(liveJournal, label(reported ? "No missions in progress or ready to start" :
+            if (current.isEmpty() && !selectedOutsideList && (readyListKnown || journal.length() == 0)) {
+                append(liveJournal, label(readyListKnown ? "No missions in progress or ready to start" :
                         "Waiting for mission data", 16, MUTED), 13);
             }
             return;
         }
-        TextView title = label("Ready to start", 13, GOLD);
+        TextView title = label(readyListKnown ? "Ready to start" : "Reported mission", 13, GOLD);
         title.setTypeface(MEDIUM);
         append(liveJournal, title, 14);
         renderMissionFilters(ready);
@@ -2019,7 +2030,7 @@ final class CompanionPresentation extends Presentation {
         if (!TextUtils.equals(control.button.getContentDescription(), description))
             control.button.setContentDescription(description);
         control.button.setSelected(tracked);
-        control.button.setEnabled(visible && enabled);
+        control.button.setEnabled(visible && enabled && (tracked || verifiedReadyMission(control.id)));
     }
 
     // Acknowledgements and journal samples share a monotonic sequence generated on the guest thread.
@@ -2040,7 +2051,8 @@ final class CompanionPresentation extends Presentation {
     }
 
     private void requestMissionWaypoint(String mission, boolean clear) {
-        if (!canRequestMissionWaypoint() || CompanionUiState.canonicalMissionId(mission).isEmpty()) return;
+        if (!canRequestMissionWaypoint() || CompanionUiState.canonicalMissionId(mission).isEmpty() ||
+                (!clear && !verifiedReadyMission(mission))) return;
         try {
             missionWaypointRequest = nativeRequestMissionWaypoint(mission, clear);
         } catch (UnsatisfiedLinkError unavailable) {
