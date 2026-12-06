@@ -252,14 +252,19 @@ void Record(Memory& memory, vk::CommandBuffer cmd, const Scene::Header& header, 
     u32 target = header.ui.picture;
     const Image* scaled = nullptr;
 #ifdef __ANDROID__
+    const bool game_save_requested = g_requested.load(std::memory_order_relaxed);
+    const bool companion_save_requested = g_capture.HasPending();
+    if (!game_save_requested && !companion_save_requested && !g_preview_queue.HasPending())
+        return;
     const bool picture_available = Ui::TargetExtent(target).width != 0;
     const bool companion_available = map_drawn && header.ui.companion_map != 0 &&
                                      header.ui.companion_map_stamp.page_generation != 0 &&
                                      Ui::TargetExtent(header.ui.companion_map - 1).width != 0;
     const bool stamped_picture = picture_available && CurrentCompanionPicture(picture_source);
-    const auto queued_capture = stamped_picture ? g_capture.Queued(picture_source) : 0;
+    const auto queued_capture = stamped_picture && companion_save_requested
+                                    ? g_capture.Queued(picture_source) : 0;
     auto plan = g_preview_queue.Plan(picture_available, companion_available,
-                                     queued_capture || g_requested.load(std::memory_order_relaxed),
+                                     queued_capture || game_save_requested,
                                      stamped_picture ? picture_source.produced_at_ms : 0);
     if (!plan.save && !plan.preview)
         return;

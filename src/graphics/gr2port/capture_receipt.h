@@ -5,6 +5,7 @@
 
 #include "graphics/gr2port/companion_picture_readiness.h"
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <mutex>
@@ -30,8 +31,12 @@ public:
         phase = Phase::Queued;
         filename.clear();
         deadline = now + std::chrono::seconds(10);
+        pending.store(true, std::memory_order_relaxed);
         return id;
     }
+
+    // Render-side hint only. Queued and Claim still validate the receipt under the lock.
+    bool HasPending() const { return pending.load(std::memory_order_relaxed); }
 
     Id Latest() const {
         const std::lock_guard lock(mutex);
@@ -50,6 +55,7 @@ public:
         Expire(now);
         if (expected != id || !CanClaim(picture)) return false;
         phase = Phase::Readback;
+        pending.store(false, std::memory_order_relaxed);
         return true;
     }
 
@@ -64,7 +70,10 @@ public:
 
     void Fail(Id expected) {
         const std::lock_guard lock(mutex);
-        if (expected && expected == id && phase != Phase::Done) phase = Phase::Done;
+        if (expected && expected == id && phase != Phase::Done) {
+            phase = Phase::Done;
+            pending.store(false, std::memory_order_relaxed);
+        }
     }
 
     void Saved(Id expected, std::string leaf) {
@@ -92,10 +101,13 @@ private:
                picture.produced_at_ms > requested.produced_at_ms;
     }
     void Expire(Clock::time_point now) {
-        if ((phase == Phase::Queued || phase == Phase::Readback) && now >= deadline)
+        if ((phase == Phase::Queued || phase == Phase::Readback) && now >= deadline) {
             phase = Phase::Done;
+            pending.store(false, std::memory_order_relaxed);
+        }
     }
     mutable std::mutex mutex;
+    std::atomic<bool> pending{false};
     Phase phase = Phase::Done;
     Clock::time_point deadline{};
     Id id = 0;

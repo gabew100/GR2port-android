@@ -169,6 +169,22 @@ void PauseMapWaitsForPixelsProducedAfterItsOwnRequest() {
     assert(fresh.preview && fresh.preview->id == pause);
 }
 
+void RenderDemandClearsWithoutRetiringInflightWork() {
+    PreviewQueue<int> queue;
+    assert(!queue.HasPending());
+    assert(!queue.Request(PauseMap));
+    assert(!queue.HasPending());
+    const auto camera = queue.Request(Camera);
+    queue.Request(CompanionMap);
+    queue.Cancel(CompanionMap);
+    assert(queue.HasPending() && queue.HasPending(Camera) && !queue.HasPending(CompanionMap));
+    assert(!queue.Plan(true, true, false, 0).preview && queue.HasPending());
+    const auto plan = queue.Plan(true, false, false, 101);
+    assert(!queue.HasPending() && plan.preview && plan.preview->id == camera);
+    assert(queue.Publish(*plan.preview, 42) && !queue.HasPending());
+    assert(queue.Take(Camera, camera) == 42);
+}
+
 void NoCaptureOwnerStarvesUnderContinuousDemand() {
     PreviewQueue<int> queue;
     std::array<int, 3> delivered{};
@@ -193,7 +209,9 @@ void ExplicitSaveRequiresTheCorrectFrameAndWriter() {
     Receipt save;
     PreviewQueue<int> previews;
     assert(save.Request({0, 100}, now) == 0 && save.Request({3, 0}, now) == 0);
+    assert(!save.HasPending());
     const auto id = save.Request(request, now);
+    assert(save.HasPending());
     assert(id && save.Latest() == id && !save.Poll(id, now));
     assert(save.Request({3, 102}, now) == 0); // Cannot coalesce or retimestamp the first.
     assert(save.Queued({3, 99}, now) == 0);
@@ -207,6 +225,7 @@ void ExplicitSaveRequiresTheCorrectFrameAndWriter() {
     previews.Request(Camera);
     plan = previews.Plan(true, true, save.Queued(picture, now) != 0, 101);
     assert(plan.save && plan.preview->owner == Camera && save.Claim(id, picture, now));
+    assert(!save.HasPending());
     previews.Cancel(Camera);
     assert(save.BeginWrite(id, now) && !save.Poll(id, now));
     assert(!save.Poll(id, now + std::chrono::minutes(1))); // Writing, not falsely "failed".
@@ -223,7 +242,10 @@ void ExplicitSaveRequiresTheCorrectFrameAndWriter() {
     save.Fail(next);
     assert(!save.Poll(retry, late) && save.Queued(picture, late) == retry);
     save.Fail(retry);
-    assert(save.Poll(retry, late) == "");
+    assert(save.Poll(retry, late) == "" && !save.HasPending());
+    const auto expires = save.Request(request, late);
+    assert(expires && save.HasPending());
+    assert(save.Poll(expires, late + std::chrono::seconds(10)) == "" && !save.HasPending());
 }
 
 void ScreenshotFileReopensAndFailedOutputIsNotPublished() {
@@ -260,8 +282,9 @@ int main() {
     MapResizeRetainsItsOwnTicketSize();
     GeneralPicturePreviewsRequireAStampedWrite();
     PauseMapWaitsForPixelsProducedAfterItsOwnRequest();
+    RenderDemandClearsWithoutRetiringInflightWork();
     NoCaptureOwnerStarvesUnderContinuousDemand();
     ExplicitSaveRequiresTheCorrectFrameAndWriter();
     ScreenshotFileReopensAndFailedOutputIsNotPublished();
-    std::puts("11 Companion preview, camera session, trace and screenshot ownership checks passed");
+    std::puts("12 Companion preview, camera session, trace and screenshot ownership checks passed");
 }

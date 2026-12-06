@@ -4,6 +4,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
@@ -49,18 +50,22 @@ public:
                                                                                  : MapPreviewSizeHint{},
                                    .requested_at_ms = requested_at_ms,
                                    .ready = std::nullopt};
+        pending_owners.fetch_or(Bit(owner), std::memory_order_relaxed);
         return id;
     }
 
     void Cancel(PreviewOwner owner) {
         std::lock_guard lock(mutex);
         channels[Index(owner)] = {};
+        pending_owners.fetch_and(~Bit(owner), std::memory_order_relaxed);
     }
 
-    bool HasPending(PreviewOwner owner) {
-        std::lock_guard lock(mutex);
-        return channels[Index(owner)].pending != 0;
+    // Render-side hints only. Plan still checks the actual queue under its lock.
+    bool HasPending(PreviewOwner owner) const {
+        return (pending_owners.load(std::memory_order_relaxed) & Bit(owner)) != 0;
     }
+
+    bool HasPending() const { return pending_owners.load(std::memory_order_relaxed) != 0; }
 
     PreviewCopyPlan Plan(bool picture_available, bool companion_available, bool save_pending,
                          std::uint64_t picture_at_ms) {
@@ -84,6 +89,7 @@ public:
                 (companion ? companion_available && !defer_map : fresh_picture)) {
                 result.preview = PreviewTicket{owner, std::exchange(channel.pending, 0),
                                                channel.map_hint};
+                pending_owners.fetch_and(~Bit(owner), std::memory_order_relaxed);
                 next_owner = (index + 1) % channels.size();
                 break;
             }
@@ -128,11 +134,14 @@ private:
         return static_cast<std::size_t>(owner);
     }
 
+    static constexpr unsigned Bit(PreviewOwner owner) { return 1u << Index(owner); }
+
     bool IsCurrentLocked(PreviewTicket ticket) const {
         return ticket.id && channels[Index(ticket.owner)].latest == ticket.id;
     }
 
     std::mutex mutex;
+    std::atomic<unsigned> pending_owners{0};
     std::array<Channel, Index(PreviewOwner::CompanionMap) + 1> channels{};
     std::uint64_t sequence = 0;
     std::size_t next_owner = 0;
