@@ -87,7 +87,7 @@ An unchecked item may have verified partial work; complete it only when its orig
 | H06 | Partial | Companion-only preflight is separate from APK packaging. Its [hosted retry](https://github.com/gabew100/GR2port-android/actions/runs/47593845384) passed native, Python, real Java 11 compile and Android UI checks after replacing a flaky export test barrier. | The preflight does not build, publish or sign an APK; exact ARM64 packaging and hardware acceptance remain separate. |
 | H06 | Host prerequisite | A QA-only FFmpeg cache helper validates a thin set of headers and six ARM64 libraries with exact input fingerprints. Synthetic checks and a byte-matched round trip of an existing local prefix passed. It is not used by APK or release builds. | Verify a fresh build from the exact pinned sources and a reproduced game link before enabling any CI cache. The manifest detects corruption, not an untrusted producer. |
 
-Latest full local Android verification at `47755e5d2`: 74 pure UI, 88 input ownership and 45 display routing checks, 359 Robolectric Companion checks and
+Latest full local Android verification at `13156c5eb`: 74 pure UI, 88 input ownership and 45 display routing checks, 366 Robolectric Companion checks and
 12 launcher cases passed locally, along with native ownership, preview sizing,
 journal scope and marker snapshot fixtures. Android Java/D8/aapt2 compilation,
 Android ARM64 NDK r30 and affected desktop source checks passed. Full hosted
