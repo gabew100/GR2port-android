@@ -241,6 +241,13 @@ final class CompanionPresentation extends Presentation {
     private boolean compareExpired;
     private long inventoryRenderEpoch;
     private int selectedTalisman, selectedUpgrade;
+    // Optional next-level reminders only. Never sent to the guest or saved in viewState().
+    private static final class UpgradeTarget {
+        final int level, cap;
+        UpgradeTarget(int level, int cap) { this.level = level; this.cap = cap; }
+    }
+    private final UpgradeTarget[] upgradeTargets = new UpgradeTarget[UPGRADE_KEYS.length];
+    private long upgradeRenderEpoch;
     private JSONObject missionText, skillText;
     private Bitmap[] gearArt;
     private boolean missionLoading, skillLoading, artLoading;
@@ -1448,13 +1455,14 @@ final class CompanionPresentation extends Presentation {
         boolean live = sample != null && payload.charAt(0) == '1';
         boolean freshnessChanged = journalLive != live;
         journalLive = live;
+        validateUpgradeTargets(live && gameState >= 0 ? sample : null);
         if (!live && compareFirst != null) clearInventoryComparison(true);
         if (sample == null || data.equals(journalPayload)) {
             if (freshnessChanged) {
                 updateJournalStatus();
                 updateMapMission();
                 updateHeaderGems();
-                if (tab == MISSIONS_TAB || (tab == GEAR_TAB && inventoryOpen && !powerUp))
+                if (tab == MISSIONS_TAB || (tab == GEAR_TAB && (powerUp || inventoryOpen)))
                     renderLiveJournal();
             }
             return;
@@ -1486,7 +1494,7 @@ final class CompanionPresentation extends Presentation {
         boolean gearChanged = (tab == GEAR_TAB || compareFirst != null) &&
                 journalChanged(previous, "Level", "upgrades", "equipped", "talismans");
         if (gearChanged && compareFirst != null) validateInventoryComparison(inventorySnapshot());
-        if (tab == GEAR_TAB && (gearChanged || (freshnessChanged && inventoryOpen && !powerUp)))
+        if (tab == GEAR_TAB && (gearChanged || (freshnessChanged && (powerUp || inventoryOpen))))
             renderLiveJournal();
     }
 
@@ -2222,7 +2230,32 @@ final class CompanionPresentation extends Presentation {
         inventoryPager(false, last);
     }
 
+    private static int upgradeNumber(JSONObject row, String key) {
+        Object raw = row == null ? null : row.opt(key);
+        if (!(raw instanceof Number)) return -1;
+        double n = ((Number) raw).doubleValue();
+        // Same accepted range as native DatabaseNumber; optInt would coerce strings and round.
+        return n >= 0 && n <= 100000000 && Math.floor(n) == n ? (int) n : -1;
+    }
+
+    private void validateUpgradeTargets(JSONObject liveSample) {
+        JSONObject upgrades = liveSample == null ? null : liveSample.optJSONObject("upgrades");
+        for (int i = 0; i < upgradeTargets.length; i++) {
+            UpgradeTarget target = upgradeTargets[i];
+            if (target == null) continue;
+            JSONObject row = upgrades == null ? null : upgrades.optJSONObject(UPGRADE_KEYS[i]);
+            if (upgradeNumber(row, "level") != target.level || upgradeNumber(row, "cap") != target.cap)
+                upgradeTargets[i] = null;
+        }
+    }
+
+    private boolean mayChangeUpgradePlan(long epoch) {
+        return !stopped && tab == GEAR_TAB && powerUp && epoch == upgradeRenderEpoch &&
+                journalLive && gameState >= 0;
+    }
+
     private void renderUpgrades() {
+        final long epoch = ++upgradeRenderEpoch;
         JSONObject upgrades = journal.optJSONObject("upgrades");
         if (upgrades == null) {
             append(liveJournal, label("Waiting for upgrade data", 15, MUTED), 10);
@@ -2233,7 +2266,9 @@ final class CompanionPresentation extends Presentation {
         for (int i = 0; i < UPGRADE_KEYS.length; i++) {
             final int category = i;
             JSONObject upgrade = upgrades.optJSONObject(UPGRADE_KEYS[i]);
-            String level = upgrade != null && upgrade.has("level") ? "Lv. " + number(upgrade, "level") : "Unavailable";
+            int current = upgradeNumber(upgrade, "level");
+            String level = current >= 0 ? "Lv. " + current : "Unavailable";
+            if (upgradeTargets[i] != null) level += " (planned)";
             Button row = gearRow(UPGRADE_NAMES[i], level, art(UPGRADE_ART + i), "", i == selectedUpgrade, () -> {
                 selectedUpgrade = category;
                 renderLiveJournal();
@@ -2243,14 +2278,50 @@ final class CompanionPresentation extends Presentation {
         }
         LinearLayout detail = detailPanel();
         detail.addView(heading(UPGRADE_NAMES[selectedUpgrade], 18));
-        JSONObject selected = upgrades.optJSONObject(UPGRADE_KEYS[selectedUpgrade]);
-        if (selected != null && selected.has("level")) {
-            String level = "Level " + number(selected, "level");
-            if (selected.has("cap")) level += " / " + number(selected, "cap");
-            detail.addView(label(level, 14, GOLD));
-        }
+        final int category = selectedUpgrade;
+        JSONObject selected = upgrades.optJSONObject(UPGRADE_KEYS[category]);
+        final int level = upgradeNumber(selected, "level"), cap = upgradeNumber(selected, "cap");
+        boolean verified = level >= 0 && cap >= level;
+        String progress = verified ? "Level " + level + " / " + cap :
+                level < 0 ? "Level unavailable" : cap < 0 ? "Level " + level + " / cap unavailable" :
+                "Inconsistent level and cap";
+        detail.addView(label(progress, 14, GOLD));
         detail.addView(label(UPGRADE_DETAILS[selectedUpgrade], 14, MUTED));
+        if (verified && level == cap) {
+            append(detail, label("At current cap", 14, MUTED), 6);
+        } else if (verified) {
+            append(detail, label("Cost not available", 14, MUTED), 6);
+            if (journalLive && gameState >= 0) {
+                boolean marked = upgradeTargets[category] != null;
+                append(detail, button(marked ? "Remove from plan" : "Mark next upgrade", () -> {
+                    if (!mayChangeUpgradePlan(epoch)) return;
+                    upgradeTargets[category] = marked ? null : new UpgradeTarget(level, cap);
+                    renderLiveJournal();
+                }), 6);
+            } else {
+                append(detail, label("Connect to live gameplay to plan", 14, MUTED), 6);
+            }
+        }
         append(liveJournal, detailLayout(list, detail), 12);
+        LinearLayout plan = null;
+        for (int i = 0; i < upgradeTargets.length; ++i) {
+            UpgradeTarget target = upgradeTargets[i];
+            if (target == null) continue;
+            if (plan == null) {
+                plan = detailPanel();
+                plan.addView(heading("Planned upgrades", 18));
+                plan.addView(label("For this session only. No gems spent.", 14, MUTED));
+            }
+            append(plan, label(UPGRADE_NAMES[i] + ": Level " + (target.level + 1), 15, GOLD), 4);
+        }
+        if (plan != null) {
+            append(plan, button("Clear plan", () -> {
+                if (!mayChangeUpgradePlan(epoch)) return;
+                validateUpgradeTargets(null);
+                renderLiveJournal();
+            }), 6);
+            append(liveJournal, plan, 10);
+        }
     }
 
     private LinearLayout detailLayout(LinearLayout list, LinearLayout detail) {
