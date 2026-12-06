@@ -91,6 +91,7 @@ final class CompanionPresentation extends Presentation {
     private static final long WAYPOINT_NOTICE_MS = 2000;
     private static final long JOURNAL_INTERVAL_MS = 250;
     private static final long CAMERA_INTERVAL_MS = 1000;
+    private static final long CAMERA_FRAMING_MS = 250; // opt-in ceiling, not a promised frame rate
     private static final String[] SHAPES = {"Circle", "Crescent", "Triangle"};
     private static final String[] SHAPE_SYMBOLS = {"○", "☾", "△"};
     private static final String[] UPGRADE_KEYS = {"Combat", "Dodge", "GravityKick", "Grab", "Slider", "SpecialAtk"};
@@ -178,7 +179,8 @@ final class CompanionPresentation extends Presentation {
     private LinearLayout photoShelf, photoStrip, cameraActions;
     private Button backToLive, reviewLatest;
     private TextView cameraCaption;
-    private Button cameraButton, hideButton, rollButton, captureButton;
+    private Button cameraButton, hideButton, rollButton, captureButton, framingButton;
+    private boolean smootherFraming;
     private final int initialTab;
     private int tab = -1;
     private int gameState = -1;
@@ -537,6 +539,7 @@ final class CompanionPresentation extends Presentation {
                     pollScreenshot();
                     updateCameraPictureEpoch(activityForeground ? nativeGamePictureEpoch() : 0);
                     updateCameraPreview(now);
+                    refreshAfterCameraTransition(previousState);
                     pollViewfinderCommand();
                     if (cameraPictureEpoch != 0) pollCamera(now);
                 }
@@ -1517,6 +1520,8 @@ final class CompanionPresentation extends Presentation {
         }
         if (index != CAMERA_TAB) {
             leavePhotoReviewPage();
+            smootherFraming = false;
+            framingButton = null;
             retireCameraPreviewRequest();
             cameraPictureEpoch = 0;
             cameraFrameTime = 0;
@@ -2651,6 +2656,14 @@ final class CompanionPresentation extends Presentation {
             guideButton.setContentDescription("Preview guides: " + compositionGuide.label + ". Tap to change. Saved photos are unchanged.");
         });
         append(actions, guideButton, 5);
+        framingButton = button("Preview: 1 fps", () -> {
+            if (preview != cameraPreview || !canFrameCamera()) return;
+            smootherFraming = !smootherFraming;
+            // Toggling never bypasses an outstanding capture, slow-source backoff, or timeout.
+            // The new ceiling takes effect at the next successful frame.
+            updateCameraControls();
+        });
+        append(actions, framingButton, 5);
         cameraStatus = label("", 13, GOLD);
         cameraStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         append(actions, cameraStatus, 5);
@@ -2698,6 +2711,27 @@ final class CompanionPresentation extends Presentation {
         captureButton.setEnabled(cameraPictureEpoch != 0 && !state(STATE_BUSY) &&
                 viewfinderRequest == 0 && viewfinderCommandsArmed && screenshotRequest == 0);
         rollButton.setEnabled(ready && camera && activityForeground);
+        framingButton.setVisibility(camera ? View.VISIBLE : View.GONE);
+        framingButton.setEnabled(canFrameCamera());
+        setText(framingButton, smootherFraming ? "Preview: up to 4 fps" : "Preview: 1 fps");
+        framingButton.setContentDescription(smootherFraming
+                ? "Camera preview: up to 4 frames per second. Tap to use 1."
+                : "Camera preview: 1 frame per second. Tap for smoother framing.");
+    }
+
+    private boolean canFrameCamera() {
+        return pollScheduledForHost && !stopped && tab == CAMERA_TAB && reviewedPhoto == null &&
+                cameraPictureEpoch != 0 && state(STATE_CAMERA) && !state(STATE_BUSY) &&
+                viewfinderRequest == 0 && screenshotRequest == 0;
+    }
+
+    private void refreshAfterCameraTransition(int previous) {
+        if (previous < 0 || gameState < 0 || reviewedPhoto != null) return;
+        if (((previous ^ gameState) & (STATE_CAMERA | STATE_VIEWFINDER_HIDDEN)) != 0) {
+            // Discard a result already queued with the old framing before asking for the new one.
+            retireCameraPreviewRequest();
+            nextCameraFrame = 0;
+        }
     }
 
     private void requestScreenshot() {
@@ -2883,7 +2917,6 @@ final class CompanionPresentation extends Presentation {
         }
         gameState |= STATE_BUSY;
         setText(cameraStatus, message);
-        nextCameraFrame = 0;
         updateCameraControls();
     }
 
@@ -2966,6 +2999,7 @@ final class CompanionPresentation extends Presentation {
         viewfinderRequest = 0;
         if (state(STATE_CAMERA) && (result == 1 || result == 2)) {
             setText(cameraStatus, result == 1 ? "Viewfinder hidden" : "Viewfinder shown");
+            retireCameraPreviewRequest();
             nextCameraFrame = 0;
         } else {
             setText(cameraStatus, result == -2 ? "Viewfinder request timed out. Try again." :
@@ -2980,7 +3014,10 @@ final class CompanionPresentation extends Presentation {
         retireCameraPreviewRequest();
         nextCameraFrame = 0;
         cameraFrameTime = 0;
-        if (reviewedPhoto == null && cameraPreview != null) cameraPreview.setImageDrawable(null);
+        if (reviewedPhoto == null && cameraPreview != null) {
+            cameraPreview.setImageDrawable(null);
+            updateCameraPreview(SystemClock.elapsedRealtime());
+        }
         updateCameraControls();
     }
 
@@ -3000,6 +3037,11 @@ final class CompanionPresentation extends Presentation {
             setText(cameraPreviewStatus, cameraPictureEpoch == 0 && gameState < 0
                     ? "Game view unavailable" : "Waiting for game view");
             cameraPreviewStatus.setVisibility(View.VISIBLE);
+            setText(cameraCaption, "Game view");
+        } else {
+            long age = now - cameraFrameTime;
+            setText(cameraCaption, age < 1000 ? "Live preview · <1s old" :
+                    age < 2000 ? "Live preview · 1s old" : "Live preview · 2s old");
         }
     }
 
@@ -3012,7 +3054,10 @@ final class CompanionPresentation extends Presentation {
     }
 
     private void pollCamera(long now) {
-        if (cameraLoading || reviewedPhoto != null) return;
+        if (!pollScheduledForHost || stopped || tab != CAMERA_TAB || reviewedPhoto != null ||
+                cameraPictureEpoch == 0 || state(STATE_BUSY) ||
+                viewfinderRequest != 0 || screenshotRequest != 0) return;
+        if (cameraLoading) return;
         if (cameraRequest != 0 && now - cameraRequestTime >= MAP_TIMEOUT_MS) {
             retireCameraPreviewRequest();
             nextCameraFrame = now + CAMERA_INTERVAL_MS;
@@ -3052,10 +3097,17 @@ final class CompanionPresentation extends Presentation {
             updateCameraPreview(now);
             return;
         }
+        // Never paint an older/duplicate source or reward a slow renderer with more readbacks.
+        boolean advanced = producedAt > cameraFrameTime;
+        boolean fast = smootherFraming && canFrameCamera() && advanced &&
+                now - producedAt < CAMERA_FRAMING_MS &&
+                now - cameraRequestTime < CAMERA_FRAMING_MS;
+        nextCameraFrame = now + (fast ? CAMERA_FRAMING_MS : CAMERA_INTERVAL_MS);
+        if (!advanced) return;
         cameraFrameTime = producedAt;
-        nextCameraFrame = now + CAMERA_INTERVAL_MS;
         cameraPreview.setImageBitmap(result);
         cameraPreviewStatus.setVisibility(View.GONE);
+        updateCameraPreview(now);
     }
 
     private void loadPageAssets(long now) {
