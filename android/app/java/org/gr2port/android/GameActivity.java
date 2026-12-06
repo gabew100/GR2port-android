@@ -45,6 +45,7 @@ public final class GameActivity extends SDLActivity {
     private boolean resumed;
     private final FourFingerTap companionTap = new FourFingerTap();
     private final Handler companionHandler = new Handler(Looper.getMainLooper());
+    private static native void nativeSetCompanionHostForeground(boolean foreground);
     private static native boolean nativeCompanionEnabled();
     private static native boolean nativeToggleCompanion();
     private static native boolean nativeWantsFrameGeneration();
@@ -150,15 +151,22 @@ public final class GameActivity extends SDLActivity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        publishCompanionHostForeground(true);
         if (companion != null) companion.setActivityForeground(true);
         updateTouchControls();
     }
 
     @Override protected void onPause() {
         resumed = false;
+        publishCompanionHostForeground(false);
         if (companion != null) companion.setActivityForeground(false);
         updateTouchControls();
         super.onPause();
+    }
+
+    private void publishCompanionHostForeground(boolean foreground) {
+        // SDL reports a load failure separately; there is no guest to notify in that case.
+        if (!mBrokenLibraries) nativeSetCompanionHostForeground(foreground);
     }
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {

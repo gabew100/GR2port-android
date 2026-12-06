@@ -79,7 +79,7 @@ final class CompanionPresentation extends Presentation {
             MAP_ZOOM_OUT = 14, MAP_ZOOM_IN = 15, MAP_SELECT = 16, MAP_BACK = 17,
             MAP_MENU = 18, MAP_WORLD = 19, MAP_CENTER = 20;
     private static final int STATE_CAMERA = 4, STATE_VIEWFINDER_HIDDEN = 8, STATE_BUSY = 16,
-            STATE_NATIVE_MAP = 32, STATE_COMPANION_MAP = 64,
+            STATE_NATIVE_MAP = 32, STATE_COMPANION_MAP = 64, STATE_LIVE_CONTROLS = 128,
             STATE_MAP_WORLD = 256, STATE_MAP_FOLLOWING = 512, STATE_MAP_MENU = 1024,
             STATE_DISTRICT_READY = 2048, STATE_ACTIVE_WAYPOINT = 4096;
     private static final long MAP_TIMEOUT_MS = 3000;
@@ -1878,12 +1878,12 @@ final class CompanionPresentation extends Presentation {
         boolean camera = state(STATE_CAMERA);
         boolean ready = gameState >= 0 && !state(STATE_BUSY) && viewfinderRequest == 0;
         setText(cameraButton, camera ? "Put away camera" : "Open camera");
-        cameraButton.setEnabled(ready);
+        cameraButton.setEnabled(ready && activityForeground && (camera || state(STATE_LIVE_CONTROLS)));
         hideButton.setVisibility(camera ? View.VISIBLE : View.GONE);
         setText(hideButton, state(STATE_VIEWFINDER_HIDDEN) ? "Show viewfinder" : "Hide viewfinder");
         hideButton.setEnabled(ready && camera && viewfinderCommandsArmed);
         captureButton.setEnabled(ready && viewfinderCommandsArmed && screenshotRequest == 0);
-        rollButton.setEnabled(ready && camera);
+        rollButton.setEnabled(ready && camera && activityForeground);
     }
 
     private void requestScreenshot() {
@@ -1908,7 +1908,8 @@ final class CompanionPresentation extends Presentation {
     }
 
     private void send(int action, String message) {
-        if (gameState < 0 || viewfinderRequest != 0) return;
+        if (!activityForeground || gameState < 0 || viewfinderRequest != 0 ||
+                (action == CAMERA && !state(STATE_CAMERA) && !state(STATE_LIVE_CONTROLS))) return;
         if (!nativeAction(action)) {
             setText(cameraStatus, "Input unavailable. Try again");
             return;
@@ -1921,8 +1922,12 @@ final class CompanionPresentation extends Presentation {
 
     void setActivityForeground(boolean foreground) {
         activityForeground = foreground;
-        if (!foreground) cancelMapObjective();
+        if (!foreground) {
+            cancelMapObjective();
+            if (gameState >= 0) gameState &= ~STATE_LIVE_CONTROLS;
+        }
         updateViewfinderCommandAvailability();
+        updateCameraControls();
     }
 
     private void updateViewfinderCommandAvailability() {

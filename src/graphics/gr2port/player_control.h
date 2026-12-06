@@ -74,7 +74,10 @@ enum class MapDisplay : u32 {
     Waypoint = 16,
 };
 
+void SetCompanionHostForeground(bool active);
 void SetCompanionActive(bool active);
+u64 CompanionInputEpoch(bool needs_controls);
+bool ApplyCompanionInput(u64 epoch, bool needs_controls, void (*apply)(void*), void* data);
 void SetCompanionMapRequested(bool requested);
 bool CompanionMapOpen();
 u32 CompanionMapDisplay();

@@ -18,6 +18,7 @@
 #include <vector>
 #include <nlohmann/json.hpp>
 #include "core/memory.h"
+#include "graphics/gr2port/companion_control_readiness.h"
 #include "graphics/gr2port/mission_waypoint_mailbox.h"
 #endif
 
@@ -49,6 +50,8 @@ std::atomic<u32> g_kept_type{0};
 
 #ifdef __ANDROID__
 using Clock = std::chrono::steady_clock;
+std::mutex readiness_mutex;
+Detail::CompanionControlReadiness control_readiness;
 std::mutex metrics_mutex;
 Metrics metrics;
 struct MapMarker {
@@ -333,6 +336,10 @@ void DestroyCompanionMap() {
 }
 
 void PS4_SYSV_ABI OnOpenPauseMenu(u32, const Hooks::Registers*, u64) {
+    {
+        std::lock_guard lock(readiness_mutex);
+        control_readiness.InvalidateControls();
+    }
     if (companion_map_page) DestroyCompanionMap();
 }
 
@@ -1338,7 +1345,7 @@ std::string SampleJournal(std::string objective) {
 }
 
 // The game's getEnergy/getEnergyMax Lua bindings read these fields from the active player.
-Metrics SampleMetrics(VAddr controls) {
+Metrics SampleMetrics(VAddr controls, Detail::CompanionControlReadiness::Actor& ready_actor) {
     Metrics result;
     VAddr owner = 0, player = 0;
     u32 scene = 0, owner_scene = 0;
@@ -1352,8 +1359,16 @@ Metrics SampleMetrics(VAddr controls) {
     // The game's area query reads the active actor's translation from this transform.
     std::array<float, 4> position{};
     u16 actor_type = 0;
-    if (ReadGuest(owner + 0x80, actor_type) && actor_type == 5 &&
-        ReadGuest(owner + 0x2c0, position) &&
+    const bool player_actor = ReadGuest(owner + 0x80, actor_type) && actor_type == 5;
+    VAddr menu = 0;
+    u32 menu_state = 0;
+    // Sampling metrics may use another entry point for the same scene. Input may not: require
+    // the active player's own control hook and the closed gameplay menu, not its last known style.
+    if (player_actor && player == controls && ReadGlobal(MenuKit::PauseMenu, menu) && menu &&
+        ReadGuest(menu + MenuState, menu_state) && menu_state == MenuClosed) {
+        ready_actor = {owner, player, owner_scene};
+    }
+    if (player_actor && ReadGuest(owner + 0x2c0, position) &&
         std::all_of(position.begin(), position.begin() + 3, [](float coordinate) {
             return std::isfinite(coordinate) && std::abs(coordinate) < 10000000;
         })) {
@@ -1418,20 +1433,27 @@ Metrics SampleMetrics(VAddr controls) {
     return result;
 }
 
-void UpdateMetrics(VAddr controls) {
+void UpdateMetrics(VAddr controls, bool valid_control_style, u64 observed_epoch) {
     const auto now = Clock::now();
     std::unique_lock lock(metrics_mutex, std::try_to_lock);
     if (!lock || now - sampled_at < std::chrono::milliseconds(100)) return;
+    const auto produced_ms = MapBootMilliseconds();
     auto* memory = Core::Memory::Instance();
     if (!memory) return;
+    Detail::CompanionControlReadiness::Actor ready_actor{};
     {
         Core::MemoryManager::GuestCopyScope guest_copy(memory);
-        metrics = SampleMetrics(controls);
+        metrics = SampleMetrics(controls, ready_actor);
         sampled_at = now;
         if (!metrics.position_valid || now - map_sampled_at >= std::chrono::milliseconds(750)) {
             scene_markers = SampleMapMarkers(metrics);
             map_sampled_at = now;
         }
+    }
+    {
+        std::lock_guard ready_lock(readiness_mutex);
+        if (!valid_control_style) ready_actor = {};
+        control_readiness.Observe(observed_epoch, produced_ms, ready_actor);
     }
     if (journal_refresh_requested || now - journal_sampled_at >= std::chrono::seconds(1)) {
         auto objective = companion_active.load(std::memory_order_relaxed) ?
@@ -1526,11 +1548,18 @@ void UpdateMissionWaypoint() {
 #endif
 
 void PS4_SYSV_ABI OnControls(u32, const Hooks::Registers* registers, u64) {
+#ifdef __ANDROID__
+    const u64 observed_epoch = companion_active.load(std::memory_order_relaxed) ? [] {
+        std::lock_guard lock(readiness_mutex);
+        return control_readiness.BeginObservation();
+    }() : 0;
+#endif
     const u32 type = *reinterpret_cast<const u32*>(g_base + ControlType - Hooks::CodeBase);
     const u32 style = *reinterpret_cast<const u32*>(registers->rdi + StyleOffset);
 #ifdef __ANDROID__
     if (companion_active.load(std::memory_order_relaxed)) {
-        UpdateMetrics(registers->rdi);
+        UpdateMetrics(registers->rdi, type < Input::GameFunctions::TypeCount && style <= 2,
+                      observed_epoch);
         UpdateMissionWaypoint();
     }
     UpdateCompanionMap(registers->rdi);
@@ -1561,7 +1590,32 @@ Journal ReadJournal() {
             Clock::now() - journal_sampled_at <= std::chrono::seconds(3)};
 }
 
+void SetCompanionHostForeground(bool active) {
+    std::lock_guard lock(readiness_mutex);
+    control_readiness.SetHost(active);
+}
+
+u64 CompanionInputEpoch(bool needs_controls) {
+    std::lock_guard lock(readiness_mutex);
+    return control_readiness.Epoch(needs_controls, MapBootMilliseconds());
+}
+
+bool ApplyCompanionInput(u64 epoch, bool needs_controls, void (*apply)(void*), void* data) {
+    // Serialize the one committed synthetic down edge with pause/teardown and actor replacement.
+    // Release is never conditional, even if the session ends after the down edge.
+    std::lock_guard lock(readiness_mutex);
+    if (!epoch || epoch != control_readiness.Epoch(needs_controls, MapBootMilliseconds())) {
+        return false;
+    }
+    apply(data);
+    return true;
+}
+
 void SetCompanionActive(bool active) {
+    {
+        std::lock_guard lock(readiness_mutex);
+        control_readiness.SetPresentation(active);
+    }
     if (!active) InterruptMapObjective();
     std::lock_guard lock(mission_waypoint_mutex);
     companion_active.store(active, std::memory_order_relaxed);

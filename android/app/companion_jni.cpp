@@ -152,18 +152,27 @@ u32 SDLCALL ReleaseCompanionPress(void* userdata, SDL_TimerID, u32) {
     return 0;
 }
 
+struct QueuedCompanionPress {
+    CompanionAction action;
+    u64 epoch;
+    bool needs_controls;
+    bool camera_was_out;
+};
+
 void SDLCALL StartCompanionPress(void* userdata) {
-    std::unique_ptr<CompanionAction> action(static_cast<CompanionAction*>(userdata));
+    const std::unique_ptr<QueuedCompanionPress> request(static_cast<QueuedCompanionPress*>(userdata));
+    const auto action = request->action;
     auto finish = [] { companion_busy.store(false); };
-    if (!Input::GameFunctions::HasObservedStyle()) {
+    if (Gr2Port::PlayerControl::CompanionInputEpoch(request->needs_controls) != request->epoch) {
         finish();
         return;
     }
     const bool camera = Gr2Port::PhotoUi::CameraOut();
-    const bool map_action = *action >= CompanionAction::MapLeft;
-    if ((map_action && !Gr2Port::PlayerControl::NativeMapOpen()) ||
-        (!map_action && *action >= CompanionAction::Collection && !camera) ||
-        (IsStyle(*action) && camera)) {
+    const bool map_action = action >= CompanionAction::MapLeft;
+    if ((action == CompanionAction::Camera && camera != request->camera_was_out) ||
+        (map_action && !Gr2Port::PlayerControl::NativeMapOpen()) ||
+        (!map_action && action >= CompanionAction::Collection && !camera) ||
+        (IsStyle(action) && camera)) {
         finish();
         return;
     }
@@ -174,7 +183,7 @@ void SDLCALL StartCompanionPress(void* userdata) {
         finish();
         return;
     }
-    if (IsStyle(*action) &&
+    if (IsStyle(action) &&
         (std::abs(state.axes[1] - 128) > 30 || std::abs(state.axes[3] - 128) > 30)) {
         finish();
         return;
@@ -186,9 +195,15 @@ void SDLCALL StartCompanionPress(void* userdata) {
         finish();
         return;
     }
-    auto press = std::make_unique<CompanionPress>(CompanionPress{controller, *action});
-    ApplyCompanionPress(*press, true);
-    const u32 delay = IsStyle(*action) && Input::GameFunctions::ControlType() == 1 ? 550 : 140;
+    auto press = std::make_unique<CompanionPress>(CompanionPress{controller, action});
+    if (!Gr2Port::PlayerControl::ApplyCompanionInput(
+            request->epoch, request->needs_controls,
+            [](void* data) { ApplyCompanionPress(*static_cast<CompanionPress*>(data), true); },
+            press.get())) {
+        finish();
+        return;
+    }
+    const u32 delay = IsStyle(action) && Input::GameFunctions::ControlType() == 1 ? 550 : 140;
     if (SDL_AddTimer(delay, ReleaseCompanionPress, press.get())) {
         press.release();
     } else {
@@ -211,15 +226,24 @@ Java_org_gr2port_android_GameActivity_nativeToggleCompanion(JNIEnv*, jclass) {
     });
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_org_gr2port_android_GameActivity_nativeSetCompanionHostForeground(JNIEnv*, jclass,
+                                                                      jboolean active) {
+    Gr2Port::PlayerControl::SetCompanionHostForeground(active);
+}
+
 extern "C" JNIEXPORT jint JNICALL
 Java_org_gr2port_android_CompanionPresentation_nativeState(JNIEnv*, jclass) {
     const int style = Input::GameFunctions::ObservedStyle();
-    if (style < 0) return -1;
+    if (!Gr2Port::PlayerControl::CompanionInputEpoch(false)) return -1;
     const bool companion_map = Gr2Port::PlayerControl::CompanionMapOpen();
-    return style | (Gr2Port::PhotoUi::CameraOut() ? 4 : 0) |
+    const bool native_map = companion_map || Gr2Port::PlayerControl::NativeMapOpen();
+    if (style < 0 && !native_map) return -1;
+    // A retained style is still displayable but is not permission to send player input.
+    return std::max(0, style) | (Gr2Port::PhotoUi::CameraOut() ? 4 : 0) |
            (Gr2Port::PhotoUi::Hidden() ? 8 : 0) | (companion_busy.load() ? 16 : 0) |
-           ((companion_map || Gr2Port::PlayerControl::NativeMapOpen()) ? 32 : 0) |
-           (companion_map ? 64 : 0) |
+           (native_map ? 32 : 0) | (companion_map ? 64 : 0) |
+           (Gr2Port::PlayerControl::CompanionInputEpoch(true) ? 128 : 0) |
            (companion_map ? Gr2Port::PlayerControl::CompanionMapDisplay() << 8 : 0);
 }
 
@@ -521,16 +545,28 @@ Java_org_gr2port_android_CompanionPresentation_nativeAction(JNIEnv*, jclass, jin
     if (action == static_cast<int>(CompanionAction::HideUi) ||
         action == static_cast<int>(CompanionAction::Capture)) return JNI_FALSE;
     const int first_map_action = static_cast<int>(CompanionAction::MapLeft);
+    if (!Gr2Port::PlayerControl::CompanionInputEpoch(false)) return JNI_FALSE;
     if (action >= first_map_action && Gr2Port::PlayerControl::CompanionMapOpen()) {
         return Gr2Port::PlayerControl::SendCompanionMapAction(
             static_cast<MapAction>(action - first_map_action + 1));
     }
-    if (action >= static_cast<int>(CompanionAction::MapCenter) ||
-        (action >= first_map_action && !Gr2Port::PlayerControl::NativeMapOpen()) ||
-        !Input::GameFunctions::HasObservedStyle() || companion_busy.exchange(true)) {
+    const auto command = static_cast<CompanionAction>(action);
+    const bool camera = Gr2Port::PhotoUi::CameraOut();
+    const bool map_action = action >= first_map_action;
+    const bool camera_command = command == CompanionAction::Collection ||
+                                command == CompanionAction::PictureRoll;
+    // Putting away an open camera and driving the ordinary pause map do not require a control
+    // heartbeat. Starting the camera or changing style does, even if a style was observed earlier.
+    const bool needs_controls = !map_action && !camera_command &&
+                                !(command == CompanionAction::Camera && camera);
+    const u64 epoch = Gr2Port::PlayerControl::CompanionInputEpoch(needs_controls);
+    if (!epoch || action >= static_cast<int>(CompanionAction::MapCenter) ||
+        (map_action && !Gr2Port::PlayerControl::NativeMapOpen()) || (camera_command && !camera) ||
+        (IsStyle(command) && camera) || companion_busy.exchange(true)) {
         return JNI_FALSE;
     }
-    auto request = std::make_unique<CompanionAction>(static_cast<CompanionAction>(action));
+    auto request = std::make_unique<QueuedCompanionPress>(
+        QueuedCompanionPress{command, epoch, needs_controls, camera});
     if (!SDL_RunOnMainThread(StartCompanionPress, request.get(), false)) {
         companion_busy.store(false);
         return JNI_FALSE;

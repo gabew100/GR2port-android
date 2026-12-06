@@ -1078,6 +1078,27 @@ public class CompanionIterationTest {
         assertNotNull(preview.getDrawable());
     }
 
+    @Test public void cameraOpeningNeedsLiveGameplayButScreenshotDoesNot() throws Exception {
+        view.setActivityForeground(true);
+        view.onStart();
+        page(3);
+        set("gameState", 0);
+        call("updateCameraControls", new Class<?>[0]);
+        assertFalse(((Button) get("cameraButton")).isEnabled());
+        assertTrue(((Button) get("captureButton")).isEnabled());
+        set("gameState", 128);
+        call("updateCameraControls", new Class<?>[0]);
+        assertTrue(((Button) get("cameraButton")).isEnabled());
+        view.setActivityForeground(false);
+        assertFalse(((Button) get("cameraButton")).isEnabled());
+        view.setActivityForeground(true);
+        assertFalse(((Button) get("cameraButton")).isEnabled());
+        set("gameState", 4);
+        call("updateCameraControls", new Class<?>[0]);
+        assertTrue(((Button) get("cameraButton")).isEnabled());
+        assertEquals("Put away camera", text("cameraButton"));
+    }
+
     @Test public void cameraActionsStayDisabledWhileTheGameIsBusy() throws Exception {
         view.setActivityForeground(true);
         view.onStart();
