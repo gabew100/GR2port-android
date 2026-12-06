@@ -63,7 +63,7 @@ After importing your game, the launcher puts **Play**, **Graphics Settings**, **
   <img width="49%" src="docs/screenshots/thor-companion-camera.png" alt="Second Screen Companion Camera tab">
 </p>
 
-*Android layout-test captures with simulated game data. [Companion test status](plan.md#thor-second-screen-companion)*
+*Android layout-test captures with simulated game data. [Companion test status](plan.md#thor-second-screen-companion) · [Development branch guide](docs/companion-preview-guide.md)*
 
 - **Map.** Browse the district or world map, drag and pinch to zoom, center on Kat, and tap map markers to set a waypoint on the gameplay HUD.
 - **Missions.** View current and available missions, track checkpoints, set or clear a waypoint, and use Find Objective.
