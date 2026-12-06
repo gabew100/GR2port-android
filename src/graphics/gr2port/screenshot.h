@@ -7,6 +7,7 @@
 
 #ifdef __ANDROID__
 #include <optional>
+#include <string>
 #include <vector>
 #include "graphics/gr2port/preview_queue.h"
 #endif
@@ -25,6 +26,12 @@ void Install();
 void Request();
 
 #ifdef __ANDROID__
+/// Explicit port PNG save, independent of camera/map previews. Zero means busy.
+u64 RequestCompanionSave();
+u64 LatestCompanionSave();
+/// null = pending; empty = failed; otherwise a filename (never an absolute path).
+std::optional<std::string> CompanionSaveResult(u64 request);
+
 struct Preview {
     u32 width;
     u32 height;

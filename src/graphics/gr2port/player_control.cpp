@@ -18,6 +18,7 @@
 #include <vector>
 #include <nlohmann/json.hpp>
 #include "core/memory.h"
+#include "graphics/gr2port/mission_waypoint_mailbox.h"
 #endif
 
 #include "common/logging/log.h"
@@ -85,7 +86,22 @@ Clock::time_point companion_markers_since;
 Clock::time_point companion_press_until;
 Clock::time_point companion_follow_after;
 MapAction companion_held_action = MapAction::None;
-Clock::time_point companion_find_objective_until;
+// A request belongs to the presented page/view, not to the HUD navigation waypoint.
+enum class ObjectivePhase { Start, AwaitMenu, SelectIssued, AwaitDistrict };
+constexpr s64 ObjectiveUnavailable = -1, ObjectiveInterrupted = -2, ObjectiveTimedOut = -3;
+struct ObjectiveCommand {
+    u64 id = 0, page = 0, view = 0;
+    Clock::time_point expires{};
+    ObjectivePhase phase = ObjectivePhase::Start;
+    s64 result = ObjectiveInterrupted;
+};
+std::mutex objective_mutex;
+ObjectiveCommand objective;
+
+void InterruptMapObjective() {
+    std::lock_guard lock(objective_mutex);
+    if (!objective.result) objective.result = ObjectiveInterrupted;
+}
 
 struct MapDrag {
     float x = 0;
@@ -106,16 +122,9 @@ struct MapTap {
 std::optional<MapTap> companion_tap;
 u64 last_map_tap = 0;
 int map_tap_result = -1;
-struct MissionWaypointRequest {
-    u64 id;
-    std::string mission;
-    bool clear;
-    Clock::time_point expires;
-};
 std::mutex mission_waypoint_mutex;
-std::optional<MissionWaypointRequest> mission_waypoint_request;
-u64 last_mission_waypoint_request = 0;
-MissionWaypointReply mission_waypoint_result;
+using MissionMailbox = Detail::MissionWaypointMailbox<Clock, MissionWaypointReply>;
+MissionMailbox mission_waypoints;
 struct DistrictView {
     std::optional<MapPoint> pan;
     float zoom;
@@ -305,7 +314,7 @@ void DestroyCompanionMap() {
     companion_map_action.store(MapAction::None, std::memory_order_relaxed);
     companion_map_can_drag.store(false, std::memory_order_relaxed);
     companion_held_action = MapAction::None;
-    companion_find_objective_until = {};
+    InterruptMapObjective();
     if (const VAddr page = std::exchange(companion_map_page, 0)) {
         MenuKit::Call<MapPageRoutine>(DestroyMapPage)(page);
     }
@@ -535,39 +544,77 @@ MapInput CompanionMapInput(MapAction action) {
     case MapAction::Menu: return {.held = 0x8};
     case MapAction::World: return {.held = 0x1};
     case MapAction::Center:
-    case MapAction::FindObjective:
     case MapAction::None: return {};
     }
     return {};
 }
 
-MapAction FindMapObjective(VAddr page, MapAction action, Clock::time_point now) {
+MapAction AdvanceMapObjective(VAddr page, MapAction action, Clock::time_point now, u64& select_id) {
     using namespace MenuKit;
-    if (action == MapAction::FindObjective) {
-        if (Read<u32>(page + MapPageState) != DistrictMapActive || MapMenuOpen(page)) {
-            return MapAction::None;
-        }
-        companion_find_objective_until = now + std::chrono::seconds(2);
-        return MapAction::Menu;
-    }
-    if (action != MapAction::None || now >= companion_find_objective_until) {
-        companion_find_objective_until = {};
+    std::lock_guard lock(objective_mutex);
+    if (objective.result) return action;
+    if (action != MapAction::None || objective.page != companion_map_page_generation ||
+        (Read<u32>(page + MapPageFlags) & MapPageWorld)) {
+        objective.result = ObjectiveInterrupted;
         return action;
     }
+    if (now >= objective.expires) {
+        objective.result = ObjectiveTimedOut;
+        return action;
+    }
+    if (objective.phase == ObjectivePhase::Start) {
+        if (CurrentCompanionMapFrameStamp().view_generation != objective.view ||
+            Read<u32>(page + MapPageState) != DistrictMapActive || MapMenuOpen(page)) {
+            objective.result = ObjectiveInterrupted;
+            return action;
+        }
+        objective.phase = ObjectivePhase::AwaitMenu;
+        return MapAction::Menu;
+    }
+    if (objective.phase != ObjectivePhase::AwaitMenu) return action;
     const VAddr quick = Read<VAddr>(page + MapPageQuickMenu);
-    if (!quick || Read<u32>(quick + MapQuickMenuState) != 2) return MapAction::None;
-    companion_find_objective_until = {};
-    return SelectQuickMenuRow(quick, QuickMenuObjectiveRow) ? MapAction::Select : MapAction::Back;
+    if (!quick || Read<u32>(quick + MapQuickMenuState) != 2) return action;
+    if (!SelectQuickMenuRow(quick, QuickMenuObjectiveRow)) {
+        objective.result = ObjectiveUnavailable;
+        return MapAction::Back; // Close the menu we opened without selecting another row.
+    }
+    select_id = objective.id;
+    objective.phase = ObjectivePhase::SelectIssued;
+    return MapAction::Select;
 }
 
-void UpdateCompanionMapInput(VAddr input, MapAction tapped_action, Clock::time_point now) {
+// Only a Select edge actually delivered to UpdateMapPage can complete this command.
+// A returned, drawable District acknowledges the guest action, not a proven objective position.
+void ObserveObjectiveDraw(u64 select_id, const Scene::CompanionMapFrameStamp& stamp) {
+    std::lock_guard lock(objective_mutex);
+    if (objective.result) return;
+    if (objective.page != stamp.page_generation ||
+        (stamp.view_state & std::to_underlying(MapDisplay::World))) {
+        objective.result = ObjectiveInterrupted;
+        return;
+    }
+    if (Clock::now() >= objective.expires) {
+        objective.result = ObjectiveTimedOut;
+        return;
+    }
+    if (select_id == objective.id && objective.phase == ObjectivePhase::SelectIssued)
+        objective.phase = ObjectivePhase::AwaitDistrict;
+    if (objective.phase == ObjectivePhase::AwaitDistrict &&
+        (stamp.view_state & std::to_underlying(MapDisplay::DistrictReady))) {
+        objective.view = stamp.view_generation;
+        objective.result = static_cast<s64>(stamp.projection_revision);
+    }
+}
+
+u64 UpdateCompanionMapInput(VAddr input, MapAction tapped_action, Clock::time_point now) {
+    u64 objective_select_id = 0;
     using namespace MenuKit;
     const MapAction previous = companion_held_action;
     if (previous == MapAction::None) {
         companion_held_action = tapped_action != MapAction::None ? tapped_action :
             companion_map_action.exchange(MapAction::None, std::memory_order_relaxed);
         const VAddr page = companion_map_page;
-        companion_held_action = FindMapObjective(page, companion_held_action, now);
+        companion_held_action = AdvanceMapObjective(page, companion_held_action, now, objective_select_id);
         if (companion_held_action == MapAction::Center) {
             companion_follow_after = {};
             companion_held_action = (Read<u32>(companion_map_page + MapPageFlags) & MapPageWorld)
@@ -602,6 +649,7 @@ void UpdateCompanionMapInput(VAddr input, MapAction tapped_action, Clock::time_p
                                   std::max(-x, 0.0f), std::max(x, 0.0f)});
     Write(input + 0xf8, std::array{x, y, 0.0f, 0.0f});
     Write<u8>(input + InputEnabled, 1);
+    return pressed ? objective_select_id : 0;
 }
 
 void UpdateCompanionMapView(VAddr page, VAddr controls, Clock::time_point now) {
@@ -737,7 +785,7 @@ void UpdateCompanionMap(VAddr controls) {
     const auto input_data = Read<std::array<u8, 0x18d>>(input);
     const MapAction tap = companion_held_action == MapAction::None ?
                               ConsumeMapTap(companion_map_page, hud) : MapAction::None;
-    UpdateCompanionMapInput(input, tap, now);
+    const u64 objective_select_id = UpdateCompanionMapInput(input, tap, now);
     UpdateCompanionMapView(companion_map_page, controls, now);
     // The district-opening update starts the map tutorial in the shared caption HUD.
     // Its 0x118 gate at 0x12b57ea only starts it from zero. Use a temporary value outside
@@ -777,7 +825,9 @@ void UpdateCompanionMap(VAddr controls) {
         (menu_open ? std::to_underlying(MapDisplay::Menu) : 0) |
         (district_ready ? std::to_underlying(MapDisplay::DistrictReady) : 0) |
         (district_ready && NavigationTarget().value_or(0) ? std::to_underlying(MapDisplay::Waypoint) : 0);
-    RememberMapProjection(companion_map_page, PublishCompanionMapStamp(pool, item_range, display));
+    const auto stamp = PublishCompanionMapStamp(pool, item_range, display);
+    ObserveObjectiveDraw(objective_select_id, stamp);
+    RememberMapProjection(companion_map_page, stamp);
     companion_map_display.store(display, std::memory_order_relaxed);
     companion_map_seen.store(now.time_since_epoch().count(), std::memory_order_relaxed);
 }
@@ -1393,23 +1443,26 @@ void UpdateMetrics(VAddr controls) {
     }
 }
 
-int ApplyMissionWaypoint(const MissionWaypointRequest& request) {
+enum class MissionWaypointStep { Wait, Reject, AlreadySelected, Set };
+struct MissionWaypointPlan {
+    MissionWaypointStep step;
+    VAddr hud = 0;
+    VAddr state = 0;
+    u32 key = EmptyMarkerKey;
+};
+
+MissionWaypointPlan ResolveMissionWaypoint(const MissionMailbox::Request& request) {
     using namespace MenuKit;
     VAddr hud = 0;
     const VAddr hud_state = ReadHudState();
-    if (!hud_state || !ReadGlobal(HudMap, hud) || !hud) return 0;
+    if (!hud_state || !ReadGlobal(HudMap, hud) || !hud) return {MissionWaypointStep::Wait};
     if (request.clear) {
-        if (SelectedMission(hud, hud_state) != request.mission) return -1;
-        return SetMapWaypoint(hud, EmptyMarkerKey) && NavigationTarget() == VAddr{0} ? 1 : -1;
+        if (SelectedMission(hud, hud_state) != request.mission) return {MissionWaypointStep::Reject};
+        return {MissionWaypointStep::Set, hud, hud_state, EmptyMarkerKey};
     }
     if (SelectedMission(hud, hud_state) == request.mission) {
-        return 1;
+        return {MissionWaypointStep::AlreadySelected};
     }
-    const auto set_and_confirm = [&](u32 key) {
-        return SetMapWaypoint(hud, key) && SelectedMission(hud, hud_state) == request.mission
-                   ? 1
-                   : -1;
-    };
     u32 key = EmptyMarkerKey;
     {
         std::lock_guard lock(metrics_mutex);
@@ -1420,10 +1473,10 @@ int ApplyMissionWaypoint(const MissionWaypointRequest& request) {
     using NavigationNameRoutine = VAddr PS4_SYSV_ABI (*)(VAddr, u32);
     const auto name = Read<NavigationNameRoutine>(Read<VAddr>(hud) + HudNavigationNameMethod);
     if (key != EmptyMarkerKey && Core::Recompiled::Call(name, hud, key)) {
-        return set_and_confirm(key);
+        return {MissionWaypointStep::Set, hud, hud_state, key};
     }
     VAddr head = 0;
-    if (!ReadGuest(hud + 0x28, head) || !head) return 0;
+    if (!ReadGuest(hud + 0x28, head) || !head) return {MissionWaypointStep::Wait};
     key = EmptyMarkerKey;
     VisitTree(head, [&](VAddr address, const DatabaseNode& node) {
         if (RegisteredMission(address) != request.mission ||
@@ -1431,20 +1484,33 @@ int ApplyMissionWaypoint(const MissionWaypointRequest& request) {
         key = node.key;
         return false;
     }, 512);
-    return key == EmptyMarkerKey ? 0 : set_and_confirm(key);
+    return key == EmptyMarkerKey ? MissionWaypointPlan{MissionWaypointStep::Wait}
+                                 : MissionWaypointPlan{MissionWaypointStep::Set, hud, hud_state, key};
 }
 
 void UpdateMissionWaypoint() {
-    std::optional<MissionWaypointRequest> request;
+    std::optional<MissionMailbox::Request> request;
     {
         std::lock_guard lock(mission_waypoint_mutex);
-        if (!mission_waypoint_request) return;
-        request = mission_waypoint_request;
+        request = mission_waypoints.Pending(Clock::now());
     }
-    const int result = Clock::now() >= request->expires ? -1 : ApplyMissionWaypoint(*request);
-    if (result == 0) return;
-    MissionWaypointReply reply{.status = result};
-    if (result > 0) {
+    if (!request) return;
+    const auto plan = ResolveMissionWaypoint(*request); // Read-only; may call back into the guest.
+    if (plan.step == MissionWaypointStep::Wait) return;
+    {
+        std::lock_guard lock(mission_waypoint_mutex);
+        if (plan.step == MissionWaypointStep::Reject) {
+            mission_waypoints.Cancel(request->id);
+            return;
+        }
+        if (!mission_waypoints.Claim(request->id, Clock::now())) return;
+    }
+    const bool confirmed = plan.step == MissionWaypointStep::AlreadySelected ||
+        (SetMapWaypoint(plan.hud, plan.key) &&
+         (request->clear ? NavigationTarget() == VAddr{0}
+                         : SelectedMission(plan.hud, plan.state) == request->mission));
+    MissionWaypointReply reply{.status = confirmed ? 1 : -1};
+    if (confirmed) {
         std::lock_guard lock(metrics_mutex);
         reply.revision = ++waypoint_revision;
         if (!request->clear) {
@@ -1454,10 +1520,7 @@ void UpdateMissionWaypoint() {
     }
     {
         std::lock_guard lock(mission_waypoint_mutex);
-        if (mission_waypoint_request && mission_waypoint_request->id == request->id) {
-            mission_waypoint_request.reset();
-            mission_waypoint_result = std::move(reply);
-        }
+        mission_waypoints.Finish(request->id, std::move(reply));
     }
 }
 #endif
@@ -1499,17 +1562,16 @@ Journal ReadJournal() {
 }
 
 void SetCompanionActive(bool active) {
+    if (!active) InterruptMapObjective();
+    std::lock_guard lock(mission_waypoint_mutex);
     companion_active.store(active, std::memory_order_relaxed);
-    if (!active) {
-        std::lock_guard lock(mission_waypoint_mutex);
-        mission_waypoint_request.reset();
-        mission_waypoint_result = {.status = -1};
-    }
+    if (!active) mission_waypoints.Stop();
 }
 
 void SetCompanionMapRequested(bool requested) {
     companion_map_requested.store(requested, std::memory_order_relaxed);
     if (!requested) {
+        InterruptMapObjective();
         companion_map_seen.store(0, std::memory_order_relaxed);
         InvalidateCompanionMapStamp();
         companion_map_action.store(MapAction::None, std::memory_order_relaxed);
@@ -1529,6 +1591,35 @@ bool CompanionMapOpen() {
 
 u32 CompanionMapDisplay() {
     return companion_map_display.load(std::memory_order_relaxed);
+}
+
+u64 RequestMapObjective(u64 page, u64 view) {
+    std::lock_guard lock(objective_mutex);
+    const auto stamp = CurrentCompanionMapFrameStamp();
+    const auto now = Clock::now();
+    if (!CompanionMapOpen() || !page || !view || stamp.page_generation != page ||
+        stamp.view_generation != view || !(stamp.view_state & std::to_underlying(MapDisplay::DistrictReady)) ||
+        (!objective.result && now < objective.expires)) return 0;
+    objective = {.id = objective.id + 1, .page = page, .view = view,
+                 .expires = now + std::chrono::seconds(2), .result = 0};
+    return objective.id;
+}
+
+s64 MapObjectiveResult(u64 id) {
+    std::lock_guard lock(objective_mutex);
+    if (!id || id != objective.id) return ObjectiveInterrupted;
+    if (objective.result > 0) {
+        const auto stamp = CurrentCompanionMapFrameStamp();
+        if (stamp.page_generation != objective.page || stamp.view_generation != objective.view)
+            objective.result = ObjectiveInterrupted;
+    }
+    if (!objective.result && Clock::now() >= objective.expires) objective.result = ObjectiveTimedOut;
+    return objective.result;
+}
+
+void CancelMapObjective(u64 id) {
+    std::lock_guard lock(objective_mutex);
+    if (id && id == objective.id && !objective.result) objective.result = ObjectiveInterrupted;
 }
 
 bool SendCompanionMapAction(MapAction action) {
@@ -1582,21 +1673,20 @@ int MapWaypointResult(u64 request) {
 }
 
 u64 RequestMissionWaypoint(std::string mission, bool clear) {
-    if (!companion_active.load(std::memory_order_relaxed) || !IsMissionId(mission)) return 0;
+    if (!IsMissionId(mission)) return 0;
     std::lock_guard lock(mission_waypoint_mutex);
-    const auto now = Clock::now();
-    if (mission_waypoint_request && now < mission_waypoint_request->expires) return 0;
-    const u64 id = ++last_mission_waypoint_request;
-    mission_waypoint_request = MissionWaypointRequest{id, std::move(mission), clear, now + std::chrono::seconds(3)};
-    mission_waypoint_result = {};
-    return id;
+    if (!companion_active.load(std::memory_order_relaxed)) return 0;
+    return mission_waypoints.Submit(std::move(mission), clear, Clock::now());
+}
+
+void CancelMissionWaypoint(u64 request) {
+    std::lock_guard lock(mission_waypoint_mutex);
+    mission_waypoints.Cancel(request);
 }
 
 MissionWaypointReply MissionWaypointResult(u64 request) {
     std::lock_guard lock(mission_waypoint_mutex);
-    return request && request == last_mission_waypoint_request
-               ? mission_waypoint_result
-               : MissionWaypointReply{.status = -1};
+    return mission_waypoints.Result(request, Clock::now());
 }
 
 bool DrawCompanionMapClip(VAddr handle, VAddr context, void PS4_SYSV_ABI (*draw)(u64, u64)) {

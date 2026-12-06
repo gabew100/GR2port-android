@@ -1,0 +1,95 @@
+// SPDX-FileCopyrightText: Copyright 2026 GR2port Android contributors
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#pragma once
+
+#include <chrono>
+#include <cstdint>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <utility>
+
+namespace Gr2Port::Screenshot::Detail {
+
+/// One explicit save at a time, independent of the disposable preview streams.
+/// A replacement presentation can reattach to the receipt without submitting another save.
+class CaptureReceipt {
+public:
+    using Id = std::uint64_t;
+    using Clock = std::chrono::steady_clock;
+
+    Id Request(Clock::time_point now = Clock::now()) {
+        const std::lock_guard lock(mutex);
+        Expire(now);
+        if (phase != Phase::Done) return 0;
+        ++id;
+        phase = Phase::Queued;
+        filename.clear();
+        deadline = now + std::chrono::seconds(10);
+        return id;
+    }
+
+    Id Latest() const {
+        const std::lock_guard lock(mutex);
+        return id;
+    }
+
+    Id Queued(Clock::time_point now = Clock::now()) {
+        const std::lock_guard lock(mutex);
+        Expire(now);
+        return phase == Phase::Queued ? id : 0;
+    }
+
+    bool Claim(Id expected, Clock::time_point now = Clock::now()) {
+        const std::lock_guard lock(mutex);
+        Expire(now);
+        if (expected != id || phase != Phase::Queued) return false;
+        phase = Phase::Readback;
+        return true;
+    }
+
+    bool BeginWrite(Id expected, Clock::time_point now = Clock::now()) {
+        const std::lock_guard lock(mutex);
+        Expire(now);
+        if (expected != id || phase != Phase::Readback) return false;
+        // Do not expire a write in progress: a retry could otherwise produce duplicate files.
+        phase = Phase::Writing;
+        return true;
+    }
+
+    void Fail(Id expected) {
+        const std::lock_guard lock(mutex);
+        if (expected && expected == id && phase != Phase::Done) phase = Phase::Done;
+    }
+
+    void Saved(Id expected, std::string leaf) {
+        const std::lock_guard lock(mutex);
+        if (expected != id || phase != Phase::Writing) return;
+        filename = std::move(leaf);
+        phase = Phase::Done;
+    }
+
+    // null = pending, empty = failed or unknown, otherwise the confirmed filename.
+    std::optional<std::string> Poll(Id expected, Clock::time_point now = Clock::now()) {
+        const std::lock_guard lock(mutex);
+        Expire(now);
+        if (!expected || expected != id) return std::string{};
+        if (phase != Phase::Done) return std::nullopt;
+        return filename;
+    }
+
+private:
+    enum class Phase { Done, Queued, Readback, Writing };
+    void Expire(Clock::time_point now) {
+        if ((phase == Phase::Queued || phase == Phase::Readback) && now >= deadline)
+            phase = Phase::Done;
+    }
+    mutable std::mutex mutex;
+    Phase phase = Phase::Done;
+    Clock::time_point deadline{};
+    Id id = 0;
+    std::string filename;
+};
+
+} // namespace Gr2Port::Screenshot::Detail

@@ -3,9 +3,13 @@
 
 // g++ -std=c++20 -pthread -Isrc android/tests/CompanionPreviewQueueTest.cpp -o /tmp/preview-test
 #include "graphics/gr2port/preview_queue.h"
+#include "graphics/gr2port/capture_receipt.h"
+#include "graphics/gr2port/screenshot_file.h"
 
 #include <cassert>
 #include <cstdio>
+#include <iterator>
+#include <vector>
 
 using Gr2Port::Screenshot::PreviewOwner;
 using Gr2Port::Screenshot::Detail::PreviewQueue;
@@ -95,6 +99,62 @@ void NoCaptureOwnerStarvesUnderContinuousDemand() {
     for (const int count : delivered) assert(count >= 8);
     assert(saves >= 15);
 }
+void ExplicitSaveRequiresTheCorrectFrameAndWriter() {
+    using Receipt = Gr2Port::Screenshot::Detail::CaptureReceipt;
+    const auto now = Receipt::Clock::now();
+    Receipt save;
+    PreviewQueue<int> previews;
+    const auto id = save.Request(now);
+    assert(id && save.Latest() == id && !save.Poll(id, now));
+    assert(save.Request(now) == 0); // No coalesced second success.
+    previews.Request(CompanionMap);
+    auto plan = previews.Plan(true, true, save.Queued(now) != 0);
+    assert(!plan.save && plan.preview->owner == CompanionMap);
+    assert(save.Queued(now) == id); // The map cannot be written as the requested picture.
+    previews.Request(Camera);
+    plan = previews.Plan(true, true, save.Queued(now) != 0);
+    assert(plan.save && plan.preview->owner == Camera && save.Claim(id, now));
+    previews.Cancel(Camera);
+    assert(save.BeginWrite(id, now) && !save.Poll(id, now));
+    assert(!save.Poll(id, now + std::chrono::minutes(1))); // Writing, not falsely "failed".
+    save.Saved(id + 1, "wrong.png");
+    assert(!save.Poll(id, now));
+    save.Saved(id, "one.png");
+    assert(save.Poll(id, now) == "one.png");
+    const auto next = save.Request(now);
+    assert(next && next != id && save.Claim(next, now));
+    const auto late = now + std::chrono::seconds(11);
+    assert(save.Poll(next, late) == "" && !save.BeginWrite(next, late));
+    const auto retry = save.Request(late);
+    save.Fail(next);
+    assert(!save.Poll(retry, late) && save.Queued(late) == retry);
+    save.Fail(retry);
+    assert(save.Poll(retry, late) == "");
+}
+
+void ScreenshotFileReopensAndFailedOutputIsNotPublished() {
+    namespace fs = std::filesystem;
+    using Gr2Port::Screenshot::Detail::WriteScreenshotFile;
+    const auto dir = fs::temp_directory_path() /
+        ("gr2port-capture-test-" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+    assert(fs::create_directory(dir));
+    const auto path = dir / "shot.png";
+    const std::vector<unsigned char> bytes{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a};
+    assert(!WriteScreenshotFile(path, {}) && !fs::exists(path));
+    assert(WriteScreenshotFile(path, bytes));
+    std::ifstream data(path, std::ios::binary);
+    const std::vector<unsigned char> actual{std::istreambuf_iterator<char>(data), {}};
+    assert(actual == bytes);
+    data.close();
+    assert(!WriteScreenshotFile(path / "bad.png", bytes)); // An existing file is not a folder.
+    const auto blocked = dir / "target-directory";
+    assert(fs::create_directory(blocked));
+    assert(!WriteScreenshotFile(blocked, bytes) && !fs::exists(dir / "target-directory.part"));
+    fs::remove(blocked);
+    fs::remove(path);
+    fs::remove(dir);
+}
 } // namespace
 
 int main() {
@@ -102,5 +162,7 @@ int main() {
     CancellationRetiresOnlyItsOwnQueuedInflightAndReadyData();
     ANewerRequestRetiresOlderWorkWithoutCancel();
     NoCaptureOwnerStarvesUnderContinuousDemand();
-    std::puts("4 Companion preview ownership checks passed");
+    ExplicitSaveRequiresTheCorrectFrameAndWriter();
+    ScreenshotFileReopensAndFailedOutputIsNotPublished();
+    std::puts("6 Companion preview and screenshot ownership checks passed");
 }

@@ -220,7 +220,8 @@ void RunItem(VAddr item, bool kept) {
     Begin(pool);
 #ifdef __ANDROID__
     g_companion_map = PlayerControl::CompanionMapItemStamp(pool, item);
-    if (g_companion_map.page_generation) g_companion_map_pools |= 1u << pool;
+    if (g_companion_map.page_generation)
+        g_companion_map_pools |= 1u << pool;
 #endif
     const VAddr vtable = Load<VAddr>(item);
     g_kept = kept;
@@ -255,7 +256,8 @@ std::span<const Draw> Draws() {
 void Clear() {
 #ifdef __ANDROID__
     for (u32 pool = 0; g_companion_map_pools != 0; pool++, g_companion_map_pools >>= 1) {
-        if (g_companion_map_pools & 1u) PlayerControl::ForgetCompanionMapItems(pool);
+        if (g_companion_map_pools & 1u)
+            PlayerControl::ForgetCompanionMapItems(pool);
     }
 #endif
     g_draws.clear();

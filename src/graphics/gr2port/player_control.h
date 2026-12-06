@@ -63,7 +63,7 @@ enum class MapAction : u32 {
     Menu,
     World,
     Center,
-    FindObjective,
+    // Objective selection uses a page-scoped, acknowledged request, not a button action.
 };
 
 enum class MapDisplay : u32 {
@@ -84,7 +84,12 @@ void CancelCompanionMapDrag();
 u64 TapCompanionMap(u64 projection_revision, float x, float y, float radius);
 u64 ClearCompanionMapWaypoint();
 int MapWaypointResult(u64 request);
+u64 RequestMapObjective(u64 page, u64 view);
+// 0 = pending, positive = first resulting district projection, negative = non-success.
+s64 MapObjectiveResult(u64 id);
+void CancelMapObjective(u64 id);
 u64 RequestMissionWaypoint(std::string mission, bool clear);
+void CancelMissionWaypoint(u64 request);
 struct MissionWaypointReply {
     int status = 0;
     u64 revision = 0;

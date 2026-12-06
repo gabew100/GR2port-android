@@ -20,6 +20,10 @@
 #include "common/stb.h"
 #include "graphics/gr2port/menu_kit.h"
 #include "graphics/gr2port/screenshot.h"
+#include "graphics/gr2port/screenshot_file.h"
+#ifdef __ANDROID__
+#include "graphics/gr2port/capture_receipt.h"
+#endif
 #include "graphics/gr2port/settings.h"
 #include "graphics/gr2port/ui.h"
 #include "imgui/notifications_layer.h"
@@ -73,6 +77,8 @@ u64 g_taken = 0;
 Detail::PreviewQueue<Preview> g_preview_queue;
 std::optional<Detail::PreviewTicket> g_preview_inflight;
 bool g_save_inflight = false;
+Detail::CaptureReceipt g_capture;
+u64 g_capture_inflight = 0;
 std::optional<Scene::CompanionMapFrameStamp> g_map_stamp_inflight;
 Image g_map_preview;
 #endif
@@ -98,35 +104,51 @@ std::filesystem::path NextPath() {
 }
 
 // Writes the pixels as a PNG at path off the render thread, and shows it in a notice.
-void Save(std::vector<u8> pixels, vk::Extent2D extent, std::filesystem::path path) {
-    std::thread([pixels = std::move(pixels), extent, path = std::move(path)]() mutable {
-        for (size_t i = 0; i < pixels.size(); i += PixelBytes) {
-            pixels[i + 3] = 0xff;
-        }
-        std::vector<u8> png;
-        stbi_write_png_to_func(
-            [](void* context, void* data, int size) {
-                auto* out = static_cast<std::vector<u8>*>(context);
-                const auto* bytes = static_cast<const u8*>(data);
-                out->insert(out->end(), bytes, bytes + size);
-            },
-            &png, static_cast<int>(extent.width), static_cast<int>(extent.height), PixelBytes,
-            pixels.data(), static_cast<int>(extent.width * PixelBytes));
-        const std::string shown = Common::FS::PathToUTF8String(path);
-        std::error_code error;
-        std::filesystem::create_directories(path.parent_path(), error);
-        Common::FS::IOFile file{path, Common::FS::FileAccessMode::Create};
-        if (png.empty() || !file.IsOpen() ||
-            file.WriteRaw<u8>(png.data(), png.size()) != png.size()) {
-            LOG_ERROR(Render_Vulkan, "GR2port: the screenshot was not saved to {}", shown);
-            return;
-        }
-        LOG_INFO(Render_Vulkan, "GR2port: saved a screenshot of {}x{} to {}", extent.width,
-                 extent.height, shown);
-        if (Settings::Get().game.screenshot_popup) {
-            shadNotifications::QueueNotification("Saved screenshot:\n" + shown, NoticeSeconds,
-                                                 shadNotifications::position::BottomRight,
-                                                 std::move(png));
+void Save(std::vector<u8> pixels, vk::Extent2D extent, std::filesystem::path path,
+          u64 capture = 0) {
+    std::thread([pixels = std::move(pixels), extent, path = std::move(path), capture]() mutable {
+        try {
+            for (size_t i = 0; i < pixels.size(); i += PixelBytes) {
+                pixels[i + 3] = 0xff;
+            }
+            std::vector<u8> png;
+            const bool encoded = stbi_write_png_to_func(
+                [](void* context, void* data, int size) {
+                    auto* out = static_cast<std::vector<u8>*>(context);
+                    const auto* bytes = static_cast<const u8*>(data);
+                    out->insert(out->end(), bytes, bytes + size);
+                },
+                &png, static_cast<int>(extent.width), static_cast<int>(extent.height), PixelBytes,
+                pixels.data(), static_cast<int>(extent.width * PixelBytes));
+            const std::string shown = Common::FS::PathToUTF8String(path);
+            if (!encoded || !Detail::WriteScreenshotFile(path, png)) {
+#ifdef __ANDROID__
+                g_capture.Fail(capture);
+#endif
+                LOG_ERROR(Render_Vulkan, "GR2port: the screenshot was not saved to {}", shown);
+                return;
+            }
+            LOG_INFO(Render_Vulkan, "GR2port: saved a screenshot of {}x{} to {}", extent.width,
+                     extent.height, shown);
+            std::string notice = shown;
+#ifdef __ANDROID__
+            if (capture) {
+                notice = Common::FS::PathToUTF8String(path.filename());
+                g_capture.Saved(capture, notice);
+            }
+#else
+            (void)capture;
+#endif
+            if (Settings::Get().game.screenshot_popup) {
+                shadNotifications::QueueNotification("Saved screenshot:\n" + notice, NoticeSeconds,
+                                                     shadNotifications::position::BottomRight,
+                                                     std::move(png));
+            }
+        } catch (const std::exception& error) {
+#ifdef __ANDROID__
+            g_capture.Fail(capture);
+#endif
+            LOG_ERROR(Render_Vulkan, "GR2port: screenshot writer failed: {}", error.what());
         }
     }).detach();
 }
@@ -143,6 +165,21 @@ void Request() {
 }
 
 #ifdef __ANDROID__
+u64 RequestCompanionSave() {
+    const auto id = g_capture.Request();
+    if (id)
+        g_shutter.store(g_shutter_ready.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    return id;
+}
+
+u64 LatestCompanionSave() {
+    return g_capture.Latest();
+}
+
+std::optional<std::string> CompanionSaveResult(u64 request) {
+    return g_capture.Poll(request);
+}
+
 u64 RequestPreview(PreviewOwner owner) {
     return g_preview_queue.Request(owner);
 }
@@ -196,11 +233,15 @@ void Record(Memory& memory, vk::CommandBuffer cmd, const Scene::Header& header, 
     const bool companion_available = map_drawn && header.ui.companion_map != 0 &&
                                      header.ui.companion_map_stamp.page_generation != 0 &&
                                      Ui::TargetExtent(header.ui.companion_map - 1).width != 0;
+    const u64 queued_capture = g_capture.Queued();
     auto plan = g_preview_queue.Plan(picture_available, companion_available,
-                                     g_requested.load(std::memory_order_relaxed));
+                                     queued_capture || g_requested.load(std::memory_order_relaxed));
     if (!plan.save && !plan.preview)
         return;
+    const u64 capture = plan.save && queued_capture && g_capture.Claim(queued_capture)
+                            ? queued_capture : 0;
     const bool save = plan.save && g_requested.exchange(false, std::memory_order_relaxed);
+    if (!save && !capture && !plan.preview) return;
     const bool map = plan.preview && plan.preview->owner == PreviewOwner::CompanionMap;
     if (map) {
         target = header.ui.companion_map - 1;
@@ -231,20 +272,23 @@ void Record(Memory& memory, vk::CommandBuffer cmd, const Scene::Header& header, 
     }
 #endif
     const u64 bytes = u64{extent.width} * extent.height * PixelBytes;
-    if (g_buffer.size < bytes) {
+    if (g_buffer.size < bytes || g_buffer.mapped == nullptr) {
         memory.Destroy(g_buffer);
         g_buffer =
             memory.CreateBuffer(bytes, vk::BufferUsageFlagBits::eTransferDst, Placement::Readback);
         if (g_buffer.mapped == nullptr) {
             LOG_ERROR(Render_Vulkan, "GR2port: no memory to read back a screenshot of {}x{}",
                       extent.width, extent.height);
+#ifdef __ANDROID__
+            g_capture.Fail(capture);
+#endif
             return;
         }
     }
 #ifdef __ANDROID__
     if (plan.preview && !g_preview_queue.IsCurrent(*plan.preview)) {
         plan.preview.reset();
-        if (!save)
+        if (!save && !capture)
             return;
     }
 #endif
@@ -253,6 +297,7 @@ void Record(Memory& memory, vk::CommandBuffer cmd, const Scene::Header& header, 
     g_extent = extent;
 #ifdef __ANDROID__
     g_save_inflight = save;
+    g_capture_inflight = capture;
     g_preview_inflight = plan.preview;
     g_map_stamp_inflight = map ? std::optional{header.ui.companion_map_stamp} : std::nullopt;
 #endif
@@ -273,11 +318,18 @@ void Collect(u32 slot) {
         // Cancellation or a newer request may have won while the pixels were copied.
         g_preview_queue.Publish(*preview, std::move(frame));
     }
-    if (!g_save_inflight) {
-        return;
+    const u64 captured = std::exchange(g_capture_inflight, 0);
+    const u64 ticket = captured && g_capture.BeginWrite(captured) ? captured : 0;
+    if (!g_save_inflight && !ticket) return;
+    try {
+        Save(std::vector<u8>(g_buffer.mapped, end), g_extent, NextPath(), ticket);
+    } catch (const std::exception& error) {
+        g_capture.Fail(ticket);
+        LOG_ERROR(Render_Vulkan, "GR2port: screenshot could not start writing: {}", error.what());
     }
-#endif
+#else
     Save(std::vector<u8>(g_buffer.mapped, end), g_extent, NextPath());
+#endif
 }
 
 } // namespace Gr2Port::Screenshot

@@ -241,7 +241,18 @@ public class CompanionIterationTest {
         static int normalReleases;
         static int mapPreviewCancellations, cameraPreviewCancellations;
         static int waypointResult;
+        static long objectiveResult, requestedObjectivePage, requestedObjectiveView, cancelledObjective;
+        @Implementation protected static long nativeRequestMapObjective(long page, long view) {
+            requestedObjectivePage = page;
+            requestedObjectiveView = view;
+            return 51L;
+        }
+        @Implementation protected static long nativeMapObjectiveResult(long id) {
+            return id == 51L ? objectiveResult : -2L;
+        }
+        @Implementation protected static void nativeCancelMapObjective(long id) { cancelledObjective = id; }
         static String missionWaypointResult;
+        static long canceledMissionWaypoint;
         static final java.util.List<String> missionWaypointActions = new java.util.ArrayList<>();
         static long mapPage, mapView, tappedProjection;
         static boolean dragAccepted = true;
@@ -269,6 +280,9 @@ public class CompanionIterationTest {
         }
         @Implementation protected static String nativeMissionWaypointResult(long request) {
             return missionWaypointResult;
+        }
+        @Implementation protected static void nativeCancelMissionWaypoint(long request) {
+            canceledMissionWaypoint = request;
         }
         @Implementation protected static boolean nativeMapDrag(float x, float y, boolean active) {
             if (!active) normalReleases++;
@@ -413,6 +427,10 @@ public class CompanionIterationTest {
         int menuOverWorld = world | 1024;
         int district = 32 | 64 | 2048;
         CancelDragRecorder.actions.clear();
+        CancelDragRecorder.objectiveResult = 0;
+        set("nativeMapFramePage", CancelDragRecorder.mapPage = 4L);
+        set("nativeMapFrameView", CancelDragRecorder.mapView = 8L);
+        set("nativeMapFrameProjection", 32L);
         openMap(menuOverWorld, 100L, false);
         call("showObjective", new Class<?>[0]);
         set("objectiveUntil", 3_000L);
@@ -428,8 +446,71 @@ public class CompanionIterationTest {
 
         openMap(district, 180L);
         call("pollMapObjective", new Class<?>[]{long.class}, 190L);
-        assertEquals(java.util.List.of(17, 17, 21), CancelDragRecorder.actions);
+        assertEquals(java.util.List.of(17, 17), CancelDragRecorder.actions);
+        assertEquals(4L, CancelDragRecorder.requestedObjectivePage);
+        assertEquals(8L, CancelDragRecorder.requestedObjectiveView);
+        assertEquals(51L, get("objectiveRequest"));
+        openMap(32 | 64 | 1024, 210L, false); // Guest opened its own objective quick menu.
+        call("pollMapObjective", new Class<?>[]{long.class}, 219L);
+        assertEquals("No competing Back from the shortcut", java.util.List.of(17, 17), CancelDragRecorder.actions);
+        openMap(district, 240L);
+        CancelDragRecorder.objectiveResult = 42L;
+        call("pollMapObjective", new Class<?>[]{long.class}, 250L);
+        assertEquals("An older district image is not proof", 51L, get("objectiveRequest"));
+        set("nativeMapFrameProjection", 43L);
+        call("pollMapObjective", new Class<?>[]{long.class}, 260L);
         assertEquals(0L, get("objectiveUntil"));
+        assertEquals("Objective action applied", text("waypointConfirmation"));
+    }
+
+    @Test
+    @Config(shadows = CancelDragRecorder.class)
+    public void objectiveShortcutRequiresAFreshFrameAndReportsUnavailableOrTimeout() throws Exception {
+        int district = 32 | 64 | 2048;
+        set("nativeMapFramePage", CancelDragRecorder.mapPage = 5L);
+        set("nativeMapFrameView", CancelDragRecorder.mapView = 3L);
+        CancelDragRecorder.requestedObjectivePage = 0;
+        openMap(district, 100L);
+        call("showObjective", new Class<?>[0]);
+        set("objectiveUntil", 3_000L);
+        call("pollMapObjective", new Class<?>[]{long.class}, 800L);
+        assertEquals(0L, CancelDragRecorder.requestedObjectivePage);
+        call("pollMapObjective", new Class<?>[]{long.class}, 3_000L);
+        assertEquals("Objective map timed out", text("waypointConfirmation"));
+
+        openMap(district, 3_010L);
+        call("showObjective", new Class<?>[0]);
+        set("objectiveUntil", 6_000L);
+        call("pollMapObjective", new Class<?>[]{long.class}, 3_020L);
+        CancelDragRecorder.objectiveResult = -1;
+        call("pollMapObjective", new Class<?>[]{long.class}, 3_030L);
+        assertEquals("Objective unavailable here", text("waypointConfirmation"));
+        assertEquals(0L, get("objectiveRequest"));
+    }
+
+    @Test
+    @Config(shadows = CancelDragRecorder.class)
+    public void objectiveShortcutRejectsRebuiltPageAndCancelsOnTabExit() throws Exception {
+        int district = 32 | 64 | 2048;
+        set("nativeMapFramePage", CancelDragRecorder.mapPage = 6L);
+        set("nativeMapFrameView", CancelDragRecorder.mapView = 7L);
+        openMap(district, 100L);
+        call("showObjective", new Class<?>[0]);
+        set("objectiveUntil", 3_000L);
+        call("pollMapObjective", new Class<?>[]{long.class}, 110L);
+        CancelDragRecorder.objectiveResult = 65L;
+        set("nativeMapFrameProjection", 66L);
+        set("nativeMapFramePage", CancelDragRecorder.mapPage = 8L);
+        call("pollMapObjective", new Class<?>[]{long.class}, 120L);
+        assertEquals("Objective action interrupted", text("waypointConfirmation"));
+
+        call("showObjective", new Class<?>[0]);
+        set("objectiveUntil", 3_000L);
+        call("pollMapObjective", new Class<?>[]{long.class}, 130L);
+        CancelDragRecorder.cancelledObjective = 0;
+        call("showPage", new Class<?>[]{int.class}, 1);
+        assertEquals(51L, CancelDragRecorder.cancelledObjective);
+        assertEquals(0L, get("objectiveRequest"));
     }
 
     @Test
@@ -734,6 +815,67 @@ public class CompanionIterationTest {
         assertNotNull(labeled(body, "Clear waypoint Side mission 01"));
     }
 
+    @Test
+    @Config(shadows = CancelDragRecorder.class)
+    public void startingTrackedMissionLeavesOnlyGuestConfirmedClearOnActiveCard() throws Exception {
+        page(1);
+        set("gameState", 0);
+        CancelDragRecorder.missionWaypointActions.clear();
+        CancelDragRecorder.missionWaypointResult = null;
+        View body = (View) get("body");
+        journal("1{\"CurrentMissionName\":\"ep04\",\"availableMissions\":[\"sm01\",\"cm03\"],"
+                + "\"waypointRevision\":1,\"selectedMission\":\"\"}");
+        assertTrue(labeled(body, "Set waypoint Side mission 01").performClick());
+        CancelDragRecorder.missionWaypointResult = "{\"revision\":2,\"selectedMission\":\"sm01\"}";
+        call("pollMissionWaypoint", new Class<?>[]{long.class}, 100L);
+        String active = "1{\"CurrentMissionName\":\"sm01\",\"availableMissions\":[\"cm03\"],";
+        journal(active + "\"waypointRevision\":3,\"selectedMission\":\"sm01\"}");
+        View objective = (View) get("missionObjectiveButton");
+        View card = (View) objective.getParent();
+        View clear = labeled(card, "Clear waypoint Side mission 01");
+        View ready = labeled(body, "Set waypoint Challenge mission 03");
+        assertNotNull(clear);
+        assertNotNull(ready);
+        assertTrue(clear.isEnabled());
+        assertTrue(clear.performClick());
+        assertFalse(clear.isEnabled());
+        CancelDragRecorder.missionWaypointResult = "{\"revision\":4,\"selectedMission\":\"\"}";
+        call("pollMissionWaypoint", new Class<?>[]{long.class}, 101L);
+        assertEquals(View.GONE, clear.getVisibility());
+        assertFalse(clear.isEnabled());
+        assertNull(labeled(body, "Set waypoint Side mission 01"));
+        assertSame(objective, get("missionObjectiveButton"));
+        assertSame(ready, labeled(body, "Set waypoint Challenge mission 03"));
+
+        journal(active + "\"waypointRevision\":3,\"selectedMission\":\"sm01\"}");
+        assertEquals(View.GONE, clear.getVisibility());
+        journal(active + "\"waypointRevision\":5,\"selectedMission\":\"sm01\"}");
+        assertSame(clear, labeled(card, "Clear waypoint Side mission 01"));
+        assertEquals(View.VISIBLE, clear.getVisibility());
+        // The game can also clear a waypoint independently (without an Android request).
+        journal(active + "\"waypointRevision\":6,\"selectedMission\":\"\"}");
+        assertEquals(View.GONE, clear.getVisibility());
+        clear.performClick();
+        assertEquals(java.util.List.of("set:sm01", "clear:sm01"), CancelDragRecorder.missionWaypointActions);
+    }
+
+    @Test public void sharedEpisodeTitleIsNotAWaypointId() throws Exception {
+        page(1);
+        set("gameState", 0);
+        set("missionText", new org.json.JSONObject("{\"ep04\":\"Same title\"}"));
+        String active = "1{\"CurrentMissionName\":\"eps04_a\",\"availableMissions\":[\"ep04\"],";
+        journal(active + "\"waypointRevision\":1,\"selectedMission\":\"ep04\"}");
+        View card = (View) ((View) get("missionObjectiveButton")).getParent();
+        View readyClear = labeled((View) get("body"), "Clear waypoint Same title");
+        assertNotNull(readyClear);
+        assertNull(labeled(card, "Clear waypoint Same title"));
+        journal(active + "\"waypointRevision\":2,\"selectedMission\":\"eps04\"}");
+        View activeClear = labeled(card, "Clear waypoint Same title");
+        assertNotNull(activeClear);
+        assertNotSame(readyClear, activeClear);
+        assertEquals("Set waypoint Same title", readyClear.getContentDescription());
+    }
+
     @Test public void objectiveTextRefreshKeepsMissionControlsInPlace() throws Exception {
         set("gameState", 0);
         page(1);
@@ -817,6 +959,29 @@ public class CompanionIterationTest {
         assertNotNull(labeled(body, "Set waypoint Side mission 01"));
     }
 
+    @Test
+    @Config(shadows = CancelDragRecorder.class)
+    public void waypointExpiryStillAcceptsACommitAlreadyInProgress() throws Exception {
+        set("gameState", 0);
+        page(1);
+        journal("1{\"availableMissions\":[\"sm01\"]}");
+        View track = labeled((View) get("body"), "Set waypoint Side mission 01");
+        CancelDragRecorder.missionWaypointResult = null;
+        CancelDragRecorder.canceledMissionWaypoint = 0;
+        assertTrue(track.performClick());
+        set("missionWaypointUntil", 100L);
+        call("pollMissionWaypoint", new Class<?>[]{long.class}, 100L);
+        assertEquals(77L, CancelDragRecorder.canceledMissionWaypoint);
+        assertEquals(77L, get("missionWaypointRequest"));
+        assertFalse(track.isEnabled());
+
+        CancelDragRecorder.missionWaypointResult = "{\"revision\":1,\"selectedMission\":\"sm01\"}";
+        call("pollMissionWaypoint", new Class<?>[]{long.class}, 110L);
+        assertEquals(0L, get("missionWaypointRequest"));
+        assertEquals("Clear waypoint Side mission 01", track.getContentDescription());
+        assertTrue(track.isEnabled());
+    }
+
     @Test public void unknownAreaDoesNotReuseOldLocation() throws Exception {
         metrics("{\"area\":\"cc_a_root\",\"values\":[70,100,100,50,100,100]}");
         assertEquals("Auldnoir", text("areaStatus"));
@@ -878,6 +1043,8 @@ public class CompanionIterationTest {
     }
 
     @Test public void cameraDisconnectClearsStatusAndRequestsFreshFrameOnReconnect() throws Exception {
+        view.setActivityForeground(true);
+        view.onStart();
         page(3);
         set("gameState", 4);
         call("updateCameraControls", new Class<?>[0]);
@@ -912,6 +1079,8 @@ public class CompanionIterationTest {
     }
 
     @Test public void cameraActionsStayDisabledWhileTheGameIsBusy() throws Exception {
+        view.setActivityForeground(true);
+        view.onStart();
         page(3);
         set("gameState", 4 | 8 | 16);
         call("updateCameraControls", new Class<?>[0]);
@@ -940,6 +1109,50 @@ public class CompanionIterationTest {
             polled++;
             return result;
         }
+    }
+
+    @Implements(CompanionPresentation.class)
+    public static class ScreenshotWriter extends ShadowDialog {
+        static long id;
+        static String result;
+        @Implementation protected static long nativeRequestScreenshot() { return ++id; }
+        @Implementation protected static long nativeLatestScreenshot() { return id; }
+        @Implementation protected static String nativeScreenshotResult(long request) {
+            return request == id ? result : "";
+        }
+    }
+
+    @Test
+    @Config(shadows = ScreenshotWriter.class)
+    public void saveAcknowledgesOnlyWrittenPngAndReattachesAcrossCameraPages() throws Exception {
+        ScreenshotWriter.id = 0;
+        ScreenshotWriter.result = null;
+        view.setActivityForeground(true);
+        view.onStart();
+        page(3);
+        set("gameState", 0);
+        call("updateCameraControls", new Class<?>[0]);
+        Button save = (Button) get("captureButton");
+        assertTrue(save.performClick());
+        assertFalse(save.isEnabled());
+        assertEquals("Saving PNG…", text("screenshotStatus"));
+        call("requestScreenshot", new Class<?>[0]);
+        assertEquals(1L, ScreenshotWriter.id);
+        page(1);
+        page(3);
+        assertEquals("Saving PNG…", text("screenshotStatus"));
+        ScreenshotWriter.result = "scene.png";
+        call("pollScreenshot", new Class<?>[0]);
+        assertEquals("Saved to GR2port screenshots: scene.png", text("screenshotStatus"));
+        save = (Button) get("captureButton");
+        assertTrue(save.isEnabled());
+        ScreenshotWriter.result = null;
+        assertTrue(save.performClick());
+        assertEquals(2L, ScreenshotWriter.id);
+        ScreenshotWriter.result = "";
+        call("pollScreenshot", new Class<?>[0]);
+        assertEquals("Screenshot not saved. Try again.", text("screenshotStatus"));
+        assertTrue(save.isEnabled());
     }
 
     @Test

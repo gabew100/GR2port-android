@@ -27,7 +27,8 @@ permissions:
 
 concurrency:
   group: android-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ !inputs.release }}
+  # Let the Companion's full APK build finish while newer changes queue.
+  cancel-in-progress: ${{ !inputs.release && (github.event_name != 'push' || github.ref != 'refs/heads/android/companion-iteration') }}
 
 jobs:
   build:
@@ -70,11 +71,14 @@ jobs:
         run: |
           bash android/tests/run-companion-ui-tests.sh
           python3 android/tests/test_companion_map_trace.py
-      - name: Test Companion native preview ownership
+      - name: Test Companion native preview and waypoint state
         run: |
           g++ -std=c++20 -pthread -Isrc android/tests/CompanionPreviewQueueTest.cpp \
             -o "$RUNNER_TEMP/companion-preview-queue-test"
           "$RUNNER_TEMP/companion-preview-queue-test"
+          g++ -std=c++20 -pthread -Isrc android/tests/MissionWaypointMailboxTest.cpp \
+            -o "$RUNNER_TEMP/mission-waypoint-test"
+          "$RUNNER_TEMP/mission-waypoint-test"
       - name: Set up Android command-line tools
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:

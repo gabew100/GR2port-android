@@ -84,11 +84,11 @@ void SDLCALL ApplyViewfinderRequest(void* userdata) {
 enum class CompanionAction : int {
     Normal, Lunar, Jupiter, Map, Menu, Camera, HideUi, Collection, PictureRoll, Capture,
     MapLeft, MapRight, MapUp, MapDown, MapZoomOut, MapZoomIn, MapSelect, MapBack,
-    MapMenu, MapWorld, MapCenter, MapFindObjective
+    MapMenu, MapWorld, MapCenter
 };
-static_assert(static_cast<int>(CompanionAction::MapFindObjective) -
+static_assert(static_cast<int>(CompanionAction::MapCenter) -
                   static_cast<int>(CompanionAction::MapLeft) + 1 ==
-              static_cast<int>(MapAction::FindObjective));
+              static_cast<int>(MapAction::Center));
 
 bool IsStyle(CompanionAction action) {
     return action <= CompanionAction::Jupiter;
@@ -159,11 +159,6 @@ void SDLCALL StartCompanionPress(void* userdata) {
         return;
     }
     const bool camera = Gr2Port::PhotoUi::CameraOut();
-    if (*action == CompanionAction::Capture) {
-        Gr2Port::Screenshot::Request();
-        finish();
-        return;
-    }
     const bool map_action = *action >= CompanionAction::MapLeft;
     if ((map_action && !Gr2Port::PlayerControl::NativeMapOpen()) ||
         (!map_action && *action >= CompanionAction::Collection && !camera) ||
@@ -540,8 +535,9 @@ Java_org_gr2port_android_CompanionPresentation_nativeMapTile(JNIEnv* env, jclass
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_org_gr2port_android_CompanionPresentation_nativeAction(JNIEnv*, jclass, jint action) {
-    if (action < 0 || action > static_cast<int>(CompanionAction::MapFindObjective)) return JNI_FALSE;
-    if (action == static_cast<int>(CompanionAction::HideUi)) return JNI_FALSE;
+    if (action < 0 || action > static_cast<int>(CompanionAction::MapCenter)) return JNI_FALSE;
+    if (action == static_cast<int>(CompanionAction::HideUi) ||
+        action == static_cast<int>(CompanionAction::Capture)) return JNI_FALSE;
     const int first_map_action = static_cast<int>(CompanionAction::MapLeft);
     if (action >= first_map_action && Gr2Port::PlayerControl::CompanionMapOpen()) {
         return Gr2Port::PlayerControl::SendCompanionMapAction(
@@ -559,6 +555,25 @@ Java_org_gr2port_android_CompanionPresentation_nativeAction(JNIEnv*, jclass, jin
     }
     request.release();
     return JNI_TRUE;
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_org_gr2port_android_CompanionPresentation_nativeRequestScreenshot(JNIEnv*, jclass) {
+    const std::lock_guard lock(viewfinder_mutex);
+    return viewfinder_active && Input::GameFunctions::HasObservedStyle()
+        ? static_cast<jlong>(Gr2Port::Screenshot::RequestCompanionSave()) : 0;
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_org_gr2port_android_CompanionPresentation_nativeLatestScreenshot(JNIEnv*, jclass) {
+    return static_cast<jlong>(Gr2Port::Screenshot::LatestCompanionSave());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_gr2port_android_CompanionPresentation_nativeScreenshotResult(JNIEnv* env, jclass,
+                                                                     jlong request) {
+    const auto result = Gr2Port::Screenshot::CompanionSaveResult(static_cast<u64>(request));
+    return result ? env->NewStringUTF(result->c_str()) : nullptr;
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -621,6 +636,22 @@ Java_org_gr2port_android_CompanionPresentation_nativeCancelMapDrag(JNIEnv*, jcla
 }
 
 extern "C" JNIEXPORT jlong JNICALL
+Java_org_gr2port_android_CompanionPresentation_nativeRequestMapObjective(JNIEnv*, jclass, jlong page,
+                                                                       jlong view) {
+    return Gr2Port::PlayerControl::RequestMapObjective(page, view);
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_org_gr2port_android_CompanionPresentation_nativeMapObjectiveResult(JNIEnv*, jclass, jlong id) {
+    return Gr2Port::PlayerControl::MapObjectiveResult(id);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_gr2port_android_CompanionPresentation_nativeCancelMapObjective(JNIEnv*, jclass, jlong id) {
+    Gr2Port::PlayerControl::CancelMapObjective(id);
+}
+
+extern "C" JNIEXPORT jlong JNICALL
 Java_org_gr2port_android_CompanionPresentation_nativeClearMapWaypoint(JNIEnv*, jclass) {
     return static_cast<jlong>(Gr2Port::PlayerControl::ClearCompanionMapWaypoint());
 }
@@ -651,6 +682,11 @@ Java_org_gr2port_android_CompanionPresentation_nativeMissionWaypointResult(JNIEn
         {"revision", reply.revision}, {"selectedMission", reply.selected},
     }.dump();
     return env->NewStringUTF(json.c_str());
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_gr2port_android_CompanionPresentation_nativeCancelMissionWaypoint(JNIEnv*, jclass, jlong request) {
+    Gr2Port::PlayerControl::CancelMissionWaypoint(static_cast<u64>(request));
 }
 
 extern "C" JNIEXPORT jlong JNICALL

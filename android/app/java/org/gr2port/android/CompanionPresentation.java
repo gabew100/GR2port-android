@@ -74,10 +74,10 @@ final class CompanionPresentation extends Presentation {
     private static final Typeface TEXT = Typeface.create("sans-serif", Typeface.NORMAL);
     private static final Typeface MEDIUM = Typeface.create("sans-serif-medium", Typeface.NORMAL);
     private static final Typeface HEADING = Typeface.create("sans-serif-black", Typeface.NORMAL);
-    private static final int CAMERA = 5, ROLL = 8, CAPTURE = 9;
+    private static final int CAMERA = 5, ROLL = 8;
     private static final int MAP_LEFT = 10, MAP_RIGHT = 11, MAP_UP = 12, MAP_DOWN = 13,
             MAP_ZOOM_OUT = 14, MAP_ZOOM_IN = 15, MAP_SELECT = 16, MAP_BACK = 17,
-            MAP_MENU = 18, MAP_WORLD = 19, MAP_CENTER = 20, MAP_FIND_OBJECTIVE = 21;
+            MAP_MENU = 18, MAP_WORLD = 19, MAP_CENTER = 20;
     private static final int STATE_CAMERA = 4, STATE_VIEWFINDER_HIDDEN = 8, STATE_BUSY = 16,
             STATE_NATIVE_MAP = 32, STATE_COMPANION_MAP = 64,
             STATE_MAP_WORLD = 256, STATE_MAP_FOLLOWING = 512, STATE_MAP_MENU = 1024,
@@ -107,6 +107,9 @@ final class CompanionPresentation extends Presentation {
     private static native byte[] nativeMissionText();
     private static native byte[][] nativeMenuArt();
     private static native boolean nativeAction(int action);
+    private static native long nativeRequestScreenshot();
+    private static native long nativeLatestScreenshot();
+    private static native String nativeScreenshotResult(long request);
     private static native long nativeRequestPreview();
     private static native void nativeCancelCameraPreviews();
     private static native void nativeCancelMapPreviews();
@@ -121,10 +124,14 @@ final class CompanionPresentation extends Presentation {
     private static native boolean nativeMapDrag(float x, float y, boolean active);
     private static native void nativeCancelMapDrag();
     private static native long nativeMapTap(long projection, float x, float y, float radius);
+    private static native long nativeRequestMapObjective(long page, long view);
+    private static native long nativeMapObjectiveResult(long request);
+    private static native void nativeCancelMapObjective(long request);
     private static native long nativeClearMapWaypoint();
     private static native int nativeMapWaypointResult(long request);
     private static native long nativeRequestMissionWaypoint(String mission, boolean clear);
     private static native String nativeMissionWaypointResult(long request);
+    private static native void nativeCancelMissionWaypoint(long request);
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -143,6 +150,8 @@ final class CompanionPresentation extends Presentation {
     private NativeMapView nativeMapView;
     private ImageView cameraPreview;
     private TextView cameraPreviewStatus, cameraStatus;
+    private TextView screenshotStatus;
+    private long screenshotRequest;
     private Button cameraButton, hideButton, rollButton, captureButton;
     private final int initialTab;
     private int tab = -1;
@@ -158,7 +167,7 @@ final class CompanionPresentation extends Presentation {
     private boolean mapInputReady;
     private long mapWaypointRequest, mapWaypointUntil;
     private boolean clearingMapWaypoint, mapWaypointNoticeCurrent;
-    private long objectiveUntil;
+    private long objectiveUntil, objectiveRequest, objectivePage;
     private int objectiveReturningFrom = -1;
     private long nextJournalSample;
     private boolean journalLoading;
@@ -181,11 +190,13 @@ final class CompanionPresentation extends Presentation {
     private static final class MissionWaypointButton {
         final String id, name;
         final Button button;
+        final boolean clearOnly;
 
-        MissionWaypointButton(String id, String name, Button button) {
+        MissionWaypointButton(String id, String name, Button button, boolean clearOnly) {
             this.id = id;
             this.name = name;
             this.button = button;
+            this.clearOnly = clearOnly;
         }
     }
     private long missionWaypointRequest, missionWaypointUntil, missionWaypointNoticeUntil;
@@ -365,6 +376,7 @@ final class CompanionPresentation extends Presentation {
 
     @Override protected void onStop() {
         stopped = true;
+        cancelMapObjective();
         viewfinderStarted = false;
         updateViewfinderCommandAvailability();
         retireCameraPreviewRequest();
@@ -400,6 +412,7 @@ final class CompanionPresentation extends Presentation {
                 if (gameState >= 0) pollMissionWaypoint(now);
                 pollCompanionData(now);
                 if (tab == CAMERA_TAB) {
+                    pollScreenshot();
                     updateCameraPreview(now);
                     pollViewfinderCommand();
                     if (gameState >= 0) pollCamera(now);
@@ -423,7 +436,8 @@ final class CompanionPresentation extends Presentation {
             gameDataGeneration++;
             nextJournalSample = 0;
             if (gameState < 0) {
-                objectiveUntil = 0;
+                cancelMapObjective();
+                cancelMissionWaypointBeforeCommit();
                 missionWaypointRequest = 0;
                 missionWaypointNoticeUntil = 0;
                 missionWaypointMessage = "";
@@ -659,6 +673,7 @@ final class CompanionPresentation extends Presentation {
     }
 
     private void mapAction(int action) {
+        cancelMapObjective();
         mapAction(action, SystemClock.elapsedRealtime());
     }
 
@@ -697,6 +712,7 @@ final class CompanionPresentation extends Presentation {
 
     private void startMapWaypoint(long request, boolean clear) {
         long now = SystemClock.elapsedRealtime();
+        cancelMapObjective();
         mapWaypointNoticeCurrent = true;
         if (request == 0) {
             showMapWaypointNotice("Waypoint unavailable", now + WAYPOINT_NOTICE_MS);
@@ -734,21 +750,57 @@ final class CompanionPresentation extends Presentation {
     }
 
     private void showObjective() {
+        cancelMapObjective();
         showPage(MAP_TAB);
         objectiveUntil = SystemClock.elapsedRealtime() + MAP_TIMEOUT_MS;
         objectiveReturningFrom = -1;
     }
 
+    private void cancelMapObjective() {
+        if (objectiveRequest != 0) {
+            try { nativeCancelMapObjective(objectiveRequest); } catch (UnsatisfiedLinkError ignored) { }
+        }
+        objectiveRequest = objectivePage = objectiveUntil = 0;
+        objectiveReturningFrom = -1;
+    }
+
+    private void finishMapObjective(String message, long now) {
+        cancelMapObjective();
+        if (mapWaypointRequest != 0) return;
+        mapWaypointNoticeCurrent = false;
+        showMapWaypointNotice(message, now + WAYPOINT_NOTICE_MS);
+    }
+
     private void pollMapObjective(long now) {
         if (objectiveUntil == 0) return;
         if (now >= objectiveUntil) {
-            objectiveUntil = 0;
-            if (mapWaypointRequest == 0) {
-                mapWaypointNoticeCurrent = false;
-                showMapWaypointNotice("Objective map unavailable here", now + WAYPOINT_NOTICE_MS);
+            finishMapObjective("Objective map timed out", now);
+            return;
+        }
+        updateMapInput(now);
+        if (objectivePage != 0 && ((nativeMapFramePage != 0 && nativeMapFramePage != objectivePage) ||
+                !state(STATE_COMPANION_MAP))) {
+            finishMapObjective("Objective action interrupted", now);
+            return;
+        }
+        if (objectiveRequest != 0) {
+            long result = nativeMapObjectiveResult(objectiveRequest);
+            if (result < 0) {
+                finishMapObjective(result == -3 ? "Objective map timed out" :
+                        result == -2 ? "Objective action interrupted" : "Objective unavailable here", now);
+            } else if (result > 0 && mapInputReady && state(STATE_DISTRICT_READY) &&
+                    nativeMapFramePage == objectivePage && nativeMapFrameProjection >= result) {
+                // The matching post-command guest frame, not the old district image, is visible.
+                finishMapObjective("Objective action applied", now);
             }
-        } else if (state(STATE_DISTRICT_READY) && mapAction(MAP_FIND_OBJECTIVE, now)) {
-            objectiveUntil = 0;
+            return; // The guest now owns its quick menu; never send a competing Back.
+        }
+        if (!state(STATE_COMPANION_MAP) || !mapInputReady || nativeMapFramePage == 0) return;
+        objectivePage = nativeMapFramePage;
+        if (state(STATE_DISTRICT_READY)) {
+            objectiveRequest = nativeRequestMapObjective(objectivePage, nativeMapFrameView);
+            if (objectiveRequest == 0) finishMapObjective("Objective unavailable here", now);
+            else objectiveUntil = now + MAP_TIMEOUT_MS;
         } else if (state(STATE_MAP_WORLD) || state(STATE_MAP_MENU)) {
             int sourceView = mapViewIdentity();
             // Closing the quick menu may expose World before a second Back can return to District.
@@ -994,6 +1046,7 @@ final class CompanionPresentation extends Presentation {
                 frameBounds.set(frame.getBounds());
                 getImageMatrix().mapRect(frameBounds);
                 if (!insideVisibleFrame(event)) return false;
+                cancelMapObjective();
                 // Use what was under the player's finger before Kat or the map moved.
                 tapProjection = nativeMapFrameProjection;
                 gestureActive = true;
@@ -1073,7 +1126,7 @@ final class CompanionPresentation extends Presentation {
     private void showPage(int index) {
         if (index == tab) return;
         if (index != MAP_TAB) {
-            objectiveUntil = 0;
+            cancelMapObjective();
             mapWaypointRequest = 0;
             mapWaypointNoticeCurrent = false;
             showMapWaypointNotice("", 0);
@@ -1390,6 +1443,10 @@ final class CompanionPresentation extends Presentation {
             LinearLayout.LayoutParams space = new LinearLayout.LayoutParams(-2, -2);
             space.topMargin = dp(5);
             card.addView(objective, space);
+            // Starting a tracked mission may keep or clear its waypoint in the guest.
+            // Bind to the observed selection, not to the transition or localized title.
+            card.addView(missionWaypointButton(current, title, true),
+                    new LinearLayout.LayoutParams(-2, -2));
             append(liveJournal, card, 14);
         }
         boolean selectedOutsideList = !trackedMissionOutsideReadyList(current, ready).isEmpty();
@@ -1460,13 +1517,22 @@ final class CompanionPresentation extends Presentation {
         info.addView(heading(name, 18));
         if (!name.equals(kind)) info.addView(label(kind, 13, MUTED));
         row.addView(info, weight());
-        Button track = button("", () -> requestMissionWaypoint(id, id.equals(trackedMission)));
-        MissionWaypointButton control = new MissionWaypointButton(id, name, track);
-        updateMissionWaypointButton(control, canRequestMissionWaypoint());
-        missionWaypointButtons.add(control);
-        row.addView(track, spacedButton());
+        row.addView(missionWaypointButton(id, name, false), spacedButton());
         append(liveJournal, row, 3);
         rule(liveJournal);
+    }
+
+    private Button missionWaypointButton(String id, String name, boolean clearOnly) {
+        Button button = button("", () -> {
+            boolean tracked = id.equals(trackedMission);
+            if (clearOnly && (!tracked || !id.equals(CompanionUiState.journalMissionId(
+                    journal.optString("CurrentMissionName"))))) return;
+            requestMissionWaypoint(id, tracked);
+        });
+        MissionWaypointButton control = new MissionWaypointButton(id, name, button, clearOnly);
+        updateMissionWaypointButton(control, canRequestMissionWaypoint());
+        missionWaypointButtons.add(control);
+        return button;
     }
 
     private boolean canRequestMissionWaypoint() {
@@ -1483,13 +1549,15 @@ final class CompanionPresentation extends Presentation {
 
     private void updateMissionWaypointButton(MissionWaypointButton control, boolean enabled) {
         boolean tracked = control.id.equals(trackedMission);
-        String action = tracked ? "Clear waypoint" : "Set waypoint";
+        String action = (tracked || control.clearOnly) ? "Clear waypoint" : "Set waypoint";
+        boolean visible = !control.clearOnly || tracked;
+        control.button.setVisibility(visible ? View.VISIBLE : View.GONE);
         setText(control.button, action);
-        String description = action + " " + control.name;
+        String description = visible ? action + " " + control.name : null;
         if (!TextUtils.equals(control.button.getContentDescription(), description))
             control.button.setContentDescription(description);
         control.button.setSelected(tracked);
-        control.button.setEnabled(enabled);
+        control.button.setEnabled(visible && enabled);
     }
 
     // Acknowledgements and journal samples share a monotonic sequence generated on the guest thread.
@@ -1539,8 +1607,13 @@ final class CompanionPresentation extends Presentation {
             }
             return;
         }
+        if (missionWaypointUntil != 0 && now >= missionWaypointUntil) {
+            cancelMissionWaypointBeforeCommit();
+            missionWaypointUntil = 0;
+        }
         String result = nativeMissionWaypointResult(missionWaypointRequest);
-        if (result == null && now < missionWaypointUntil) return;
+        // A timeout can retire queued work, but cannot undo a guest write already in progress.
+        if (result == null) return;
         String oldTrackedSection = tab == MISSIONS_TAB ? trackedMissionOutsideReadyList() : "";
         boolean confirmed = false;
         if (result != null && !result.isEmpty()) {
@@ -1562,6 +1635,13 @@ final class CompanionPresentation extends Presentation {
             renderLiveJournal();
         else
             updateMissionWaypointUi();
+    }
+
+    private void cancelMissionWaypointBeforeCommit() {
+        if (missionWaypointRequest == 0) return;
+        try {
+            nativeCancelMissionWaypoint(missionWaypointRequest);
+        } catch (UnsatisfiedLinkError ignored) { }
     }
 
     private void renderGear() {
@@ -1762,10 +1842,20 @@ final class CompanionPresentation extends Presentation {
         styleButton(cameraButton, true);
         actions.addView(cameraButton, new LinearLayout.LayoutParams(-1, -2));
         hideButton = button("Hide viewfinder", this::requestViewfinderCommand);
-        captureButton = button("Save screenshot", () -> send(CAPTURE, "Screenshot requested"));
+        captureButton = button("Save screenshot", this::requestScreenshot);
         rollButton = button("Picture roll", () -> send(ROLL, "Opens on the main screen"));
         append(actions, hideButton, 5);
         append(actions, captureButton, 5);
+        screenshotStatus = label("Port PNGs are separate from the game’s picture roll.", 13, MUTED);
+        screenshotStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        append(actions, screenshotStatus, 3);
+        try {
+            screenshotRequest = nativeLatestScreenshot();
+            if (screenshotRequest != 0) {
+                setText(screenshotStatus, "Saving PNG…");
+                pollScreenshot();
+            }
+        } catch (UnsatisfiedLinkError ignored) { }
         append(actions, rollButton, 5);
         cameraStatus = label("", 13, GOLD);
         cameraStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -1792,8 +1882,29 @@ final class CompanionPresentation extends Presentation {
         hideButton.setVisibility(camera ? View.VISIBLE : View.GONE);
         setText(hideButton, state(STATE_VIEWFINDER_HIDDEN) ? "Show viewfinder" : "Hide viewfinder");
         hideButton.setEnabled(ready && camera && viewfinderCommandsArmed);
-        captureButton.setEnabled(ready);
+        captureButton.setEnabled(ready && viewfinderCommandsArmed && screenshotRequest == 0);
         rollButton.setEnabled(ready && camera);
+    }
+
+    private void requestScreenshot() {
+        if (screenshotRequest != 0 || !viewfinderCommandsArmed || gameState < 0 ||
+                state(STATE_BUSY) || viewfinderRequest != 0) return;
+        try {
+            screenshotRequest = nativeRequestScreenshot();
+        } catch (UnsatisfiedLinkError ignored) { }
+        setText(screenshotStatus, screenshotRequest == 0 ? "Screenshot unavailable. Try again." :
+                "Saving PNG…");
+        updateCameraControls();
+    }
+
+    private void pollScreenshot() {
+        if (screenshotRequest == 0 || screenshotStatus == null) return;
+        String filename = nativeScreenshotResult(screenshotRequest);
+        if (filename == null) return;
+        screenshotRequest = 0;
+        setText(screenshotStatus, filename.isEmpty() ? "Screenshot not saved. Try again." :
+                "Saved to GR2port screenshots: " + filename);
+        updateCameraControls();
     }
 
     private void send(int action, String message) {
@@ -1810,6 +1921,7 @@ final class CompanionPresentation extends Presentation {
 
     void setActivityForeground(boolean foreground) {
         activityForeground = foreground;
+        if (!foreground) cancelMapObjective();
         updateViewfinderCommandAvailability();
     }
 
