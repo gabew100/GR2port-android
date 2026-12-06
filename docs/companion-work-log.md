@@ -29,12 +29,22 @@ An unchecked item may have verified partial work; complete it only when its orig
 | H06 | Hosted preflight passed | [Android run](https://github.com/gabew100/GR2port-android/actions/runs/47584065456) passed both Companion test steps including cold dependency resolution. Latest patch adds the native queue test. [Desktop CI](https://github.com/gabew100/GR2port-android/actions/runs/47584065476) passed Linux, but its repository-wide formatter flags pre-existing files and a few touched blocks. | Confirm full ARM64/APK and Windows CI; fix touched style blocks without formatting unrelated code. |
 | B04 | Partial | `a8a573a09`: Set/Clear reports the observed guest selection and a revision shared with journal observations. Android updates existing buttons before re-enabling them; old journal samples cannot roll back a newer outcome. Extended Robolectric coverage includes rapid reversal, late journal data, newer external changes, and acknowledgements while off-tab. 70 logic, 38 Robolectric, 2 SQL tests, Android/D8/aapt2, and Android/Windows native syntax checks passed. | Verify actual HUD acknowledgement on Thor, and test a failed guest read. B05 active-mission Clear and B06 command cancellation remain open. |
 | A03 / H07 | Test matrix prepared | [Companion QA](companion-qa.md) has six mapped fixture scenarios and the evidence to collect. No device or save was used. | Run the scenarios in an isolated install with copied v1.11 saves. |
+| C01 | Partial | `4619152a7`: inspect supported panel modes, refuse ambiguous automatic matches, and retain the successfully selected display through sleep and mode changes instead of switching to a different matching display. Four new resolution checks and Android compilation passed. | Verify actual Thor and HDMI/casting behavior; a different ID on re-enumeration needs explicit recovery. Reliable built-in identification and external display selection remain open. |
+| B03 | Partial | `90f056b75`: objective command gets an independent request/result. Android waits for the game to process the Quick Menu action and produce a fresh District frame; failure, interruption and timeouts are visible. | No verified guest flag proves exactly where the map centered. Verify on Thor; this is not a waypoint change. |
+| B05 | Partial | `90f056b75`: active mission keeps Clear only when its exact mission ID is still tracked. It updates in place after guest confirmation; duplicate localized titles do not alias. | Reproduce track → start → clear in actual gameplay. |
+| B06 | Partial | `90f056b75`: cancel or expire before the setter is claimed; after that, return the actual guest result. Native mailbox tests verify cancellation, expiry, replacement and late outcomes. | Inject delays in the live guest path and exercise lower-screen teardown. |
+| B14 | Partial | `90f056b75`: Camera confirms the PNG only after writing, closing and reopening the final file. Repeat requests and tab navigation are handled separately from previews. C++ fixture covers receipts and filesystem errors. | Open an actual saved PNG on Thor; gallery, sharing and guest Picture Roll are separate. |
+| H06 | Build scheduling adjusted | `90f056b75`: Companion push CI lets the running build finish and coalesces queued pushes. Android CI includes native cancellation, preview and capture receipt fixtures. | Verify the latest hosted APK and desktop completion. Other target branches and release behavior are unchanged. |
 
 Latest verification: 70 logic checks, 38 Robolectric tests, two SQL trace-query
 tests and four native queue cases passed, plus Java/D8/aapt2, six ARM64 and
 five Windows syntax checks. Device and full APK results are separate.
-Next: make B03 Show objective report its own outcome, keep active-mission Clear
-reachable (B05), and define the native cancellation boundary for B06.
+This batch passed 74 logic checks, 44 Robolectric tests, 2 trace tests,
+6 native preview/receipt checks, the native waypoint mailbox suite and
+the Android and Windows compile checks. None is a physical-device result.
+Next: B08 real readiness and B10 Quick Menu touch transition ownership.
+C08 localization audit identified game-language lookup and per-entry fallback
+as a separate first change, before translating the app's own control labels.
 
 ## Checklist index
 
