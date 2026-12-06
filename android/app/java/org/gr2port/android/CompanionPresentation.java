@@ -355,6 +355,8 @@ final class CompanionPresentation extends Presentation {
         inventoryOpen = state.gear == CompanionViewState.GearSection.INVENTORY;
         selectedTalisman = state.socket;
         selectedUpgrade = state.upgrade;
+        cleanMap = state.cleanMap;
+        compositionGuide = state.guide;
     }
 
     int selectedTab() {
@@ -370,7 +372,8 @@ final class CompanionPresentation extends Presentation {
     CompanionViewState viewState() {
         CompanionViewState.GearSection gear = powerUp ? CompanionViewState.GearSection.UPGRADES
                 : inventoryOpen ? CompanionViewState.GearSection.INVENTORY : CompanionViewState.GearSection.EQUIPPED;
-        return new CompanionViewState(selectedTab(), missionFilter, gear, selectedTalisman, selectedUpgrade);
+        return new CompanionViewState(selectedTab(), missionFilter, gear, selectedTalisman,
+                selectedUpgrade, cleanMap, compositionGuide);
     }
 
     @Override protected void onCreate(Bundle saved) {
@@ -906,6 +909,7 @@ final class CompanionPresentation extends Presentation {
         strip.addView(mapObjective, new LinearLayout.LayoutParams(-1, -2));
         mapPanel.addView(strip);
         mapInfoStrip = strip;
+        mapInfoStrip.setVisibility(cleanMap ? View.GONE : View.VISIBLE);
     }
 
     private void toggleCleanMap() {

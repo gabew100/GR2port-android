@@ -8,10 +8,12 @@ import android.hardware.display.DisplayManager;
 import android.os.Bundle;
 import android.os.Parcel;
 import android.view.View;
+import android.widget.Button;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
@@ -38,6 +40,20 @@ public class CompanionViewStateTest {
         return f;
     }
 
+    private static void showTab(CompanionPresentation ui, int tab) throws Exception {
+        Method show = CompanionPresentation.class.getDeclaredMethod("showPage", int.class);
+        show.setAccessible(true);
+        show.invoke(ui, tab);
+    }
+
+    private static Button guideButton(CompanionPresentation ui) throws Exception {
+        ArrayList<View> matches = new ArrayList<>();
+        ((View) field("cameraActions").get(ui)).findViewsWithText(matches,
+                "Preview guides:", View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+        assertEquals(1, matches.size());
+        return (Button) matches.get(0);
+    }
+
     private static Bundle roundTrip(Bundle saved) {
         Parcel parcel = Parcel.obtain();
         try {
@@ -62,7 +78,9 @@ public class CompanionViewStateTest {
                 field("nativeMapRequest").setLong(first, 42);
                 field("reviewedPhoto").set(first, "old-session.png");
                 first.viewState().writeTo(saved);
-                assertEquals(5, saved.size());
+                assertEquals(Set.of(PREFIX + "tab", PREFIX + "filter", PREFIX + "gear",
+                        PREFIX + "socket", PREFIX + "upgrade", PREFIX + "cleanMap", PREFIX + "guide"),
+                        saved.keySet());
             } finally { first.onStop(); }
 
             CompanionPresentation next = create(CompanionViewState.readFrom(roundTrip(saved)));
@@ -79,6 +97,45 @@ public class CompanionViewStateTest {
                 assertTrue(((List<?>) field("photoReceipts").get(next)).isEmpty());
             } finally { next.onStop(); }
         }
+    }
+
+    @Test public void visualModesSurviveRecreationWithoutRestoringLiveCameraState() throws Exception {
+        Bundle saved = new Bundle();
+        CompanionPresentation first = create(CompanionViewState.DEFAULT);
+        try {
+            assertTrue(((View) field("mapLayoutToggle").get(first)).performClick());
+            assertEquals(View.GONE, ((View) field("mapInfoStrip").get(first)).getVisibility());
+            showTab(first, 3);
+            assertTrue(guideButton(first).performClick());
+            assertEquals("Guides: Thirds", guideButton(first).getText().toString());
+            field("smootherFraming").setBoolean(first, true);
+            first.setActivityForeground(true);
+            Method expand = CompanionPresentation.class.getDeclaredMethod("setCameraExpanded", boolean.class);
+            expand.setAccessible(true);
+            expand.invoke(first, true);
+            assertTrue(field("cameraExpanded").getBoolean(first));
+            field("cameraPictureEpoch").setLong(first, 42);
+            first.viewState().writeTo(saved);
+            assertEquals("THIRDS", saved.getString(PREFIX + "guide"));
+        } finally { first.onStop(); }
+
+        CompanionPresentation next = create(CompanionViewState.readFrom(roundTrip(saved)));
+        try {
+            assertEquals(3, next.selectedTab());
+            assertEquals("Guides: Thirds", guideButton(next).getText().toString());
+            assertFalse(field("smootherFraming").getBoolean(next));
+            assertFalse(field("cameraExpanded").getBoolean(next));
+            assertEquals(0, field("cameraPictureEpoch").getLong(next));
+            showTab(next, 0);
+            View mapToggle = (View) field("mapLayoutToggle").get(next);
+            assertTrue(mapToggle.isSelected());
+            assertEquals(View.GONE, ((View) field("mapInfoStrip").get(next)).getVisibility());
+            assertEquals(View.GONE, ((View) field("brand").get(next)).getVisibility());
+            assertTrue(mapToggle.performClick());
+            assertEquals(View.VISIBLE, ((View) field("mapInfoStrip").get(next)).getVisibility());
+            showTab(next, 3);
+            assertEquals("Guides: Thirds", guideButton(next).getText().toString());
+        } finally { next.onStop(); }
     }
 
     @Test public void restoredMissionFilterSurvivesIncompleteAndEmptyJournals() throws Exception {
@@ -118,14 +175,20 @@ public class CompanionViewStateTest {
         assertEquals(CompanionViewState.GearSection.EQUIPPED, s.gear);
         assertEquals(0, s.socket);
         assertEquals(0, s.upgrade);
+        assertFalse(s.cleanMap);
+        assertEquals(CompanionCompositionPreview.Guide.OFF, s.guide);
 
         b.putInt(PREFIX + "socket", 3);
         b.putInt(PREFIX + "upgrade", 6);
         b.putInt(PREFIX + "filter", 1);
+        b.putString(PREFIX + "cleanMap", "true");
+        b.putString(PREFIX + "guide", "not-a-guide");
         s = CompanionViewState.readFrom(roundTrip(b));
         assertEquals(CompanionUiState.MissionFilter.ALL, s.filter);
         assertEquals(0, s.socket);
         assertEquals(0, s.upgrade);
+        assertFalse(s.cleanMap);
+        assertEquals(CompanionCompositionPreview.Guide.OFF, s.guide);
         assertEquals(0, CompanionViewState.readFrom(null).tab);
     }
 }
