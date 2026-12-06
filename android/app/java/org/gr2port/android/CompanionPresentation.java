@@ -2005,6 +2005,9 @@ final class CompanionPresentation extends Presentation {
         updateHeaderGems();
         if (tab == MISSIONS_TAB) {
             if (freshnessChanged || (missionSearchOpen && missionSearchFieldsChanged(previous)) ||
+                    activeMissionReported(previous) != activeMissionReported(journal) ||
+                    (previous.optJSONArray("availableMissions") == null) !=
+                            (journal.optJSONArray("availableMissions") == null) ||
                     journalChanged(previous, "CurrentMissionName", "ReadyMissionName",
                     "MissionReplay", "EventCheckPoint", "availableMissions") ||
                     !oldTrackedSection.equals(trackedMissionOutsideReadyList())) {
@@ -2176,8 +2179,30 @@ final class CompanionPresentation extends Presentation {
         if (tab == GEAR_TAB) renderGear();
     }
 
+    private static boolean activeMissionReported(JSONObject sample) {
+        // The native journal omits this key when the string could not be read. Only a real empty
+        // string reports no active mission; an unrecognized non-empty value is not equivalent.
+        Object raw = sample.opt("CurrentMissionName");
+        if (!(raw instanceof String)) return false;
+        String value = (String) raw;
+        return value.isEmpty() || !CompanionUiState.journalMissionId(value).isEmpty();
+    }
+
+    private static boolean readyListReported(JSONObject sample) {
+        // Native publishes the array after a complete read, including [] for a verified empty list.
+        JSONArray available = sample.optJSONArray("availableMissions");
+        if (available == null) return false;
+        for (int i = 0; i < available.length(); i++) {
+            Object raw = available.opt(i);
+            if (!(raw instanceof String) ||
+                    CompanionUiState.canonicalMissionId((String) raw).isEmpty()) return false;
+        }
+        return true;
+    }
+
     private void renderMissions() {
         String current = CompanionUiState.journalMissionId(journal.optString("CurrentMissionName"));
+        boolean activeKnown = activeMissionReported(journal);
         Set<String> ready = readyMissions();
         if (!current.isEmpty()) {
             LinearLayout card = column();
@@ -2223,6 +2248,8 @@ final class CompanionPresentation extends Presentation {
             updateMissionObjectiveText();
             append(liveJournal, card, 14);
             revealMissionAfterLayout(current, card);
+        } else if (!activeKnown) {
+            append(liveJournal, label("Active mission unavailable", 15, MUTED), 13);
         }
         if (journalLive && gameState >= 0) append(liveJournal, searchControl("Search live missions", () -> {
             clearMissionDetailsReveal();
@@ -2243,14 +2270,14 @@ final class CompanionPresentation extends Presentation {
             append(liveJournal, label("From the map", 13, GOLD), 14);
             appendReadyMission(missionDetailsFromMap);
         }
-        boolean readyListKnown = journal.optJSONArray("availableMissions") != null;
-        if (!readyListKnown && journal.length() != 0) {
+        boolean readyListKnown = readyListReported(journal);
+        if (!readyListKnown) {
             append(liveJournal, label("Ready missions unavailable", 15, MUTED), 13);
         }
         if (ready.isEmpty()) {
-            if (current.isEmpty() && !selectedOutsideList && (readyListKnown || journal.length() == 0)) {
-                append(liveJournal, label(readyListKnown ? "No missions in progress or ready to start" :
-                        "Waiting for mission data", 16, MUTED), 13);
+            if (readyListKnown && current.isEmpty() && !selectedOutsideList) {
+                append(liveJournal, label(activeKnown ? "No missions in progress or ready to start" :
+                        "No missions ready to start", 16, MUTED), 13);
             }
             return;
         }
