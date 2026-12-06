@@ -88,7 +88,21 @@
 
 #ifdef __ANDROID__
 #include "android/frame_generation.h"
+#include "graphics/gr2port/companion_picture_readiness.h"
+#include "graphics/gr2port/player_control.h"
 #include "graphics/gr2port/vblank.h"
+#endif
+
+#ifdef __ANDROID__
+namespace Gr2Port::CompanionPicture {
+namespace {
+Heartbeat heartbeat;
+}
+
+std::uint64_t ProducedAtMs(std::uint64_t current_epoch) {
+    return heartbeat.ProducedAtMs(current_epoch);
+}
+} // namespace Gr2Port::CompanionPicture
 #endif
 
 namespace Gr2Port::Renderer {
@@ -160,6 +174,7 @@ struct Slot {
     u32 scene = SceneRing::Slots;
     bool timed = false;
 #ifdef __ANDROID__
+    bool wrote_picture = false;
     bool resolution_sample = false;
     Tier resolution_tier = Tier::Full;
     vk::Semaphore generated_acquired;
@@ -1610,7 +1625,8 @@ void Thread::Record(Slot& slot, u32 index, const SceneRing::Packet& packet,
     const vk::CommandBuffer cmd = slot.commands;
     const auto& dl = d.dispatch;
     const u32 slot_index = static_cast<u32>(&slot - slots.data());
-    (void)cmd.begin({.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit}, dl);
+    [[maybe_unused]] const auto begun =
+        cmd.begin({.flags = vk::CommandBufferUsageFlagBits::eOneTimeSubmit}, dl);
     DeviceLost::Mark(d, cmd, DeviceLost::Pass::FrameStart);
     DeviceLost::Note(header, packet.data);
     if (timestamps) {
@@ -1628,6 +1644,7 @@ void Thread::Record(Slot& slot, u32 index, const SceneRing::Packet& packet,
     Ui::Prepare(cmd, header, packet.data, frame);
 #ifdef __ANDROID__
     slot.generated_image.reset();
+    slot.wrote_picture = false;
     const Image* picture_for_generation = nullptr;
 #endif
     Textures::Refresh(cmd, frame,
@@ -1654,6 +1671,12 @@ void Thread::Record(Slot& slot, u32 index, const SceneRing::Packet& packet,
             Look::RecordComposite(cmd, packet.address, world, Ui::WorldGain() ? hdr_peak : 0.0f);
             Ui::EndWorld(cmd);
 #ifdef __ANDROID__
+            // A composite into an offscreen view or a retained picture presented again does
+            // not prove that the packet produced a fresh game picture.
+            slot.wrote_picture = begun == vk::Result::eSuccess && packet.picture_source.epoch &&
+                                 header.ui.world == header.ui.picture && world.height != 0 &&
+                                 header.draws != 0 && header.indices != 0 &&
+                                 header.indices <= MaxFrameIndices();
             if (generation_ready) {
                 if (!generation_headroom) {
                     ++stats.generation_budget_skips;
@@ -1697,13 +1720,21 @@ void Thread::Record(Slot& slot, u32 index, const SceneRing::Packet& packet,
     DeviceLost::Mark(d, cmd, DeviceLost::Pass::Ui);
 #ifdef __ANDROID__
     const bool draw_companion_map = Screenshot::WantsMapPreview();
+    Ui::Record(cmd, header, packet.data, packet.address, scene_ring.buffer, offset,
+               draw_companion_map, begun == vk::Result::eSuccess && packet.picture_source.epoch
+                                       ? &slot.wrote_picture : nullptr);
 #else
     constexpr bool draw_companion_map = true;
-#endif
     Ui::Record(cmd, header, packet.data, packet.address, scene_ring.buffer, offset,
                draw_companion_map);
+#endif
     Photo::Record(*memory, cmd, header, slot_index);
+#ifdef __ANDROID__
+    Screenshot::Record(*memory, cmd, header, slot_index, draw_companion_map,
+                       slot.wrote_picture ? packet.picture_source : CompanionPicture::Source{});
+#else
     Screenshot::Record(*memory, cmd, header, slot_index, draw_companion_map);
+#endif
     ImGuiRelay::Update(cmd, frame, frame - FramesInFlight);
     PassTimes::Mark(cmd, PassTimes::Pass::Ui);
 
@@ -1843,7 +1874,13 @@ void Thread::Record(Slot& slot, u32 index, const SceneRing::Packet& packet,
 #endif
     }
     PassTimes::Mark(cmd, PassTimes::Pass::Present);
-    (void)cmd.end(dl);
+    [[maybe_unused]] const auto ended = cmd.end(dl);
+#ifdef __ANDROID__
+    if (begun != vk::Result::eSuccess || ended != vk::Result::eSuccess) {
+        slot.wrote_picture = false;
+        Screenshot::Abort(slot_index);
+    }
+#endif
 }
 
 void Thread::Frame(const SceneRing::Packet& packet) {
@@ -1982,10 +2019,19 @@ void Thread::Frame(const SceneRing::Packet& packet) {
     DeviceLost::Check(d, submitted, "the frame's submit");
     if (submitted != vk::Result::eSuccess) {
         LOG_ERROR(Render_Vulkan, "GR2port: the frame submit failed");
+#ifdef __ANDROID__
+        Screenshot::Abort(slot_index);
+#endif
         SceneRing::Release(slot.scene);
         slot.scene = SceneRing::Slots;
         return;
     }
+#ifdef __ANDROID__
+    if (slot.wrote_picture && packet.picture_source.epoch) {
+        CompanionPicture::heartbeat.Submitted(packet.picture_source, packet.frame, true,
+                                               PlayerControl::CompanionInputEpoch(false));
+    }
+#endif
     DeviceLost::Submitted();
     caught.submitted = true;
     if (Catcher::On) {

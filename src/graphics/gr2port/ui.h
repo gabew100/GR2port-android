@@ -63,7 +63,11 @@ void CopyTarget(vk::CommandBuffer cmd, u32 target, vk::Buffer buffer,
 /// Outside rendering: draws the screen drawing of the packet at offset in buffer, mapped at
 /// address.
 void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* packet, u64 address,
+#ifdef __ANDROID__
+            vk::Buffer buffer, u64 offset, bool draw_companion_map, bool* wrote_picture);
+#else
             vk::Buffer buffer, u64 offset, bool draw_companion_map);
+#endif
 
 /// Inside the window's rendering: draws the frame's back buffer at its own shape, centred in
 /// extent.

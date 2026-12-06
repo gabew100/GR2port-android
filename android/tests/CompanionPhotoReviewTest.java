@@ -127,9 +127,11 @@ public class CompanionPhotoReviewTest {
         assertEquals(0xff37a541, ((BitmapDrawable) preview.getDrawable()).getBitmap().getPixel(4, 4));
         assertEquals(View.GONE, ((View) get("cameraActions")).getVisibility());
         set("gameState", 0);
+        set("cameraPictureEpoch", 1L);
         set("cameraRequest", 81L);
-        call("publishCameraFrame", new Class<?>[]{long.class, Bitmap.class, long.class, long.class},
-                81L, Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888), 5000L, 5000L);
+        call("publishCameraFrame", new Class<?>[]{long.class, Bitmap.class, long.class, long.class,
+                long.class}, 81L, Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888),
+                5000L, 1L, 5000L);
         assertEquals(0xff37a541, ((BitmapDrawable) preview.getDrawable()).getBitmap().getPixel(4, 4));
         assertTrue(((View) get("backToLive")).performClick());
         assertNull(preview.getDrawable());

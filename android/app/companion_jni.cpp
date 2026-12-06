@@ -575,11 +575,30 @@ Java_org_gr2port_android_CompanionPresentation_nativeAction(JNIEnv*, jclass, jin
     return JNI_TRUE;
 }
 
+namespace {
+
+u64 CurrentPictureEpoch() {
+    using namespace Gr2Port;
+    const u64 epoch = PlayerControl::CompanionInputEpoch(false);
+    if (!epoch) return 0;
+    const u64 produced = CompanionPicture::ProducedAtMs(epoch);
+    const u64 now = ViewfinderClockMs();
+    return produced && now >= produced && now - produced < 1500 &&
+            epoch == PlayerControl::CompanionInputEpoch(false) ? epoch : 0;
+}
+
+} // namespace
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_org_gr2port_android_CompanionPresentation_nativeGamePictureEpoch(JNIEnv*, jclass) {
+    return static_cast<jlong>(CurrentPictureEpoch());
+}
+
 extern "C" JNIEXPORT jlong JNICALL
 Java_org_gr2port_android_CompanionPresentation_nativeRequestScreenshot(JNIEnv*, jclass) {
     const std::lock_guard lock(viewfinder_mutex);
-    return viewfinder_active && Input::GameFunctions::HasObservedStyle()
-        ? static_cast<jlong>(Gr2Port::Screenshot::RequestCompanionSave()) : 0;
+    return viewfinder_active
+        ? static_cast<jlong>(Gr2Port::Screenshot::RequestCompanionSave(CurrentPictureEpoch())) : 0;
 }
 
 extern "C" JNIEXPORT jlong JNICALL
@@ -747,7 +766,7 @@ Java_org_gr2port_android_CompanionPresentation_nativeCancelMissionWaypoint(JNIEn
 extern "C" JNIEXPORT jlong JNICALL
 Java_org_gr2port_android_CompanionPresentation_nativeRequestPreview(JNIEnv*, jclass) {
     using namespace Gr2Port::Screenshot;
-    return Input::GameFunctions::HasObservedStyle() ? RequestPreview(PreviewOwner::Camera) : 0;
+    return CurrentPictureEpoch() ? RequestPreview(PreviewOwner::Camera) : 0;
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -854,10 +873,21 @@ Java_org_gr2port_android_CompanionPresentation_nativeMapFrameIsCurrent(JNIEnv*, 
 
 extern "C" JNIEXPORT jobject JNICALL
 Java_org_gr2port_android_CompanionPresentation_nativePreview(JNIEnv* env, jclass presentation,
-                                                              jlong request) {
-    using namespace Gr2Port::Screenshot;
+                                                              jlong request, jlongArray stamp) {
+    using namespace Gr2Port;
+    using namespace Screenshot;
+    if (!stamp || env->GetArrayLength(stamp) < 2) return nullptr;
     auto frame = TakePreview(PreviewOwner::Camera, static_cast<u64>(request));
-    return frame ? PreviewBitmap(env, presentation, *frame) : nullptr;
+    if (!frame) return nullptr;
+    const auto source = frame->picture_source;
+    const auto now = ViewfinderClockMs();
+    if (!source.epoch || !source.produced_at_ms || now < source.produced_at_ms ||
+        now - source.produced_at_ms >= 3000 ||
+        source.epoch != PlayerControl::CompanionInputEpoch(false)) return nullptr;
+    const jlong values[]{static_cast<jlong>(source.epoch),
+                         static_cast<jlong>(source.produced_at_ms)};
+    env->SetLongArrayRegion(stamp, 0, 2, values);
+    return env->ExceptionCheck() ? nullptr : PreviewBitmap(env, presentation, *frame);
 }
 
 extern "C" JNIEXPORT jbyteArray JNICALL

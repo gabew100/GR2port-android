@@ -59,7 +59,10 @@ public class CompanionIterationTest {
         m.setAccessible(true);
         return m.invoke(view, args);
     }
-    private void page(int tab) throws Exception { call("showPage", new Class<?>[]{int.class}, tab); }
+    private void page(int tab) throws Exception {
+        call("showPage", new Class<?>[]{int.class}, tab);
+        if (tab == 3) set("cameraPictureEpoch", 1L); // Synthetic verified render source.
+    }
     private void journal(String json) throws Exception { call("updateJournal", new Class<?>[]{String.class}, json); }
     private void metrics(String json) throws Exception { call("updateMetrics", new Class<?>[]{String.class}, json); }
     private String text(String name) throws Exception { return ((TextView) get(name)).getText().toString(); }
@@ -1221,6 +1224,7 @@ public class CompanionIterationTest {
         assertEquals(0L, get("nextCameraFrame"));
 
         set("gameState", 4);
+        call("updateCameraPictureEpoch", new Class<?>[]{long.class}, 2L);
         call("onGameStateChanged", new Class<?>[]{int.class}, -1);
         call("updateCameraPreview", new Class<?>[]{long.class}, 5_100L);
         assertEquals("Waiting for game view", text("cameraPreviewStatus"));
@@ -1230,6 +1234,29 @@ public class CompanionIterationTest {
         set("cameraRequest", 12L);
         publishCamera(12L, bitmap, 5_200L);
         assertNotNull(preview.getDrawable());
+    }
+
+    @Test public void titlePictureWorksWithoutPlayerStyleAndOldEpochCannotReplaceIt() throws Exception {
+        view.setActivityForeground(true);
+        view.onStart();
+        page(3);
+        set("gameState", -1);
+        call("updateCameraControls", new Class<?>[0]);
+        assertTrue(((Button) get("captureButton")).isEnabled());
+        assertFalse(((Button) get("cameraButton")).isEnabled());
+        Bitmap image = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888);
+        ImageView preview = (ImageView) get("cameraPreview");
+        set("cameraRequest", 31L);
+        call("updateCameraPictureEpoch", new Class<?>[]{long.class}, 2L);
+        set("cameraRequest", 32L);
+        publishCameraEpoch(32L, image, 1000L, 1L, 1001L);
+        assertNull(preview.getDrawable());
+        publishCameraEpoch(32L, image, 1003L, 2L, 1004L);
+        assertNotNull(preview.getDrawable());
+        assertEquals(1003L, get("cameraFrameTime"));
+        view.setActivityForeground(false);
+        assertNull(preview.getDrawable());
+        assertFalse(((Button) get("captureButton")).isEnabled());
     }
 
     @Test public void cameraOpeningNeedsLiveGameplayButScreenshotDoesNot() throws Exception {
@@ -1446,7 +1473,12 @@ public class CompanionIterationTest {
     }
 
     private void publishCamera(long request, Bitmap bitmap, long availableAt, long now) throws Exception {
-        call("publishCameraFrame", new Class<?>[]{long.class, Bitmap.class, long.class, long.class},
-                request, bitmap, availableAt, now);
+        publishCameraEpoch(request, bitmap, availableAt, (long) get("cameraPictureEpoch"), now);
+    }
+
+    private void publishCameraEpoch(long request, Bitmap bitmap, long producedAt, long epoch,
+                                    long now) throws Exception {
+        call("publishCameraFrame", new Class<?>[]{long.class, Bitmap.class, long.class, long.class,
+                long.class}, request, bitmap, producedAt, epoch, now);
     }
 }

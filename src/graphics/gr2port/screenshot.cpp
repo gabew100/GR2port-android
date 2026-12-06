@@ -24,6 +24,8 @@
 #ifdef __ANDROID__
 #include "graphics/gr2port/capture_receipt.h"
 #include "graphics/gr2port/companion_map_preview_size.h"
+#include "graphics/gr2port/player_control.h"
+#include <time.h>
 #endif
 #include "graphics/gr2port/settings.h"
 #include "graphics/gr2port/ui.h"
@@ -79,8 +81,20 @@ Detail::PreviewQueue<Preview> g_preview_queue;
 std::optional<Detail::PreviewTicket> g_preview_inflight;
 bool g_save_inflight = false;
 Detail::CaptureReceipt g_capture;
+std::mutex g_capture_epoch_mutex;
+u64 g_capture_epoch = 0;
 u64 g_capture_inflight = 0;
 std::optional<Scene::CompanionMapFrameStamp> g_map_stamp_inflight;
+CompanionPicture::Source g_picture_source_inflight{};
+
+bool CurrentCompanionPicture(CompanionPicture::Source source) {
+    timespec stamp{};
+    if (!source.epoch || !source.produced_at_ms || clock_gettime(CLOCK_BOOTTIME, &stamp) != 0)
+        return false;
+    const u64 now = u64(stamp.tv_sec) * 1000 + u64(stamp.tv_nsec) / 1000000;
+    return now >= source.produced_at_ms && now - source.produced_at_ms < 1500 &&
+           source.epoch == PlayerControl::CompanionInputEpoch(false);
+}
 Image g_map_preview;
 #endif
 
@@ -166,10 +180,13 @@ void Request() {
 }
 
 #ifdef __ANDROID__
-u64 RequestCompanionSave() {
+u64 RequestCompanionSave(u64 picture_epoch) {
+    if (!picture_epoch)
+        return 0;
+    std::lock_guard lock(g_capture_epoch_mutex);
     const auto id = g_capture.Request();
     if (id)
-        g_shutter.store(g_shutter_ready.load(std::memory_order_relaxed), std::memory_order_relaxed);
+        g_capture_epoch = picture_epoch;
     return id;
 }
 
@@ -223,7 +240,11 @@ void PlayShutter() {
 }
 
 void Record(Memory& memory, vk::CommandBuffer cmd, const Scene::Header& header, u32 slot,
-            [[maybe_unused]] bool map_drawn) {
+            [[maybe_unused]] bool map_drawn
+#ifdef __ANDROID__
+            , CompanionPicture::Source picture_source
+#endif
+) {
     if (g_slot != NoSlot) {
         return;
     }
@@ -234,9 +255,15 @@ void Record(Memory& memory, vk::CommandBuffer cmd, const Scene::Header& header, 
     const bool companion_available = map_drawn && header.ui.companion_map != 0 &&
                                      header.ui.companion_map_stamp.page_generation != 0 &&
                                      Ui::TargetExtent(header.ui.companion_map - 1).width != 0;
-    const u64 queued_capture = g_capture.Queued();
+    const bool stamped_picture = picture_available && CurrentCompanionPicture(picture_source);
+    const auto queued_capture = [&] {
+        if (!stamped_picture) return u64{0};
+        std::lock_guard lock(g_capture_epoch_mutex);
+        return picture_source.epoch == g_capture_epoch ? g_capture.Queued() : u64{0};
+    }();
     auto plan = g_preview_queue.Plan(picture_available, companion_available,
-                                     queued_capture || g_requested.load(std::memory_order_relaxed));
+                                     queued_capture || g_requested.load(std::memory_order_relaxed),
+                                     stamped_picture);
     if (!plan.save && !plan.preview)
         return;
     const u64 capture = plan.save && queued_capture && g_capture.Claim(queued_capture)
@@ -303,6 +330,10 @@ void Record(Memory& memory, vk::CommandBuffer cmd, const Scene::Header& header, 
     }
 #endif
     Ui::CopyTarget(cmd, target, g_buffer.buffer, scaled);
+#ifdef __ANDROID__
+    if (capture)
+        g_shutter.store(g_shutter_ready.load(std::memory_order_relaxed), std::memory_order_relaxed);
+#endif
     g_slot = slot;
     g_extent = extent;
 #ifdef __ANDROID__
@@ -310,8 +341,23 @@ void Record(Memory& memory, vk::CommandBuffer cmd, const Scene::Header& header, 
     g_capture_inflight = capture;
     g_preview_inflight = plan.preview;
     g_map_stamp_inflight = map ? std::optional{header.ui.companion_map_stamp} : std::nullopt;
+    g_picture_source_inflight =
+        plan.preview && plan.preview->owner == PreviewOwner::Camera ? picture_source
+                                                                    : CompanionPicture::Source{};
 #endif
 }
+
+#ifdef __ANDROID__
+void Abort(u32 slot) {
+    if (g_slot != slot) return;
+    g_slot = NoSlot;
+    g_preview_inflight.reset();
+    g_map_stamp_inflight.reset();
+    g_picture_source_inflight = {};
+    g_save_inflight = false;
+    g_capture.Fail(std::exchange(g_capture_inflight, 0));
+}
+#endif
 
 void Collect(u32 slot) {
     if (g_slot != slot) {
@@ -322,9 +368,10 @@ void Collect(u32 slot) {
 #ifdef __ANDROID__
     const auto preview = std::exchange(g_preview_inflight, std::nullopt);
     const auto stamp = std::exchange(g_map_stamp_inflight, std::nullopt);
+    const auto picture = std::exchange(g_picture_source_inflight, CompanionPicture::Source{});
     if (preview && g_preview_queue.IsCurrent(*preview)) {
         Preview frame{g_extent.width, g_extent.height, std::vector<u8>(g_buffer.mapped, end),
-                      stamp};
+                      stamp, picture};
         // Cancellation or a newer request may have won while the pixels were copied.
         g_preview_queue.Publish(*preview, std::move(frame));
     }

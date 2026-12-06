@@ -6,6 +6,9 @@
 #include <chrono>
 
 #include "common/types.h"
+#ifdef __ANDROID__
+#include "graphics/gr2port/companion_picture_readiness.h"
+#endif
 #include "graphics/gr2port/scene.h"
 
 // The slots the game's draw thread writes each frame's scene into and the render thread draws
@@ -41,6 +44,9 @@ struct Packet {
     u64 frame;
     u8* data;
     u64 address;
+#ifdef __ANDROID__
+    CompanionPicture::Source picture_source;
+#endif
 };
 
 /// Render thread: waits for a frame newer than seen, then takes the oldest kept frame, or else the

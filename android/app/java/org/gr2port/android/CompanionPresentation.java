@@ -115,7 +115,8 @@ final class CompanionPresentation extends Presentation {
     private static native long nativeRequestPreview();
     private static native void nativeCancelCameraPreviews();
     private static native void nativeCancelMapPreviews();
-    private static native Bitmap nativePreview(long request);
+    private static native Bitmap nativePreview(long request, long[] stamp);
+    private static native long nativeGamePictureEpoch();
     private static native void nativeSetViewfinderCommandsActive(boolean active);
     private static native long nativeRequestViewfinder(boolean hide);
     private static native int nativeTakeViewfinderResult(long request);
@@ -196,7 +197,7 @@ final class CompanionPresentation extends Presentation {
     private int objectiveReturningFrom = -1;
     private long nextJournalSample;
     private boolean journalLoading;
-    private long cameraRequest, cameraRequestTime, nextCameraFrame, cameraFrameTime;
+    private long cameraRequest, cameraRequestTime, nextCameraFrame, cameraFrameTime, cameraPictureEpoch;
     private boolean cameraLoading;
     private long viewfinderRequest;
     private boolean activityForeground, viewfinderStarted, viewfinderCommandsArmed;
@@ -512,16 +513,20 @@ final class CompanionPresentation extends Presentation {
                 pollCompanionData(now);
                 if (tab == CAMERA_TAB) {
                     pollScreenshot();
+                    updateCameraPictureEpoch(activityForeground ? nativeGamePictureEpoch() : 0);
                     updateCameraPreview(now);
                     pollViewfinderCommand();
-                    if (gameState >= 0) pollCamera(now);
+                    if (cameraPictureEpoch != 0) pollCamera(now);
                 }
             } catch (UnsatisfiedLinkError unavailable) {
                 gameState = -1;
                 retireMapPreviewRequest();
                 setNativeMapVisible(false);
                 updateMapInput(now);
-                if (tab == CAMERA_TAB) updateCameraPreview(now);
+                if (tab == CAMERA_TAB) {
+                    updateCameraPictureEpoch(0);
+                    updateCameraPreview(now);
+                }
                 updateMetrics(null);
             }
             if (previousState != gameState) onGameStateChanged(previousState);
@@ -1302,6 +1307,7 @@ final class CompanionPresentation extends Presentation {
         if (index != CAMERA_TAB) {
             leavePhotoReviewPage();
             retireCameraPreviewRequest();
+            cameraPictureEpoch = 0;
             cameraFrameTime = 0;
             nextCameraFrame = 0;
         }
@@ -2376,12 +2382,13 @@ final class CompanionPresentation extends Presentation {
         hideButton.setVisibility(camera ? View.VISIBLE : View.GONE);
         setText(hideButton, state(STATE_VIEWFINDER_HIDDEN) ? "Show viewfinder" : "Hide viewfinder");
         hideButton.setEnabled(ready && camera && viewfinderCommandsArmed);
-        captureButton.setEnabled(ready && viewfinderCommandsArmed && screenshotRequest == 0);
+        captureButton.setEnabled(cameraPictureEpoch != 0 && !state(STATE_BUSY) &&
+                viewfinderRequest == 0 && viewfinderCommandsArmed && screenshotRequest == 0);
         rollButton.setEnabled(ready && camera && activityForeground);
     }
 
     private void requestScreenshot() {
-        if (screenshotRequest != 0 || !viewfinderCommandsArmed || gameState < 0 ||
+        if (screenshotRequest != 0 || !viewfinderCommandsArmed || cameraPictureEpoch == 0 ||
                 state(STATE_BUSY) || viewfinderRequest != 0) return;
         try {
             screenshotRequest = nativeRequestScreenshot();
@@ -2570,6 +2577,7 @@ final class CompanionPresentation extends Presentation {
         if (!foreground) {
             cancelMapObjective();
             cancelMapTransition();
+            updateCameraPictureEpoch(0);
             if (gameState >= 0) gameState &= ~STATE_LIVE_CONTROLS;
         }
         updateViewfinderCommandAvailability();
@@ -2617,19 +2625,31 @@ final class CompanionPresentation extends Presentation {
         updateCameraControls();
     }
 
+    private void updateCameraPictureEpoch(long epoch) {
+        if (cameraPictureEpoch == epoch) return;
+        cameraPictureEpoch = epoch;
+        retireCameraPreviewRequest();
+        nextCameraFrame = 0;
+        cameraFrameTime = 0;
+        if (reviewedPhoto == null && cameraPreview != null) cameraPreview.setImageDrawable(null);
+        updateCameraControls();
+    }
+
     private void updateCameraPreview(long now) {
         if (cameraPreview == null || reviewedPhoto != null) return;
-        if (gameState < 0 || !CompanionUiState.freshFrame(cameraFrameTime, now, MAP_TIMEOUT_MS)) {
+        if (cameraPictureEpoch == 0 ||
+                !CompanionUiState.freshFrame(cameraFrameTime, now, MAP_TIMEOUT_MS)) {
             if (cameraFrameTime != 0) {
                 cameraPreview.setImageDrawable(null);
                 cameraFrameTime = 0;
             }
-            if (gameState < 0) {
+            if (cameraPictureEpoch == 0) {
                 retireCameraPreviewRequest();
                 nextCameraFrame = 0;
-                setText(cameraStatus, "");
+                if (gameState < 0) setText(cameraStatus, "");
             }
-            setText(cameraPreviewStatus, gameState < 0 ? "Game view unavailable" : "Waiting for game view");
+            setText(cameraPreviewStatus, cameraPictureEpoch == 0 && gameState < 0
+                    ? "Game view unavailable" : "Waiting for game view");
             cameraPreviewStatus.setVisibility(View.VISIBLE);
         }
     }
@@ -2661,26 +2681,29 @@ final class CompanionPresentation extends Presentation {
         cameraLoading = true;
         frameWorker.execute(() -> {
             Bitmap bitmap = null;
+            long[] stamp = new long[2];
             try {
-                bitmap = nativePreview(request);
+                bitmap = nativePreview(request, stamp);
             } catch (RuntimeException | UnsatisfiedLinkError ignored) { }
             Bitmap result = bitmap;
-            long availableAt = SystemClock.elapsedRealtime();
-            handler.post(() -> publishCameraFrame(request, result, availableAt, SystemClock.elapsedRealtime()));
+            handler.post(() -> publishCameraFrame(request, result, stamp[1], stamp[0],
+                    SystemClock.elapsedRealtime()));
         });
     }
 
-    private void publishCameraFrame(long request, Bitmap result, long availableAt, long now) {
+    private void publishCameraFrame(long request, Bitmap result, long producedAt, long epoch,
+                                    long now) {
         cameraLoading = false;
-        if (stopped || reviewedPhoto != null || gameState < 0 || cameraPreview == null ||
+        if (stopped || cameraPictureEpoch == 0 || epoch != cameraPictureEpoch ||
+                cameraPreview == null || reviewedPhoto != null ||
                 cameraRequest != request || result == null) return;
         cameraRequest = 0;
-        if (!CompanionUiState.freshFrame(availableAt, now, MAP_TIMEOUT_MS)) {
+        if (!CompanionUiState.freshFrame(producedAt, now, MAP_TIMEOUT_MS)) {
             nextCameraFrame = 0;
             updateCameraPreview(now);
             return;
         }
-        cameraFrameTime = availableAt;
+        cameraFrameTime = producedAt;
         nextCameraFrame = now + CAMERA_INTERVAL_MS;
         cameraPreview.setImageBitmap(result);
         cameraPreviewStatus.setVisibility(View.GONE);

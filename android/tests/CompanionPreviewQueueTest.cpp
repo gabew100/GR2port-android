@@ -101,6 +101,18 @@ void MapResizeRetainsItsOwnTicketSize() {
     assert(queue.Take(CompanionMap, resized) == 2);
 }
 
+void CameraCannotUseAnUnstampedPicture() {
+    PreviewQueue<int> queue;
+    const auto capture = queue.Request(Camera);
+    const auto pause = queue.Request(PauseMap);
+    const auto unstamped = queue.Plan(true, false, false, false);
+    assert(unstamped.preview && unstamped.preview->id == pause);
+    assert(queue.HasPending(Camera));
+    assert(!queue.Plan(true, false, false, false).preview);
+    const auto stamped = queue.Plan(true, false, false, true);
+    assert(stamped.preview && stamped.preview->id == capture);
+}
+
 void NoCaptureOwnerStarvesUnderContinuousDemand() {
     PreviewQueue<int> queue;
     std::array<int, 3> delivered{};
@@ -180,8 +192,9 @@ int main() {
     CancellationRetiresOnlyItsOwnQueuedInflightAndReadyData();
     ANewerRequestRetiresOlderWorkWithoutCancel();
     MapResizeRetainsItsOwnTicketSize();
+    CameraCannotUseAnUnstampedPicture();
     NoCaptureOwnerStarvesUnderContinuousDemand();
     ExplicitSaveRequiresTheCorrectFrameAndWriter();
     ScreenshotFileReopensAndFailedOutputIsNotPublished();
-    std::puts("7 Companion preview and screenshot ownership checks passed");
+    std::puts("8 Companion preview and screenshot ownership checks passed");
 }

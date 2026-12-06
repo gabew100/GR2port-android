@@ -13,6 +13,7 @@
 
 #ifdef __ANDROID__
 #include "android/app/display_aspect.h"
+#include "graphics/gr2port/companion_picture_readiness.h"
 #endif
 
 #include "common/logging/log.h"
@@ -795,7 +796,11 @@ void CopyTarget(vk::CommandBuffer cmd, u32 target, vk::Buffer buffer, const Imag
 }
 
 void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* packet, u64 address,
+#ifdef __ANDROID__
+            vk::Buffer buffer, u64 offset, bool draw_companion_map, bool* wrote_picture) {
+#else
             vk::Buffer buffer, u64 offset, bool draw_companion_map) {
+#endif
     const auto& dl = g_device->dispatch;
     const u32 count = std::min(header.ui.runs, Scene::MaxUiRuns);
     if (count == 0) {
@@ -907,6 +912,22 @@ void Record(vk::CommandBuffer cmd, const Scene::Header& header, const u8* packet
                          offset + Scene::UiCommandsOffset +
                              u64{run.first} * sizeof(Scene::VertexCommand),
                          run.count, sizeof(Scene::VertexCommand), dl);
+#ifdef __ANDROID__
+        // Check the actual emitted batch, after all skip/copy/pipeline checks. A target may
+        // have retained its image for many frames without receiving a single new draw.
+        if (wrote_picture && !*wrote_picture && run.target == header.ui.picture &&
+            CompanionPicture::TouchesTarget(viewport.x, viewport.y, viewport.width,
+                                            viewport.height, target.width, target.height)) {
+            *wrote_picture = CompanionPicture::NonemptyPictureRun(
+                run.target, header.ui.picture, run.first, run.count,
+                std::min(header.ui.draws, Scene::MaxUiDraws), [&](u32 i) {
+                    Scene::VertexCommand command;
+                    std::memcpy(&command, packet + Scene::UiCommandsOffset +
+                                   u64{i} * sizeof(command), sizeof(command));
+                    return command;
+                });
+        }
+#endif
     }
     if (g_open_target != Scene::MaxUiTargets) {
         EndTarget(cmd);

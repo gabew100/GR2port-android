@@ -7,6 +7,10 @@
 #include <mutex>
 
 #include "graphics/gr2port/scene_ring.h"
+#ifdef __ANDROID__
+#include <time.h>
+#include "graphics/gr2port/player_control.h"
+#endif
 
 namespace Gr2Port::SceneRing {
 
@@ -23,6 +27,10 @@ struct Slot {
     std::atomic<u32> state{Free};
     std::atomic<u64> frame{0};
     std::atomic<bool> keep{false};
+#ifdef __ANDROID__
+    // The producer writes while Writing; only the renderer reads after acquiring Ready.
+    CompanionPicture::Source picture_source{};
+#endif
 };
 
 std::array<Slot, Slots> g_slots;
@@ -67,6 +75,13 @@ u8* Begin(bool keep) {
         u32 expected = Free;
         if (g_slots[i].state.compare_exchange_strong(expected, Writing,
                                                      std::memory_order_acquire)) {
+#ifdef __ANDROID__
+            const auto epoch = PlayerControl::CompanionInputEpoch(false);
+            timespec now{};
+            const u64 captured_ms = epoch && clock_gettime(CLOCK_BOOTTIME, &now) == 0
+                ? static_cast<u64>(now.tv_sec) * 1000 + static_cast<u64>(now.tv_nsec) / 1000000 : 0;
+            g_slots[i].picture_source = {epoch, captured_ms};
+#endif
             g_writing = i;
             return cpu + i * SlotBytes();
         }
@@ -89,6 +104,12 @@ void Publish(u64 frame, bool keep) {
     Slot& slot = g_slots[g_writing];
     slot.frame.store(frame, std::memory_order_relaxed);
     slot.keep.store(keep, std::memory_order_relaxed);
+#ifdef __ANDROID__
+    if (slot.picture_source.epoch) {
+        slot.picture_source = CompanionPicture::PublishedSource(
+            slot.picture_source, PlayerControl::CompanionInputEpoch(false));
+    }
+#endif
     slot.state.store(Ready, std::memory_order_release);
     g_published.store(frame, std::memory_order_release);
     g_published.notify_one();
@@ -138,6 +159,9 @@ bool Take(u64 seen, Packet& packet) {
         .frame = newest_frame,
         .data = g_cpu.load(std::memory_order_relaxed) + newest * SlotBytes(),
         .address = g_address + newest * SlotBytes(),
+#ifdef __ANDROID__
+        .picture_source = g_slots[newest].picture_source,
+#endif
     };
     {
         std::scoped_lock lock{g_renderer_mutex};
