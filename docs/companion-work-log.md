@@ -77,7 +77,7 @@ An unchecked item may have verified partial work; complete it only when its orig
 | F01 | Partial | Missions keeps the active objective separate from the confirmed tracked waypoint. Map → Mission details reveals the exact live row without changing filters, controller focus or guest state. Twelve focused API 33/35 cases passed. | Verify an externally changed waypoint and large lower-screen mission lists on Thor. |
 | E03 | Partial | Saved gallery remembers up to 64 exact, acknowledged port PNG filenames, eight per page, in a private atomic index. Focused tests cover recreation, rapid toggles, corruption, path boundaries and bounded decode. It does not scan photo storage or modify originals. | Verify force-stop, real originals and storage failures on Thor. Favorites, deletion and export are not implemented. |
 
-Latest verification: 74 pure UI and 88 input ownership checks, 183 Robolectric Companion checks and
+Latest verification at `ad12411b4`: 74 pure UI and 88 input ownership checks, 229 Robolectric Companion checks and
 12 launcher cases passed locally, along with native ownership, preview sizing,
 journal scope and marker snapshot fixtures. Android Java/D8/aapt2 compilation,
 Android ARM64 NDK r30 and affected desktop source checks passed. Full hosted
