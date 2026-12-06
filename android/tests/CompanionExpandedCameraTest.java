@@ -114,7 +114,7 @@ public class CompanionExpandedCameraTest {
         assertEquals(1, Demand.screenshots);
         refreshFrameLabels(SystemClock.elapsedRealtime());
         assertFalse(shutter.isEnabled());
-        assertEquals("Waiting for game view", text("cameraPreviewStatus"));
+        assertEquals("Game view interrupted. Waiting for a fresh frame.", text("cameraPreviewStatus"));
         assertEquals(View.VISIBLE, view("cameraPreviewStatus").getVisibility());
         assertEquals(View.GONE, view("cameraCaption").getVisibility());
         assertNull(((ImageView) get("cameraPreview")).getDrawable());

@@ -1552,7 +1552,7 @@ public class CompanionIterationTest {
         set("cameraRequest", 12L);
         publishCamera(12L, bitmap, 2_000L, 5_000L);
         assertNull(preview.getDrawable());
-        assertEquals("Waiting for game view", text("cameraPreviewStatus"));
+        assertEquals("Game view interrupted. Waiting for a fresh frame.", text("cameraPreviewStatus"));
         assertEquals(0L, get("nextCameraFrame"));
         set("cameraRequest", 13L);
         publishCamera(13L, bitmap, 5_010L, 5_025L);

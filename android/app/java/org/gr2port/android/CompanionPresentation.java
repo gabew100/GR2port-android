@@ -259,6 +259,11 @@ final class CompanionPresentation extends Presentation {
     private boolean journalLoading;
     private long cameraRequest, cameraRequestTime, nextCameraFrame, cameraFrameTime, cameraPictureEpoch;
     private boolean cameraLoading;
+    private enum CameraFeedStatus { WAITING, FRAME_ACCEPTED, REQUEST_TIMED_OUT }
+    private CameraFeedStatus cameraFeedStatus = CameraFeedStatus.WAITING;
+    // Remember the last nonzero scope across a temporary loss of its picture heartbeat.
+    private long cameraFeedEpoch;
+    private boolean cameraHostPaused;
     private long viewfinderRequest;
     private boolean activityForeground, viewfinderStarted, viewfinderCommandsArmed;
     private boolean pollScheduledForHost, mapDemandPublished;
@@ -1897,6 +1902,8 @@ final class CompanionPresentation extends Presentation {
             retireCameraPreviewRequest();
             cameraPictureEpoch = 0;
             cameraFrameTime = 0;
+            cameraFeedEpoch = 0;
+            cameraFeedStatus = CameraFeedStatus.WAITING;
             nextCameraFrame = 0;
         }
         tab = index;
@@ -3457,8 +3464,9 @@ final class CompanionPresentation extends Presentation {
         cameraPreview.setGuide(compositionGuide);
         cameraPreview.setContentDescription("Game view");
         image.addView(cameraPreview, new FrameLayout.LayoutParams(-1, -1));
-        cameraPreviewStatus = label("Waiting for game view", 14, MUTED);
+        cameraPreviewStatus = label(cameraHostPaused ? "Game view paused" : "Waiting for game view", 14, MUTED);
         cameraPreviewStatus.setGravity(Gravity.CENTER);
+        cameraPreviewStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         image.addView(cameraPreviewStatus, new FrameLayout.LayoutParams(-1, -1));
         cameraCaption = overlayLabel("Game view", 12, PAPER);
         FrameLayout.LayoutParams captionSpace = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START);
@@ -3632,8 +3640,6 @@ final class CompanionPresentation extends Presentation {
         brand.setVisibility(expanded ? View.GONE : View.VISIBLE);
         navigation.setVisibility(expanded ? View.GONE : View.VISIBLE);
         scroll.setVisibility(expanded ? View.GONE : View.VISIBLE);
-        cameraPreviewStatus.setAccessibilityLiveRegion(expanded
-                ? View.ACCESSIBILITY_LIVE_REGION_POLITE : View.ACCESSIBILITY_LIVE_REGION_NONE);
         if (expanded) {
             setText(expandedScreenshotStatus, expandedScreenshotMessage);
             updateExpandedCapture(SystemClock.elapsedRealtime());
@@ -4118,6 +4124,7 @@ final class CompanionPresentation extends Presentation {
         if (tab != CAMERA_TAB || cameraPreview == null || reviewedPhoto == null) return;
         ++reviewGeneration;
         reviewedPhoto = null;
+        cameraFeedStatus = CameraFeedStatus.WAITING;
         retireReviewFavorite();
         resetPhotoExportControl();
         refreshPhotoExportControl();
@@ -4207,6 +4214,7 @@ final class CompanionPresentation extends Presentation {
         }
         activityForeground = foreground;
         mapHostPaused = !foreground;
+        cameraHostPaused = !foreground;
         if (!foreground) mapFrameSeenThisVisit = false;
         if (!foreground && (missionSearchOpen || !missionDetailsFromMap.isEmpty())) {
             closeMissionSearch();
@@ -4221,6 +4229,8 @@ final class CompanionPresentation extends Presentation {
             retireCameraPreviewRequest();
             cancelMapObjective();
             cancelMapTransition();
+            cameraFeedEpoch = 0;
+            cameraFeedStatus = CameraFeedStatus.WAITING;
             updateCameraPictureEpoch(0);
             if (gameState >= 0) gameState &= ~STATE_LIVE_CONTROLS;
         }
@@ -4229,6 +4239,7 @@ final class CompanionPresentation extends Presentation {
         if (mapMission != null) updateMapMission();
         updateTrackedMissionSummary();
         updateCameraControls();
+        refreshCameraWaitingMessage();
         updateHostPolling();
     }
 
@@ -4313,6 +4324,10 @@ final class CompanionPresentation extends Presentation {
         if (cameraPictureEpoch == epoch) return;
         if (cameraPictureEpoch != 0) clearCameraActionFeedback();
         cameraPictureEpoch = epoch;
+        if (epoch != 0 && epoch != cameraFeedEpoch) {
+            cameraFeedEpoch = epoch;
+            cameraFeedStatus = CameraFeedStatus.WAITING;
+        }
         retireCameraPreviewRequest();
         nextCameraFrame = 0;
         cameraFrameTime = 0;
@@ -4321,6 +4336,23 @@ final class CompanionPresentation extends Presentation {
             updateCameraPreview(SystemClock.elapsedRealtime());
         }
         updateCameraControls();
+    }
+
+    private String cameraWaitingMessage() {
+        if (cameraHostPaused) return "Game view paused";
+        if (cameraPictureEpoch == 0 && gameState < 0) return "Game view unavailable";
+        if (cameraFeedStatus == CameraFeedStatus.REQUEST_TIMED_OUT)
+            return "Game view request timed out. Retrying…";
+        if (cameraFeedStatus == CameraFeedStatus.FRAME_ACCEPTED)
+            return "Game view interrupted. Waiting for a fresh frame.";
+        return "Waiting for game view";
+    }
+
+    private void refreshCameraWaitingMessage() {
+        // Host pause and a confirmed request deadline can change the label without changing
+        // the ordinary image update or scheduling a preview. Never replace a saved review label.
+        if (cameraPreview != null && reviewedPhoto == null && cameraPreviewStatus.getVisibility() == View.VISIBLE)
+            setText(cameraPreviewStatus, cameraWaitingMessage());
     }
 
     private void updateCameraPreview(long now) {
@@ -4336,8 +4368,7 @@ final class CompanionPresentation extends Presentation {
                 nextCameraFrame = 0;
                 if (gameState < 0) setText(cameraStatus, "");
             }
-            setText(cameraPreviewStatus, cameraPictureEpoch == 0 && gameState < 0
-                    ? "Game view unavailable" : "Waiting for game view");
+            setText(cameraPreviewStatus, cameraWaitingMessage());
             cameraPreviewStatus.setVisibility(View.VISIBLE);
             setText(cameraCaption, "Game view");
         } else {
@@ -4364,6 +4395,8 @@ final class CompanionPresentation extends Presentation {
         if (cameraRequest != 0 && now - cameraRequestTime >= MAP_TIMEOUT_MS) {
             retireCameraPreviewRequest();
             nextCameraFrame = now + CAMERA_INTERVAL_MS;
+            cameraFeedStatus = CameraFeedStatus.REQUEST_TIMED_OUT;
+            refreshCameraWaitingMessage();
         }
         if (cameraRequest == 0) {
             if (now < nextCameraFrame) return;
@@ -4408,6 +4441,7 @@ final class CompanionPresentation extends Presentation {
         nextCameraFrame = now + (fast ? CAMERA_FRAMING_MS : CAMERA_INTERVAL_MS);
         if (!advanced) return;
         cameraFrameTime = producedAt;
+        cameraFeedStatus = CameraFeedStatus.FRAME_ACCEPTED;
         cameraPreview.setImageBitmap(result);
         cameraPreviewStatus.setVisibility(View.GONE);
         updateCameraPreview(now);
