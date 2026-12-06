@@ -10,6 +10,9 @@ fi
 build=$(mktemp -d)
 trap 'rm -rf -- "$build"' EXIT
 javac -encoding UTF-8 -cp "$ANDROID_JAR:$ROBOLECTRIC_CLASSPATH" -d "$build" \
+    android/app/java/org/gr2port/android/LauncherLanguage.java \
+    android/app/java/org/gr2port/android/CompanionTabText.java \
+    android/tests/CompanionTabTextTest.java \
     android/app/java/org/gr2port/android/CompanionPresentation.java \
     android/app/java/org/gr2port/android/CompanionViewState.java \
     android/app/java/org/gr2port/android/CompanionMarkerInspector.java \
@@ -42,7 +45,8 @@ javac -encoding UTF-8 -cp "$ANDROID_JAR:$ROBOLECTRIC_CLASSPATH" -d "$build" \
     android/tests/CompanionMapStatusTest.java \
     android/tests/CompanionInventoryPresentationTest.java
 java -cp "$build:$ROBOLECTRIC_CLASSPATH:$ANDROID_JAR" \
-    org.junit.runner.JUnitCore org.gr2port.android.CompanionIterationTest \
+    org.junit.runner.JUnitCore org.gr2port.android.CompanionTabTextTest \
+    org.gr2port.android.CompanionIterationTest \
     org.gr2port.android.CompanionSavedPhotosTest org.gr2port.android.CompanionTalismanInventoryTest \
     org.gr2port.android.CompanionPhotoReviewTest org.gr2port.android.CompanionInventoryPresentationTest \
     org.gr2port.android.CompanionViewStateTest org.gr2port.android.CompanionTalismanComparisonTest \

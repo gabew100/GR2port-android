@@ -62,7 +62,6 @@ import org.json.JSONObject;
 
 final class CompanionPresentation extends Presentation {
     private static final int MAP_TAB = 0, MISSIONS_TAB = 1, GEAR_TAB = 2, CAMERA_TAB = 3;
-    private static final String[] TAB_LABELS = {"Map", "Missions", "Gear", "Camera"};
     private static final String[] TAB_SYMBOLS = {"⟐", "☷", "◇", "▣"};
     private static final int INK = 0xff111019;
     private static final int BAR = 0xff15121d;
@@ -150,7 +149,8 @@ final class CompanionPresentation extends Presentation {
     // GPK reads and artwork decoding must never block live gauges or journal samples.
     private final ExecutorService assetWorker = Executors.newSingleThreadExecutor();
     private final ExecutorService frameWorker = Executors.newSingleThreadExecutor();
-    private final Button[] tabs = new Button[TAB_LABELS.length];
+    private final Button[] tabs = new Button[CompanionTabText.COUNT];
+    private final CompanionTabText tabText;
     private LinearLayout root, mapPanel, body, liveJournal;
     private ScrollView scroll;
     private LinearLayout brand;
@@ -298,9 +298,14 @@ final class CompanionPresentation extends Presentation {
     }
 
     CompanionPresentation(Context context, Display display, CompanionViewState state) {
+        this(context, display, state, LauncherLanguage.gameLanguage(context));
+    }
+
+    CompanionPresentation(Context context, Display display, CompanionViewState state, int gameLanguage) {
         super(context, display, android.R.style.Theme_Material_NoActionBar);
+        tabText = CompanionTabText.forConsoleLanguage(gameLanguage);
         if (state == null) state = CompanionViewState.DEFAULT;
-        initialTab = CompanionUiState.clampTab(state.tab, TAB_LABELS.length);
+        initialTab = CompanionUiState.clampTab(state.tab, tabs.length);
         missionFilter = state.filter;
         powerUp = state.gear == CompanionViewState.GearSection.UPGRADES;
         inventoryOpen = state.gear == CompanionViewState.GearSection.INVENTORY;
@@ -399,7 +404,7 @@ final class CompanionPresentation extends Presentation {
             tabs[i].setMinHeight(dp(54));
             tabs[i].setMinimumHeight(dp(54));
             tabs[i].setTextSize(13);
-            tabs[i].setContentDescription(TAB_LABELS[i]);
+            tabs[i].setContentDescription(tabText.label(i));
             nav.addView(tabs[i], weight());
         }
         root.addView(nav);
@@ -709,7 +714,7 @@ final class CompanionPresentation extends Presentation {
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(16), dp(5), dp(9), dp(5));
         LinearLayout titles = column();
-        areaStatus = heading("Map", 27);
+        areaStatus = heading(tabText.label(MAP_TAB), 27);
         areaStatus.setMaxLines(2);
         areaStatus.setEllipsize(TextUtils.TruncateAt.END);
         titles.addView(areaStatus);
@@ -1657,7 +1662,7 @@ final class CompanionPresentation extends Presentation {
         cameraStatus = null;
         for (int i = 0; i < tabs.length; i++) styleTab(i, i == tab);
         if (tab == MISSIONS_TAB || tab == GEAR_TAB) {
-            body.addView(heading(TAB_LABELS[tab], 31));
+            body.addView(heading(tabText.label(tab), 31));
             rule(body);
             journalStatus = label("", 13, MUTED);
             body.addView(journalStatus);
@@ -1737,7 +1742,7 @@ final class CompanionPresentation extends Presentation {
             case "ed": return "Pleajeune";
             case "dt": return "Vendecentre";
             case "id": return "Endestria";
-            default: return "Map";
+            default: return tabText.label(MAP_TAB);
         }
     }
 
@@ -2978,7 +2983,7 @@ final class CompanionPresentation extends Presentation {
     }
 
     private void renderCamera() {
-        body.addView(heading("Camera", 31));
+        body.addView(heading(tabText.label(CAMERA_TAB), 31));
         rule(body);
         LinearLayout content = compact() ? column() : horizontal();
         FrameLayout image = new FrameLayout(getContext());
@@ -3722,9 +3727,9 @@ final class CompanionPresentation extends Presentation {
         button.setSelected(selected);
         String symbol = TAB_SYMBOLS[index];
         if (compactVerticalText()) {
-            button.setText(TAB_LABELS[index]);
+            button.setText(tabText.label(index));
         } else {
-            SpannableString title = new SpannableString(symbol + "\n" + TAB_LABELS[index]);
+            SpannableString title = new SpannableString(symbol + "\n" + tabText.label(index));
             title.setSpan(new ForegroundColorSpan(selected ? PINK : GOLD), 0, symbol.length(),
                     Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             title.setSpan(new RelativeSizeSpan(1.45f), 0, symbol.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);

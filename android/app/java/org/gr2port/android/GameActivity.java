@@ -36,6 +36,7 @@ public final class GameActivity extends SDLActivity {
     private boolean restarting;
     private boolean started;
     private boolean frameGenerationRequested;
+    private int gameLanguage;
     private DisplayManager displays;
     private CompanionPresentation companion;
     private CompanionViewState companionState = CompanionViewState.DEFAULT;
@@ -119,6 +120,9 @@ public final class GameActivity extends SDLActivity {
     @Override protected void onCreate(Bundle saved) {
         ++activeGames;
         companionState = CompanionViewState.readFrom(saved);
+        // Pin the console language used to start this guest, including if Android's locale
+        // changes in place or the companion display reconnects during play.
+        gameLanguage = LauncherLanguage.gameLanguage(this);
         super.onCreate(saved);
         if (!mBrokenLibraries && mLayout != null) {
             touchControls = new TouchControls(this);
@@ -323,7 +327,7 @@ public final class GameActivity extends SDLActivity {
                 companion.getDisplay().getDisplayId() == target.getDisplayId()) return;
         closeCompanion();
         try {
-            companion = new CompanionPresentation(this, target, companionState);
+            companion = new CompanionPresentation(this, target, companionState, gameLanguage);
             companion.setActivityForeground(resumed);
             companion.show();
             preferredCompanionDisplay = target.getDisplayId();
@@ -374,7 +378,7 @@ public final class GameActivity extends SDLActivity {
         if (new File(getFilesDir(), "audio-smoke").delete()) {
             return new String[] { "--android-audio-smoke" };
         }
-        final String language = Integer.toString(LauncherLanguage.gameLanguage(this));
+        final String language = Integer.toString(gameLanguage);
         final String prompts = LauncherPrompts.gameLayout(this);
         return game == null ? new String[] { "--android-console-language", language,
                         "--android-button-prompts", prompts }
