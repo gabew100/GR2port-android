@@ -5,6 +5,8 @@ SPDX-License-Identifier: GPL-2.0-or-later
 
 # Companion regression checks
 
+See the [Companion preview guide](companion-preview-guide.md) for the current controls and scope.
+
 Run `android/tests/run-companion-ui-tests.sh` with JDK 11 or newer for the logic checks. To exercise the Android views without a device, set `ANDROID_JAR` to an Android SDK platform jar and `ROBOLECTRIC_CLASSPATH` to the Robolectric 4.14.1 and JUnit 4 dependencies (including the AndroidX test classes). Run `android/tests/run-companion-presentation-tests.sh` with JDK 17 or newer. Use Robolectric's normal dependency resolution for its Android SDK simulations, or point it at a local cache via `JAVA_TOOL_OPTIONS`.
 
 The presentation suite checks the World map at 320 × 360 dp with an active waypoint: all five map controls must be visible, at least 48 dp tall, and inside the map without overlapping.
