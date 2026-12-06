@@ -86,10 +86,10 @@ public class CompanionIterationTest {
         assertTrue(((Button) get("zoomInButton")).isEnabled());
         call("updateMapInput", new Class<?>[]{long.class}, 600L);
         assertFalse(((Button) get("zoomInButton")).isEnabled());
-        assertEquals("Map paused", text("nativeMapStatus"));
+        assertEquals("Showing last map frame", text("nativeMapStatus"));
     }
 
-    @Test public void accessibilityReflectsLiveDistrictPausedAndWorldMap() throws Exception {
+    @Test public void accessibilityReflectsLiveDistrictStaleFrameAndWorldMap() throws Exception {
         View status = (View) get("nativeMapStatus");
         View map = (View) get("nativeMapView");
         assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, status.getAccessibilityLiveRegion());
@@ -103,7 +103,7 @@ public class CompanionIterationTest {
         assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, map.getImportantForAccessibility());
         assertNull(map.getContentDescription());
         assertEquals(View.VISIBLE, status.getVisibility());
-        assertEquals("Map paused", text("nativeMapStatus"));
+        assertEquals("Showing last map frame", text("nativeMapStatus"));
 
         openMap(32 | 64 | 256, 610L);
         assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_YES, map.getImportantForAccessibility());

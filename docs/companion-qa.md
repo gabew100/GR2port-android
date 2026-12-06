@@ -15,7 +15,7 @@ The presentation suite simulates a live-data disconnect and reconnect. Recorded 
 Camera regression checks cover busy controls, expired previews, and reconnecting without showing a previous screenshot request or frame.
 The map gesture test verifies that losing a fresh map frame cancels the pinch detector, and that remaining touches from the canceled gesture cannot zoom after a new frame arrives.
 An interrupted gesture also clears pan motion waiting in the native queue. A normal drag release still allows its final movement to be applied.
-The accessibility check verifies that a paused frame is hidden from screen readers, the status can announce the pause, and fresh District and World frames expose different descriptions.
+The accessibility checks distinguish a stale or interrupted frame from actual Android backgrounding. Only fresh District or World imagery is exposed as interactive; status text is announced only when it changes.
 The map capture test verifies that switching views retires an outstanding capture immediately. Its late callback is discarded, and only a new frame for the active view restores controls.
 Companion view-switch buttons and Quick Menu taps lock the old view as soon as the request is accepted, then wait for the game to handle it and present a matching native frame. A rejected request or unusable reply requires a new frame; an acknowledged same-view result is not a successful switch. The ordinary pause map still uses its own controller path.
 Show objective uses the same switch guard. It can close the quick menu, return from World, and then find the objective only after District has a fresh frame.

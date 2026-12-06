@@ -205,6 +205,9 @@ final class CompanionPresentation extends Presentation {
     private boolean nativeMapRequestCrop;
     private long nativeMapFramePage, nativeMapFrameView, nativeMapFrameProjection;
     private boolean mapInputReady;
+    // Only an accepted image counts; a stale/rejected worker callback never proves the map was seen.
+    private boolean mapFrameSeenThisVisit, mapHostPaused;
+    private long mapTransitionStatus;
     private Button mapMarkers;
     private LinearLayout markerPanel, markerRows;
     private ScrollView markerScroll;
@@ -587,6 +590,7 @@ final class CompanionPresentation extends Presentation {
             gameDataGeneration++;
             nextJournalSample = 0;
             if (gameState < 0) {
+                mapFrameSeenThisVisit = false;
                 cancelMapObjective();
                 cancelMissionWaypointBeforeCommit();
                 missionWaypointRequest = 0;
@@ -633,6 +637,9 @@ final class CompanionPresentation extends Presentation {
         observedJournalGeneration = generation;
         if (!knownBoundary) return;
         closeMissionSearch();
+        // A queued bitmap or a retained map from the previous session is not a first frame.
+        mapFrameSeenThisVisit = false;
+        setNativeMapVisible(false);
         // An observed title entry retires previous guest information, but does not identify a
         // save or prove a load finished. The user's navigation preferences remain independent.
         gameDataGeneration++;
@@ -980,14 +987,35 @@ final class CompanionPresentation extends Presentation {
         selectMapButton.setEnabled(controls);
         clearMapWaypoint.setVisibility(canClearMapWaypoint() ? View.VISIBLE : View.GONE);
         clearMapWaypoint.setEnabled(mapWaypointRequest == 0);
+        String follow = !controls || world || inMenu || !state(STATE_DISTRICT_READY) ? "" :
+                state(STATE_MAP_FOLLOWING) ? "Following Kat" : "Browsing map";
+        setText(mapFollow, follow);
+        mapFollow.setVisibility(follow.isEmpty() ? View.GONE : View.VISIBLE);
         if (!hasFrame || !controls) {
-            setText(nativeMapStatus, mapTransitionRequest != 0 ? "Switching map view…" : hasFrame ? "Map paused" :
-                    gameState < 0 ? "Waiting for game data" : "Waiting for map frame");
+            setText(nativeMapStatus, mapFrameStatus(hasFrame));
             nativeMapStatus.setBackgroundColor(hasFrame ? 0x99111019 : INK);
             nativeMapStatus.setVisibility(View.VISIBLE);
         } else {
             nativeMapStatus.setVisibility(View.GONE);
         }
+    }
+
+    // Only the Android host can confirm the companion is paused. A late frame, retained style
+    // or an empty marker snapshot says nothing about whether the player paused the actual game.
+    private String mapFrameStatus(boolean hasFrame) {
+        if (mapHostPaused) return "Companion paused. Return to the game.";
+        if (gameState < 0) return "Waiting for game data";
+        if (mapTransitionRequest != 0) {
+            if (!mapTransitionSettled) return "Switching map view…";
+            if (mapTransitionStatus > 0) return "Waiting for the new map frame";
+            if (mapTransitionStatus == -3) return "Map change timed out. Refreshing view…";
+            if (mapTransitionStatus == -1) return "Map change unavailable. Refreshing view…";
+            // Canceled or no known page change: the guest may still have acted on a menu row.
+            return "Refreshing map view…";
+        }
+        if (hasFrame) return "Showing last map frame";
+        if (mapFrameSeenThisVisit) return "Map interrupted. Waiting for a fresh frame.";
+        return state(STATE_NATIVE_MAP) ? "Waiting for first map frame" : "Waiting for the game's map";
     }
 
     private void updateMapHeader() {
@@ -1002,11 +1030,6 @@ final class CompanionPresentation extends Presentation {
         setText(quickMenuButton, compact() ? (inMenu ? "×" : "☰") :
                 inMenu ? "Close menu" : "☰  Quick menu");
         quickMenuButton.setContentDescription(inMenu ? "Close map menu" : "Quick menu");
-        if (!state(STATE_NATIVE_MAP) && nativeMapFrameTime != 0) return;
-        String follow = world || inMenu || !state(STATE_DISTRICT_READY) ? "" :
-                state(STATE_MAP_FOLLOWING) ? "Following Kat" : "Browsing map";
-        setText(mapFollow, follow);
-        mapFollow.setVisibility(follow.isEmpty() || nativeMapFrameTime == 0 ? View.GONE : View.VISIBLE);
     }
 
     private int mapMode() {
@@ -1021,11 +1044,12 @@ final class CompanionPresentation extends Presentation {
             mapWaypointNoticeCurrent = false;
             setMapNoticeText("");
         }
+        boolean wasSettled = mapTransitionSettled;
         boolean transitionEnded = settleMapTransition(now);
         boolean ready = mapTransitionRequest == 0 && tab == MAP_TAB && nativeMapVisible && state(STATE_NATIVE_MAP) &&
                 CompanionUiState.freshFrame(nativeMapFrameTime, now, CompanionUiState.MAP_INPUT_MS) &&
                 nativeMapFrameMode == mapMode() && isMapFrameCurrent(nativeMapFramePage, nativeMapFrameView);
-        if (ready == mapInputReady && !transitionEnded) return;
+        if (ready == mapInputReady && !transitionEnded && wasSettled == mapTransitionSettled) return;
         if (mapInputReady && !ready) nativeMapView.cancelGesture();
         mapInputReady = ready;
         updateMapFrameState();
@@ -1073,6 +1097,7 @@ final class CompanionPresentation extends Presentation {
             boolean hasReply = result != null && result.length == 4 && result[0] != 0;
             if (!hasReply && now < mapTransitionDeadline) return false;
             if (!hasReply) nativeCancelMapTransition(mapTransitionRequest);
+            mapTransitionStatus = hasReply ? result[0] : -3; // No ACK by our deadline.
             mapTransitionPage = hasReply ? result[1] : 0;
             mapTransitionView = hasReply ? result[2] : 0;
             mapTransitionProjection = hasReply ? result[3] : 0;
@@ -1330,6 +1355,7 @@ final class CompanionPresentation extends Presentation {
         boolean first = nativeMapFrameTime == 0 || nativeMapFrameMode != mode;
         nativeMapFrameMode = mode;
         nativeMapFrameTime = frameTime;
+        mapFrameSeenThisVisit = true;
         nativeMapFramePage = page;
         nativeMapFrameView = view;
         nativeMapFrameProjection = projection;
@@ -1561,6 +1587,7 @@ final class CompanionPresentation extends Presentation {
         if (index == tab) return;
         closeMissionSearch();
         if (index != MAP_TAB) {
+            mapFrameSeenThisVisit = false;
             cancelMapObjective();
             mapWaypointRequest = 0;
             mapWaypointNoticeCurrent = false;
@@ -3191,6 +3218,8 @@ final class CompanionPresentation extends Presentation {
 
     void setActivityForeground(boolean foreground) {
         activityForeground = foreground;
+        mapHostPaused = !foreground;
+        if (!foreground) mapFrameSeenThisVisit = false;
         if (!foreground && missionSearchOpen) {
             closeMissionSearch();
             renderLiveJournal();
@@ -3207,6 +3236,7 @@ final class CompanionPresentation extends Presentation {
             if (gameState >= 0) gameState &= ~STATE_LIVE_CONTROLS;
         }
         updateViewfinderCommandAvailability();
+        if (nativeMapStatus != null) updateMapFrameState();
         updateCameraControls();
         updateHostPolling();
     }
