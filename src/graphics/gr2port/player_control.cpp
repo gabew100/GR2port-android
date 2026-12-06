@@ -21,6 +21,7 @@
 #include "graphics/gr2port/companion_available_missions.h"
 #include "graphics/gr2port/companion_control_readiness.h"
 #include "graphics/gr2port/companion_journal_scope.h"
+#include "graphics/gr2port/companion_waypoint_registry.h"
 #include "graphics/gr2port/companion_map_transition.h"
 #include "graphics/gr2port/mission_waypoint_mailbox.h"
 #endif
@@ -1622,23 +1623,28 @@ MissionWaypointPlan ResolveMissionWaypoint(const MissionMailbox::Request& reques
         const auto marker = std::ranges::find(scene_markers, request.mission, &MapMarker::mission);
         if (marker != scene_markers.end()) key = marker->key;
     }
-    // Resolve the scene object before calling the setter, which clears navigation on an invalid key.
-    using NavigationNameRoutine = VAddr PS4_SYSV_ABI (*)(VAddr, u32);
-    const auto name = Read<NavigationNameRoutine>(Read<VAddr>(hud) + HudNavigationNameMethod);
-    if (key != EmptyMarkerKey && Core::Recompiled::Call(name, hud, key)) {
-        return {MissionWaypointStep::Set, hud, hud_state, key};
-    }
+    // Resolve the current registry identity before a setter that can replace existing navigation.
     VAddr head = 0;
     if (!ReadGuest(hud + 0x28, head) || !head) return {MissionWaypointStep::Wait};
-    key = EmptyMarkerKey;
-    VisitTree(head, [&](VAddr address, const DatabaseNode& node) {
-        if (RegisteredMission(address) != request.mission ||
-            !Core::Recompiled::Call(name, hud, node.key)) return true;
-        key = node.key;
-        return false;
+    using NavigationNameRoutine = VAddr PS4_SYSV_ABI (*)(VAddr, u32);
+    const auto name = Read<NavigationNameRoutine>(Read<VAddr>(hud) + HudNavigationNameMethod);
+    const auto has_object = [&](u32 candidate) { return Core::Recompiled::Call(name, hud, candidate); };
+    if (key != EmptyMarkerKey && Detail::IsExactMissionMarker(
+            key, request.mission, [&](u32 candidate) { return FindKeyNode(head, candidate); },
+            RegisteredMission, has_object)) {
+        return {MissionWaypointStep::Set, hud, hud_state, key};
+    }
+
+    // Without a verified scene match, demand one unambiguous live registry key.
+    Detail::UniqueMissionKey candidates;
+    const bool complete = VisitTree(head, [&](VAddr address, const DatabaseNode& node) {
+        if (node.key == EmptyMarkerKey || RegisteredMission(address) != request.mission ||
+            !has_object(node.key)) return true;
+        return candidates.Observe(node.key);
     }, 512);
-    return key == EmptyMarkerKey ? MissionWaypointPlan{MissionWaypointStep::Wait}
-                                 : MissionWaypointPlan{MissionWaypointStep::Set, hud, hud_state, key};
+    const auto found = candidates.Result(complete);
+    return found ? MissionWaypointPlan{MissionWaypointStep::Set, hud, hud_state, *found}
+                 : MissionWaypointPlan{MissionWaypointStep::Wait};
 }
 
 void UpdateMissionWaypoint() {
@@ -1650,6 +1656,11 @@ void UpdateMissionWaypoint() {
     if (!request) return;
     const auto plan = ResolveMissionWaypoint(*request); // Read-only; may call back into the guest.
     if (plan.step == MissionWaypointStep::Wait) return;
+    if (!request->clear && plan.step == MissionWaypointStep::Set) {
+        VAddr head = 0;
+        const VAddr node = ReadGuest(plan.hud + 0x28, head) && head ? FindKeyNode(head, plan.key) : 0;
+        if (!node || RegisteredMission(node) != request->mission) return;
+    }
     {
         std::lock_guard lock(mission_waypoint_mutex);
         if (plan.step == MissionWaypointStep::Reject) {

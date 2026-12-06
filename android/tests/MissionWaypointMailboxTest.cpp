@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 // g++ -std=c++20 -pthread -Isrc android/tests/MissionWaypointMailboxTest.cpp -o /tmp/mission-waypoint-test
+#include "graphics/gr2port/companion_waypoint_registry.h"
 #include "graphics/gr2port/mission_waypoint_mailbox.h"
 
 #include <cassert>
@@ -103,6 +104,26 @@ void ClaimedSetterKeepsItsActualOutcome(bool accepted) {
 } // namespace
 
 int main() {
+    using namespace Gr2Port::PlayerControl::Detail;
+    const auto lookup = [](unsigned key) { return key == 9u ? 1u : key == 10u ? 2u : 0u; };
+    const auto mission = [](unsigned node) -> std::string_view {
+        return node == 1u ? "ep05" : "eps05";
+    };
+    int navigation_checks = 0;
+    const auto navigable = [&](unsigned) { ++navigation_checks; return true; };
+    assert(!IsExactMissionMarker(9u, "eps05", lookup, mission, navigable));
+    assert(!IsExactMissionMarker(12u, "eps05", lookup, mission, navigable));
+    assert(navigation_checks == 0);
+    assert(IsExactMissionMarker(10u, "eps05", lookup, mission, navigable));
+    assert(navigation_checks == 1);
+    UniqueMissionKey no_match;
+    assert(!no_match.Result(true));
+    UniqueMissionKey registry;
+    assert(registry.Observe(10u));
+    assert(registry.Result(true) == 10u && !registry.Result(false));
+    assert(!registry.Observe(11u));
+    assert(!registry.Result(true));
+
     StoppedWhileResolving(false);
     StoppedWhileResolving(true);
     DeadlinesAreCheckedAtClaimAndDuringPolling();
