@@ -93,7 +93,9 @@ journal scope and marker snapshot fixtures. Android Java/D8/aapt2 compilation,
 Android ARM64 NDK r30 and affected desktop source checks passed. Full hosted
 APK, runtime and physical Thor results remain separate.
 
-Next: confirm the isolated APK, handle per-section journal availability, and
+Hosted Android, desktop, and Companion preflight passed for the build source `a48dbd121`. The [isolated APK](https://github.com/gabew100/GR2port-android/actions/runs/47595067774/artifacts/15966081111) matched the same artifact's checksum; offline SDK checks verified the v3 signature, alignment, QA application ID and ARM64 ABI. No APK was installed and no physical result is recorded.
+
+Next: run the isolated APK on Thor, handle per-section journal availability, and
 continue verified marker actions, controls, and camera workflow.
 
 ## Checklist index
