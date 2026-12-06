@@ -215,6 +215,9 @@ final class CompanionPresentation extends Presentation {
     private JSONObject journal = new JSONObject();
     private String journalPayload = "{}";
     private boolean journalLive;
+    private final CompanionObjectiveHistory objectiveHistory = new CompanionObjectiveHistory();
+    private Button objectiveHistoryToggle;
+    private TextView earlierObjectives;
     private int gameDataGeneration;
     private long observedJournalGeneration;
     private CompanionUiState.MissionFilter missionFilter = CompanionUiState.MissionFilter.ALL;
@@ -619,6 +622,7 @@ final class CompanionPresentation extends Presentation {
         journal = new JSONObject();
         journalPayload = "{}";
         journalLive = false;
+        objectiveHistory.clear();
         clearInventoryComparison(false);
         validateUpgradeTargets(null);
         inventorySelected = 0;
@@ -1532,6 +1536,8 @@ final class CompanionPresentation extends Presentation {
         liveJournal = null;
         missionObjectiveButton = null;
         missionObjectiveText = null;
+        objectiveHistoryToggle = null;
+        earlierObjectives = null;
         missionWaypointNotice = null;
         missionWaypointButtons.clear();
         journalStatus = null;
@@ -1653,6 +1659,7 @@ final class CompanionPresentation extends Presentation {
         boolean live = sample != null && payload.charAt(0) == '1';
         boolean freshnessChanged = journalLive != live;
         journalLive = live;
+        objectiveHistory.observe(live && gameState >= 0 ? sample : null);
         validateUpgradeTargets(live && gameState >= 0 ? sample : null);
         if (!live && compareFirst != null) clearInventoryComparison(true);
         if (sample == null || data.equals(journalPayload)) {
@@ -1685,7 +1692,7 @@ final class CompanionPresentation extends Presentation {
                     !oldTrackedSection.equals(trackedMissionOutsideReadyList())) {
                 renderLiveJournal();
             } else {
-                if (journalChanged(previous, "missionObjective")) updateMissionObjectiveText();
+                if (objectiveHistory.enabled || journalChanged(previous, "missionObjective")) updateMissionObjectiveText();
                 updateMissionWaypointUi();
             }
         }
@@ -1773,9 +1780,20 @@ final class CompanionPresentation extends Presentation {
 
     private void updateMissionObjectiveText() {
         if (missionObjectiveText == null) return;
-        String objective = liveObjective();
+        boolean showHistory = objectiveHistory.enabled && journalLive && gameState >= 0;
+        String objective = showHistory ? objectiveHistory.current() : liveObjective();
+        if (showHistory) objective = objective.isEmpty() ? "No current objective reported" : "Current: " + objective;
         setText(missionObjectiveText, objective);
         missionObjectiveText.setVisibility(objective.isEmpty() ? View.GONE : View.VISIBLE);
+        if (objectiveHistoryToggle != null) {
+            setText(objectiveHistoryToggle, showHistory ? "Hide objective history" : "Show objective history");
+            objectiveHistoryToggle.setSelected(showHistory);
+        }
+        if (earlierObjectives != null) {
+            String earlier = showHistory ? objectiveHistory.earlierText() : "";
+            setText(earlierObjectives, earlier);
+            earlierObjectives.setVisibility(earlier.isEmpty() ? View.GONE : View.VISIBLE);
+        }
     }
 
     private void updateJournalStatus() {
@@ -1791,6 +1809,8 @@ final class CompanionPresentation extends Presentation {
         liveJournal.removeAllViews();
         missionObjectiveButton = null;
         missionObjectiveText = null;
+        objectiveHistoryToggle = null;
+        earlierObjectives = null;
         missionWaypointButtons.clear();
         updateMissionWaypointUi();
         updateJournalStatus();
@@ -1814,7 +1834,6 @@ final class CompanionPresentation extends Presentation {
             card.addView(heading(title, 29));
             missionObjectiveText = label("", 14, PAPER);
             card.addView(missionObjectiveText);
-            updateMissionObjectiveText();
             String checkpoint = journal.optString("EventCheckPoint");
             if (!checkpoint.isEmpty() && !checkpoint.equalsIgnoreCase("None")) {
                 String checkpointLabel = checkpoint.contains(" ") ? "Checkpoint · " + checkpoint : "Checkpoint recorded";
@@ -1831,6 +1850,19 @@ final class CompanionPresentation extends Presentation {
             // Bind to the observed selection, not to the transition or localized title.
             card.addView(missionWaypointButton(current, title, true),
                     new LinearLayout.LayoutParams(-2, -2));
+            if (journalLive && gameState >= 0) {
+                objectiveHistoryToggle = button("", () -> {
+                    if (!journalLive || gameState < 0 || !current.equals(
+                            CompanionUiState.journalMissionId(journal.optString("CurrentMissionName")))) return;
+                    objectiveHistory.setEnabled(!objectiveHistory.enabled);
+                    objectiveHistory.observe(journal);
+                    updateMissionObjectiveText();
+                });
+                card.addView(objectiveHistoryToggle, new LinearLayout.LayoutParams(-2, -2));
+                earlierObjectives = label("", 14, MUTED);
+                card.addView(earlierObjectives);
+            }
+            updateMissionObjectiveText();
             append(liveJournal, card, 14);
         }
         boolean selectedOutsideList = !trackedMissionOutsideReadyList(current, ready).isEmpty();
