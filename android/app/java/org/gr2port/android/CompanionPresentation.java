@@ -1019,6 +1019,7 @@ final class CompanionPresentation extends Presentation {
         markerScroll = new ScrollView(getContext());
         markerRows = column();
         markerSummary = label("", 14, GOLD);
+        markerSummary.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         markerRows.addView(markerSummary);
         markerScroll.addView(markerRows);
         markerPanel.addView(markerScroll, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -1027,9 +1028,7 @@ final class CompanionPresentation extends Presentation {
 
     private boolean districtMarkerSource() {
         return !stopped && activityForeground && tab == MAP_TAB && nativeMapVisible &&
-                mapInputReady && nativeMapFramePage > 0 && nativeMapFrameView > 0 &&
-                nativeMapFrameProjection > 0 && state(STATE_COMPANION_MAP) &&
-                state(STATE_DISTRICT_READY) && !state(STATE_MAP_MENU) && !state(STATE_MAP_WORLD);
+                displayedDistrictReady();
     }
 
     private void updateMarkerInspector() {
@@ -1171,7 +1170,7 @@ final class CompanionPresentation extends Presentation {
                 ? View.IMPORTANT_FOR_ACCESSIBILITY_YES : View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         String mapDescription = !controls ? null : inMenu ? "Quick map menu."
                 : world ? "World map. Drag to browse, then use Select to enter a district."
-                : state(STATE_DISTRICT_READY) ? "District map. Tap a marker to set a waypoint, drag to browse, or pinch to zoom."
+                : districtMarkerSource() ? "District map. Use Inspect markers to choose a waypoint."
                 : "Game map.";
         if (!TextUtils.equals(nativeMapView.getContentDescription(), mapDescription))
             nativeMapView.setContentDescription(mapDescription);

@@ -104,6 +104,7 @@ public class CompanionMarkerInspectorTest {
             field("nativeMapVisible").set(p,true); field("mapInputReady").set(p,true);
             field("nativeMapFramePage").set(p,1L); field("nativeMapFrameView").set(p,2L);
             field("nativeMapFrameTime").set(p,100L); field("nativeMapFrameProjection").set(p,3L);
+            field("nativeMapFrameDisplay").set(p,2048); // The fixture represents a stamped District draw.
             Method update=CompanionPresentation.class.getDeclaredMethod("updateState"); update.setAccessible(true);
             update.invoke(p);
             ((TextView)field("mapObjective").get(p)).setVisibility(View.VISIBLE);
