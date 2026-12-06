@@ -106,6 +106,9 @@ jobs:
           g++ -std=c++20 -pthread -Wall -Wextra -Isrc android/tests/CompanionJournalScopeTest.cpp \
             -o "$RUNNER_TEMP/companion-journal-scope-test"
           "$RUNNER_TEMP/companion-journal-scope-test"
+          g++ -std=c++20 -Wall -Wextra -Isrc android/tests/CompanionPinchAnchorTest.cpp \
+            -o "$RUNNER_TEMP/companion-pinch-anchor-test"
+          "$RUNNER_TEMP/companion-pinch-anchor-test"
       - name: Set up Android command-line tools
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:

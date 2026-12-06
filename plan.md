@@ -164,9 +164,11 @@ The initial Android source checkpoint is `352452d4`, followed by the campaign be
 
 December 5: The [Companion work log](docs/companion-work-log.md) tracks the new
 reliability, lifecycle, Map, Camera, and journal milestones on the Companion
-branch. The review baseline passed 59 local checks and desktop CI. Native frame
-identity and input acknowledgement remain open. Physical acceptance and
-performance measurements require an isolated Thor test installation.
+branch. Map actions now use native view/frame evidence, Camera reads source-stamped
+pictures, and returning to the title retires old journal data. Local preflight
+passed 121 Companion UI and 12 launcher cases plus native fixtures and Android
+compile checks. The isolated QA package cannot replace the regular app. A full
+hosted APK and physical Thor acceptance are still required for the current branch.
 
 December 1 at `25664a32` plus local changes, the Map tab gained a live objective line under the active mission name. The line uses the same localized text as the game's map banner, wraps in the mission strip, and clears when the journal goes stale or the strip shows another mission. Ten API 33 Robolectric tests with mocked JNI passed via `out/mission-objective-check/run-objective-layout.sh`, including layout at 1240 × 1080, wrapping at 320 dp and live objective updates.
 
