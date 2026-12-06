@@ -45,6 +45,7 @@ jobs:
           python3 -B android/tests/test_companion_qa_stage.py
           python3 -B android/tests/test_companion_qa_preflight.py
           python3 -B android/tests/test_companion_qa_benchmark_plan.py
+          python3 -B android/tests/test_companion_ffmpeg_cache.py
 
   java:
     name: Java 11 compile and Android tests
