@@ -70,6 +70,16 @@ the signer certificate SHA-256, not the APK file SHA-256. If the signers differ
 or the original cannot be verified, keep the prepared QA install and do not try
 an in-place update. Never uninstall or replace production to resolve a QA
 signing mismatch.
+To automate that offline check with the SDK Build Tools, run:
+
+```text
+python android/scripts/verify_companion_qa_update.py --installed-apk old/gr2port-companion-qa.apk --installed-sha256 <installed-artifact-sha256> --candidate-apk new/gr2port-companion-qa.apk --candidate-sha256 <candidate-artifact-sha256> --aapt2 <aapt2-executable> --apksigner-jar <build-tools/lib/apksigner.jar>
+```
+
+Use the known digest of the verified installed build and the candidate digest
+from its own CI build. The script checks both files, rejects non-QA packages,
+checks for a single verified matching signer, and rejects an older version code.
+It does not contact ADB, evaluate device state, back up data, or install anything.
 
 The locations below are fixture suggestions from the port plan and checked-in benchmark routes.
 They're not claims that these checks have passed on Thor. Record the verified scene at run time
