@@ -63,8 +63,13 @@ game folder, then run `python android/scripts/stage_game.py --companion-qa
 The QA option requires a verified QA `run-as` sandbox and refuses shell fallback.
 It copies game data only; import a disposable save separately through the QA
 launcher's Save Data screen. Do not use `thor_benchmark.py` here; it still targets
-production. CI debug keys may differ between runs; never uninstall or replace
-the production app to resolve a signing mismatch.
+production. CI debug keys may differ between runs. Before updating a prepared QA
+install, compare the original and candidate APKs with `apksigner verify --verbose
+--print-certs <apk>`, after checking both against their build manifests. Compare
+the signer certificate SHA-256, not the APK file SHA-256. If the signers differ
+or the original cannot be verified, keep the prepared QA install and do not try
+an in-place update. Never uninstall or replace production to resolve a QA
+signing mismatch.
 
 The locations below are fixture suggestions from the port plan and checked-in benchmark routes.
 They're not claims that these checks have passed on Thor. Record the verified scene at run time
