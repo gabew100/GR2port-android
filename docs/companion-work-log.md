@@ -95,7 +95,7 @@ journal scope and marker snapshot fixtures. Android Java/D8/aapt2 compilation,
 Android ARM64 NDK r30 and affected desktop source checks passed. Full hosted
 APK, runtime and physical Thor results remain separate.
 
-Hosted Android, desktop, and Companion preflight passed for the build source `a48dbd121`. The [isolated APK](https://github.com/gabew100/GR2port-android/actions/runs/47595067774/artifacts/15966081111) matched the same artifact's checksum; offline SDK checks verified the v3 signature, alignment, QA application ID and ARM64 ABI. No APK was installed and no physical result is recorded.
+Hosted Android, desktop, and Companion preflight passed for the build source `a48dbd121`. The [isolated APK](https://github.com/gabew100/GR2port-android/actions/runs/47595067774/artifacts/15966081111) matched the same artifact's checksum; offline SDK checks verified the v3 signature, alignment, QA application ID and ARM64 ABI. Installed over wireless ADB on AYN Thor (Android 13). The post-install `verify_companion_qa.py` check confirmed the exact artifact SHA-256 (`06b0e7b6cefbfb01add1ce51a755704797085192e8b3c7ae0cc6cd929b7aad10`) and the separate debuggable app sandbox. The regular package remained installed at the same path and no saves were accessed. This verifies installation only; the isolated game import, copied test save, and physical gameplay matrix are still open.
 
 Next: run the isolated APK on Thor, handle per-section journal availability, and
 continue verified marker actions, controls, and camera workflow.
