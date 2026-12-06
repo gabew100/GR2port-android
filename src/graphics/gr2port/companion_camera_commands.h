@@ -20,6 +20,11 @@ public:
     std::uint64_t Current() const { return active ? generation : 0; }
     bool Accepts(std::uint64_t ticket) const { return ticket && ticket == Current(); }
 
+    bool AcceptsResult(std::uint64_t tab, std::uint64_t foreground,
+                       std::uint64_t current_foreground) const {
+        return Accepts(tab) && foreground && foreground == current_foreground;
+    }
+
     // The caller holds the tab lock; applyForeground serializes the actual mutation
     // with pausing or retiring the presentation, rather than just sampling the epoch.
     template <typename ApplyForeground>

@@ -676,6 +676,13 @@ Java_org_gr2port_android_CompanionPresentation_nativeTakeViewfinderResult(
     JNIEnv*, jclass, jlong request) {
     const std::lock_guard lock(viewfinder_mutex);
     if (request <= 0 || viewfinder_request.id != static_cast<u64>(request)) return ViewfinderUnavailable;
+    if (!camera_commands.AcceptsResult(viewfinder_request.tab_session, viewfinder_request.foreground,
+                                       Gr2Port::PlayerControl::CompanionInputEpoch(false))) {
+        // The mutation may already have completed, but its acknowledgement belongs to the
+        // retired session. Do not show it as a change made in the replacement session.
+        viewfinder_request = {};
+        return ViewfinderUnavailable;
+    }
     auto result = viewfinder_request.result;
     if (result == ViewfinderPending && ViewfinderExpired())
         result = ViewfinderTimedOut;

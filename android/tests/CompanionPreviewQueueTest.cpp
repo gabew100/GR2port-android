@@ -37,6 +37,29 @@ void CameraPressCannotOutliveItsTabSession() {
     assert(commands.Accepts(commands.Current()));
 }
 
+void CameraResultCannotOutliveItsForegroundOrTab() {
+    Gr2Port::CompanionCameraCommands commands;
+    Gr2Port::PlayerControl::Detail::CompanionControlReadiness readiness;
+    commands.SetActive(true);
+    readiness.SetHost(true);
+    readiness.SetPresentation(true);
+    const auto tab = commands.Current();
+    const auto foreground = readiness.Epoch(false, 0);
+    assert(foreground && commands.AcceptsResult(tab, foreground, foreground));
+    assert(!commands.AcceptsResult(tab, 0, 0));
+    readiness.SetHost(false);
+    assert(!commands.AcceptsResult(tab, foreground, readiness.Epoch(false, 0)));
+    readiness.SetHost(true);
+    const auto resumed = readiness.Epoch(false, 0);
+    assert(resumed && resumed != foreground);
+    assert(!commands.AcceptsResult(tab, foreground, resumed));
+    assert(commands.AcceptsResult(tab, resumed, resumed));
+    commands.SetActive(false);
+    commands.SetActive(true);
+    assert(!commands.AcceptsResult(tab, resumed, resumed));
+    assert(commands.AcceptsResult(commands.Current(), resumed, resumed));
+}
+
 void CameraMutationRequiresTheExactTabAndForeground() {
     Gr2Port::CompanionCameraCommands commands;
     Gr2Port::PlayerControl::Detail::CompanionControlReadiness readiness;
@@ -321,6 +344,7 @@ void ScreenshotFileReopensAndFailedOutputIsNotPublished() {
 int main() {
     CameraPressCannotOutliveItsTabSession();
     CameraMutationRequiresTheExactTabAndForeground();
+    CameraResultCannotOutliveItsForegroundOrTab();
     TraceLabelsKeepOwnerAndSignedTicketIdentity();
     PreviewOwnersDoNotOverwriteEachOther();
     CancellationRetiresOnlyItsOwnQueuedInflightAndReadyData();
@@ -333,5 +357,5 @@ int main() {
     ExplicitSaveRequiresTheCorrectFrameAndWriter();
     QueuedSaveTimesOutWithoutAPictureOrReceiptPoll();
     ScreenshotFileReopensAndFailedOutputIsNotPublished();
-    std::puts("14 Companion preview, camera session, trace and screenshot ownership checks passed");
+    std::puts("15 Companion preview, camera session, trace and screenshot ownership checks passed");
 }
