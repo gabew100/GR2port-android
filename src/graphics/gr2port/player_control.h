@@ -6,6 +6,7 @@
 #include <cstddef>
 #ifdef __ANDROID__
 #include <string>
+#include "graphics/gr2port/companion_projected_markers.h"
 #endif
 
 #include "common/types.h"
@@ -81,6 +82,9 @@ bool ApplyCompanionInput(u64 epoch, bool needs_controls, void (*apply)(void*), v
 void SetCompanionMapRequested(bool requested);
 bool CompanionMapOpen();
 u32 CompanionMapDisplay();
+// Reads only host-owned geometry of the requested displayed district frame. nullopt is
+// unavailable/stale, not a verified empty list; duplicate IDs and truncation are explicit.
+std::optional<ProjectedMarkerSnapshot> ReadProjectedMapMarkers(u64 page, u64 view, u64 projection);
 bool SendCompanionMapAction(MapAction action);
 // None means a hit-tested Quick Menu tap at (x,y); buttons use World/Menu/Back/Select.
 u64 RequestMapTransition(MapAction action, u64 page, u64 view, u64 projection, float x, float y);

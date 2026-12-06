@@ -100,6 +100,9 @@ jobs:
           g++ -std=c++20 -pthread -Wall -Wextra -Isrc android/tests/CompanionPictureReadinessTest.cpp \
             -o "$RUNNER_TEMP/companion-picture-readiness-test"
           "$RUNNER_TEMP/companion-picture-readiness-test"
+          g++ -std=c++20 -Wall -Wextra -Isrc android/tests/CompanionProjectedMarkersTest.cpp \
+            -o "$RUNNER_TEMP/companion-projected-markers-test"
+          "$RUNNER_TEMP/companion-projected-markers-test"
       - name: Set up Android command-line tools
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:

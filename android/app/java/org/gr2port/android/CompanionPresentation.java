@@ -124,6 +124,7 @@ final class CompanionPresentation extends Presentation {
     private static native long nativeRequestMapFrame(int width, int height, boolean cropHeader);
     private static native Bitmap nativeMapFrame(long request, long[] stamp);
     private static native boolean nativeMapFrameIsCurrent(long page, long view);
+    private static native String nativeProjectedMarkers(long page, long view, long projection);
     private static native boolean nativeMapDrag(float x, float y, boolean active);
     private static native void nativeCancelMapDrag();
     private static native long nativeMapTap(long projection, float x, float y, float radius);
@@ -192,6 +193,12 @@ final class CompanionPresentation extends Presentation {
     private boolean nativeMapRequestCrop;
     private long nativeMapFramePage, nativeMapFrameView, nativeMapFrameProjection;
     private boolean mapInputReady;
+    private Button mapMarkers;
+    private LinearLayout markerPanel, markerRows;
+    private ScrollView markerScroll;
+    private TextView markerSummary;
+    private long inspectorPage, inspectorView;
+
     private long mapWaypointRequest, mapWaypointUntil;
     private boolean clearingMapWaypoint, mapWaypointNoticeCurrent;
     private long objectiveUntil, objectiveRequest, objectivePage;
@@ -287,8 +294,8 @@ final class CompanionPresentation extends Presentation {
         Window window = getWindow();
         if (window != null) {
             window.setBackgroundDrawable(new ColorDrawable(INK));
-            window.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE |
-                    WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            window.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
+            setLiveWindowFlags(window, false);
             // Only this Presentation owns these insets; the game's SDL window is independent.
             window.setDecorFitsSystemWindows(false);
         }
@@ -338,6 +345,7 @@ final class CompanionPresentation extends Presentation {
         root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
         createMapPanel();
         content.addView(mapPanel, new FrameLayout.LayoutParams(-1, -1));
+        createMarkerInspector(content);
         scroll = new ScrollView(getContext());
         scroll.setFillViewport(true);
         body = column();
@@ -481,6 +489,7 @@ final class CompanionPresentation extends Presentation {
     @Override protected void onStop() {
         stopped = true;
         clearInventoryComparison(false);
+        closeMarkerInspector();
         cancelMapObjective();
         cancelMapTransition();
         viewfinderStarted = false;
@@ -616,7 +625,12 @@ final class CompanionPresentation extends Presentation {
         mapPanel.addView(header);
         rule(mapPanel);
 
-        FrameLayout picture = new FrameLayout(getContext());
+        FrameLayout picture = new FrameLayout(getContext()) {
+            @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+                super.onLayout(changed, left, top, right, bottom);
+                positionMarkerChip(this);
+            }
+        };
         picture.setBackgroundColor(0xff09090f);
         nativeMapView = new NativeMapView();
         picture.addView(nativeMapView, new FrameLayout.LayoutParams(-1, -1));
@@ -663,6 +677,12 @@ final class CompanionPresentation extends Presentation {
             clearSpace.setMargins(dp(8), dp(8), dp(8), 0);
             picture.addView(clearMapWaypoint, clearSpace);
         }
+        mapMarkers = button("Markers", this::openMarkerInspector);
+        mapMarkers.setContentDescription("Inspect markers in this map view");
+        mapMarkers.setVisibility(View.GONE);
+        FrameLayout.LayoutParams markerSpace = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
+        markerSpace.setMargins(dp(8), 0, dp(8), dp(8));
+        picture.addView(mapMarkers, markerSpace);
         mapPanel.addView(picture, new LinearLayout.LayoutParams(-1, 0, 1));
         rule(mapPanel);
 
@@ -691,6 +711,129 @@ final class CompanionPresentation extends Presentation {
         mapPanel.addView(strip);
     }
 
+    // Stay bottom-end on a normal display. In a shallow viewport that corner can intersect
+    // the Clear/zoom row. Fit around the real measured targets (including large text and RTL).
+    private void positionMarkerChip(FrameLayout picture) {
+        if (mapMarkers == null || mapMarkers.getVisibility() != View.VISIBLE) return;
+        int width = mapMarkers.getWidth(), height = mapMarkers.getHeight();
+        int maxX = picture.getWidth() - width, maxY = picture.getHeight() - height;
+        if (width == 0 || height == 0 || maxX < 0 || maxY < 0) return;
+        android.graphics.Rect controls = new android.graphics.Rect();
+        View cluster = (View) zoomInButton.getParent();
+        cluster.getHitRect(controls);
+        android.graphics.Rect clear = new android.graphics.Rect();
+        if (clearMapWaypoint.getParent() == picture && clearMapWaypoint.getVisibility() == View.VISIBLE)
+            clearMapWaypoint.getHitRect(clear);
+        android.graphics.Rect follow = new android.graphics.Rect(), notice = new android.graphics.Rect();
+        if (mapFollow.getVisibility() == View.VISIBLE) mapFollow.getHitRect(follow);
+        if (waypointConfirmation.getVisibility() == View.VISIBLE) waypointConfirmation.getHitRect(notice);
+        android.graphics.Rect candidate = new android.graphics.Rect();
+        mapMarkers.getHitRect(candidate);
+        if (!android.graphics.Rect.intersects(candidate, controls) &&
+                !android.graphics.Rect.intersects(candidate, clear) &&
+                !android.graphics.Rect.intersects(candidate, follow) &&
+                !android.graphics.Rect.intersects(candidate, notice)) return;
+        int[] xs = {mapMarkers.getLeft(), maxX, 0, (maxX / 2), controls.left - width, controls.right};
+        int[] ys = {mapMarkers.getTop(), maxY, 0, controls.bottom, controls.top - height};
+        for (int priority = 0; priority < 2; priority++) for (int y : ys) for (int x : xs) {
+            if (x < 0 || x > maxX || y < 0 || y > maxY) continue;
+            candidate.set(x, y, x + width, y + height);
+            if (android.graphics.Rect.intersects(candidate, controls) ||
+                    android.graphics.Rect.intersects(candidate, clear) ||
+                    (priority == 0 && (android.graphics.Rect.intersects(candidate, follow) ||
+                    android.graphics.Rect.intersects(candidate, notice)))) continue;
+            mapMarkers.layout(candidate.left, candidate.top, candidate.right, candidate.bottom);
+            return;
+        }
+    }
+
+    // A child of this non-focusable Presentation, not a separate Dialog/window. Reading a
+    // snapshot must never select a map marker, move the camera, or steal gamepad input.
+    private void createMarkerInspector(FrameLayout content) {
+        markerPanel = column();
+        markerPanel.setBackgroundColor(INK);
+        markerPanel.setClickable(true);
+        markerPanel.setPadding(dp(12), dp(4), dp(12), dp(4));
+        markerPanel.setVisibility(View.GONE);
+        LinearLayout bar = horizontal();
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = heading("Markers", 20);
+        title.setAccessibilityHeading(true);
+        bar.addView(title, weight());
+        bar.addView(button("Refresh", this::refreshMarkerSnapshot), spacedButton());
+        bar.addView(button("Close", this::closeMarkerInspector), spacedButton());
+        markerPanel.addView(bar);
+        markerScroll = new ScrollView(getContext());
+        markerRows = column();
+        markerSummary = label("", 14, GOLD);
+        markerRows.addView(markerSummary);
+        markerScroll.addView(markerRows);
+        markerPanel.addView(markerScroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        content.addView(markerPanel, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    private boolean districtMarkerSource() {
+        return !stopped && activityForeground && tab == MAP_TAB && nativeMapVisible &&
+                mapInputReady && nativeMapFramePage > 0 && nativeMapFrameView > 0 &&
+                nativeMapFrameProjection > 0 && state(STATE_COMPANION_MAP) &&
+                state(STATE_DISTRICT_READY) && !state(STATE_MAP_MENU) && !state(STATE_MAP_WORLD);
+    }
+
+    private void updateMarkerInspector() {
+        if (mapMarkers == null) return;
+        boolean available = districtMarkerSource();
+        mapMarkers.setVisibility(available ? View.VISIBLE : View.GONE);
+        if (markerPanel != null && markerPanel.getVisibility() == View.VISIBLE &&
+                (!available || nativeMapFramePage != inspectorPage || nativeMapFrameView != inspectorView))
+            closeMarkerInspector();
+    }
+
+    private void openMarkerInspector() {
+        long now = SystemClock.elapsedRealtime();
+        updateMapInput(now); // Recheck the displayed frame, not just the last poll.
+        if (!districtMarkerSource()) return;
+        nativeMapView.cancelGesture();
+        inspectorPage = nativeMapFramePage;
+        inspectorView = nativeMapFrameView;
+        mapPanel.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        markerPanel.setVisibility(View.VISIBLE);
+        refreshMarkerSnapshot();
+    }
+
+    private void refreshMarkerSnapshot() {
+        if (markerPanel.getVisibility() != View.VISIBLE) return;
+        long now = SystemClock.elapsedRealtime();
+        updateMapInput(now);
+        if (!districtMarkerSource() || inspectorPage != nativeMapFramePage || inspectorView != nativeMapFrameView) {
+            closeMarkerInspector();
+            return;
+        }
+        Drawable frame = nativeMapView.getDrawable();
+        CompanionMarkerInspector snapshot = null;
+        if (frame != null) {
+            RectF bounds = new RectF(frame.getBounds());
+            nativeMapView.getImageMatrix().mapRect(bounds);
+            String payload = nativeProjectedMarkers(inspectorPage, inspectorView, nativeMapFrameProjection);
+            snapshot = CompanionMarkerInspector.read(payload, SystemClock.elapsedRealtime(), bounds,
+                    nativeMapView.getWidth(), nativeMapView.getHeight(),
+                    nativeMapView.cropHeader ? nativeMapView.croppedTop : 0);
+        }
+        if (markerRows.getChildCount() > 1) markerRows.removeViews(1, markerRows.getChildCount() - 1);
+        setText(markerSummary, snapshot == null ? "Marker data unavailable for this frame. Try Refresh."
+                : "Map snapshot. " + snapshot.summary());
+        if (snapshot != null) for (String row : snapshot.rows) append(markerRows, label(row, 15, PAPER), 6);
+        markerScroll.scrollTo(0, 0);
+    }
+
+    private void closeMarkerInspector() {
+        if (markerPanel == null || markerPanel.getVisibility() != View.VISIBLE) return;
+        markerPanel.setVisibility(View.GONE);
+        mapPanel.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        inspectorPage = inspectorView = 0;
+        if (markerRows.getChildCount() > 1) markerRows.removeViews(1, markerRows.getChildCount() - 1);
+        setText(markerSummary, "");
+    }
+
     private Button mapControl(LinearLayout controls, String glyph, String description, int action) {
         Button control = button(glyph, () -> mapAction(action));
         control.setTextSize(21);
@@ -709,6 +852,7 @@ final class CompanionPresentation extends Presentation {
         boolean world = state(STATE_MAP_WORLD);
         boolean inMenu = state(STATE_MAP_MENU);
         boolean hasFrame = nativeMapFrameTime != 0;
+        updateMarkerInspector();
         boolean controls = mapInputReady;
         if (controls || !hasFrame) nativeMapView.setCropHeader(state(STATE_COMPANION_MAP) && !world);
         nativeMapView.setImportantForAccessibility(controls
@@ -1085,6 +1229,7 @@ final class CompanionPresentation extends Presentation {
         try {
             nativeMapView.showFrame(result);
             updateMapInput(now);
+            updateMarkerInspector(); // Page/view can change between two equally fresh district frames.
             if (first) updateMapHeader();
         } finally {
             Trace.endSection();
@@ -2659,6 +2804,7 @@ final class CompanionPresentation extends Presentation {
 
     void setActivityForeground(boolean foreground) {
         activityForeground = foreground;
+        updateMarkerInspector();
         if (!foreground) {
             // Keep the tab and any saved-photo review/receipt, never a live touch target.
             setNativeMapVisible(false);

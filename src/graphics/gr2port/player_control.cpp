@@ -218,32 +218,23 @@ u64 companion_map_page_generation = 0;
 u64 companion_map_view_generation = 0;
 u64 companion_map_projection_revision = 0;
 unsigned companion_map_surface = 0;
-constexpr size_t MaxMapMarkers = 512;
+constexpr size_t MaxMapMarkers = Detail::ProjectedMarkerSourceLimit;
 constexpr size_t MapProjectionHistory = 64;
-constexpr u64 MapProjectionMaxAgeMs = 500;
-
-struct MapMarkerIdentity {
-    u32 first;
-    u32 second;
-    bool operator==(const MapMarkerIdentity&) const = default;
-};
-
-struct ProjectedMapMarker {
-    MapMarkerIdentity marker;
-    MapPoint point;
-};
+constexpr u64 MapProjectionMaxAgeMs = Detail::ProjectedMarkerMaxAgeMs;
 
 struct MapProjection {
+    std::mutex snapshot_mutex;
     Scene::CompanionMapFrameStamp stamp;
     unsigned surface = 0;
     std::array<VAddr, QuickMenuRows> selectable_quick_rows{};
     bool readable = false;
+    bool all_geometry_finite = false;
     size_t count = 0;
     std::array<ProjectedMapMarker, MaxMapMarkers> markers;
 };
 
-// Used only by the guest controls hook: it records a projection immediately after
-// drawing and consumes any later UI taps before updating the next guest view.
+// The guest controls hook is the sole writer and the sole reader of guest row addresses.
+// The off-thread snapshot query locks one slot and copies only value geometry on demand.
 std::array<MapProjection, MapProjectionHistory> companion_map_projections{};
 constexpr u32 MapViewStateMask = std::to_underlying(MapDisplay::World) |
                                  std::to_underlying(MapDisplay::Menu) |
@@ -441,6 +432,7 @@ bool ReadMapMarkerRange(VAddr page, VAddr& begin, VAddr& end) {
 void RememberMapProjection(VAddr page, Scene::CompanionMapFrameStamp stamp, unsigned surface) {
     using namespace MenuKit;
     auto& projection = companion_map_projections[stamp.projection_revision % MapProjectionHistory];
+    std::lock_guard lock(projection.snapshot_mutex);
     projection.stamp = stamp;
     projection.surface = surface;
     projection.selectable_quick_rows.fill(0);
@@ -454,6 +446,7 @@ void RememberMapProjection(VAddr page, Scene::CompanionMapFrameStamp stamp, unsi
     }
     projection.count = 0;
     projection.readable = false;
+    projection.all_geometry_finite = true;
     if (!(stamp.view_state & std::to_underlying(MapDisplay::DistrictReady))) return;
     VAddr begin = 0, end = 0;
     if (!ReadMapMarkerRange(page, begin, end)) return;
@@ -465,7 +458,10 @@ void RememberMapProjection(VAddr page, Scene::CompanionMapFrameStamp stamp, unsi
         if (!SelectableMapMarker(marker)) continue;
         const auto pos = Read<MapPoint>(marker + MapMarkerProjectedPosition);
         const MapPoint point{pos[0] * scale, -pos[1] * scale};
-        if (!std::isfinite(point[0]) || !std::isfinite(point[1])) continue;
+        if (!std::isfinite(point[0]) || !std::isfinite(point[1])) {
+            projection.all_geometry_finite = false;
+            continue;
+        }
         projection.markers[projection.count++] = {ReadMapMarkerIdentity(marker), point};
     }
     projection.readable = true;
@@ -496,6 +492,12 @@ bool ProjectionIsCurrent(const Scene::CompanionMapFrameStamp& displayed,
            displayed.view_generation == current.view_generation && displayed.produced_at_ms &&
            now_ms >= displayed.produced_at_ms &&
            now_ms - displayed.produced_at_ms < MapProjectionMaxAgeMs;
+}
+
+Detail::MarkerFrame MarkerFrameFromStamp(const Scene::CompanionMapFrameStamp& stamp) {
+    return {stamp.page_generation, stamp.view_generation, stamp.projection_revision,
+            stamp.produced_at_ms,
+            (stamp.view_state & MapViewStateMask) == std::to_underlying(MapDisplay::DistrictReady)};
 }
 
 MapAction HandleMapTap(VAddr page, VAddr hud, const MapTap& tap, int& result) {
@@ -1747,6 +1749,34 @@ bool CompanionMapOpen() {
 
 u32 CompanionMapDisplay() {
     return companion_map_display.load(std::memory_order_relaxed);
+}
+
+std::optional<ProjectedMarkerSnapshot> ReadProjectedMapMarkers(u64 page, u64 view, u64 projection) {
+    if (!page || !view || !projection) return {};
+    const auto session = CompanionInputEpoch(false);
+    if (!session) return {};
+    const auto current = MarkerFrameFromStamp(CurrentCompanionMapFrameStamp());
+    Detail::MarkerFrame shown{};
+    std::array<ProjectedMapMarker, MaxMapMarkers> copy; // only [0,count) is copied and consumed
+    size_t count;
+    {
+        auto& slot = companion_map_projections[projection % MapProjectionHistory];
+        std::unique_lock lock(slot.snapshot_mutex, std::try_to_lock);
+        // If the writer is producing/wrapping this slot, do not block or substitute a newer frame.
+        if (!lock || !slot.readable || !slot.all_geometry_finite || slot.surface != 1 ||
+            slot.count > copy.size()) return {};
+        shown = MarkerFrameFromStamp(slot.stamp);
+        if (!Detail::MatchesMarkerFrame(shown, current, page, view, projection, MapBootMilliseconds()))
+            return {};
+        count = slot.count;
+        std::copy_n(slot.markers.begin(), count, copy.begin());
+    }
+    auto result = Detail::SummarizeProjectedMarkers(shown, std::span{copy}.first(count));
+    // Recheck after the copy/sort; a destroyed, changed or expired view is not an empty map.
+    if (session != CompanionInputEpoch(false) ||
+        !Detail::MatchesMarkerFrame(shown, MarkerFrameFromStamp(CurrentCompanionMapFrameStamp()),
+                                    page, view, projection, MapBootMilliseconds())) return {};
+    return result;
 }
 
 u64 RequestMapObjective(u64 page, u64 view) {

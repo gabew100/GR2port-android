@@ -863,6 +863,29 @@ Java_org_gr2port_android_CompanionPresentation_nativeMapFrame(JNIEnv* env, jclas
     return PreviewBitmap(env, presentation, *frame);
 }
 
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_gr2port_android_CompanionPresentation_nativeProjectedMarkers(
+    JNIEnv* env, jclass, jlong page, jlong view, jlong projection) {
+    if (page <= 0 || view <= 0 || projection <= 0) return nullptr;
+    const auto snapshot = Gr2Port::PlayerControl::ReadProjectedMapMarkers(page, view, projection);
+    if (!snapshot) return nullptr;
+    try {
+        auto entries = nlohmann::json::array();
+        for (size_t i = 0; i < snapshot->count; ++i) {
+            const auto& marker = snapshot->markers[i];
+            entries.push_back({marker.marker.first, marker.marker.second,
+                               marker.point[0], marker.point[1]});
+        }
+        const auto json = nlohmann::json{{"producedAt", snapshot->produced_at_ms},
+                                        {"ambiguous", snapshot->ambiguous},
+                                        {"truncated", snapshot->truncated},
+                                        {"entries", std::move(entries)}}.dump();
+        return env->NewStringUTF(json.c_str());
+    } catch (...) {
+        return nullptr;
+    }
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_org_gr2port_android_CompanionPresentation_nativeMapFrameIsCurrent(JNIEnv*, jclass,
                                                                        jlong page, jlong view) {
