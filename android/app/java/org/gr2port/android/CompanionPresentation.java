@@ -3896,6 +3896,8 @@ final class CompanionPresentation extends Presentation {
         retireCameraPreviewRequest();
         cameraFrameTime = 0;
         reviewedPhoto = filename;
+        // Entering saved review retires queued guest controls, not deliberate PNG receipts.
+        updateViewfinderCommandAvailability();
         long generation = ++reviewGeneration;
         cancelPhotoReviewJob();
         retireReviewFavorite();
@@ -4122,6 +4124,7 @@ final class CompanionPresentation extends Presentation {
         if (tab != CAMERA_TAB || cameraPreview == null || reviewedPhoto == null) return;
         ++reviewGeneration;
         reviewedPhoto = null;
+        updateViewfinderCommandAvailability();
         cameraFeedStatus = CameraFeedStatus.WAITING;
         retireReviewFavorite();
         resetPhotoExportControl();
@@ -4283,7 +4286,8 @@ final class CompanionPresentation extends Presentation {
     }
 
     private void updateViewfinderCommandAvailability() {
-        boolean active = activityForeground && viewfinderStarted && !stopped && tab == CAMERA_TAB;
+        boolean active = activityForeground && viewfinderStarted && !stopped && tab == CAMERA_TAB
+                && reviewedPhoto == null;
         if (active == viewfinderCommandsArmed) return;
         viewfinderCommandsArmed = active;
         if (!active) clearCameraActionFeedback();

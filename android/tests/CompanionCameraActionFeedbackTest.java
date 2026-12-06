@@ -7,6 +7,8 @@ import android.widget.Button;
 import android.widget.TextView;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -31,6 +33,11 @@ public class CompanionCameraActionFeedbackTest {
         static boolean accepts;
         static int state, presses, lastAction;
         static long epoch;
+        static final List<Boolean> commandAvailability = new ArrayList<>();
+        @Implementation protected static void nativeSetViewfinderCommandsActive(boolean active) {
+            commandAvailability.add(active);
+        }
+        @Implementation protected static long nativeRequestViewfinder(boolean hide) { return 72; }
         @Implementation protected static int nativeState() { return state; }
         @Implementation protected static long nativeGamePictureEpoch() { return epoch; }
         @Implementation protected static long nativeRequestPreview() { return 0; }
@@ -47,6 +54,7 @@ public class CompanionCameraActionFeedbackTest {
         Guest.accepts = true;
         Guest.epoch = 1;
         Guest.presses = Guest.lastAction = 0;
+        Guest.commandAvailability.clear();
         Context ctx = RuntimeEnvironment.getApplication();
         view = new CompanionPresentation(ctx, ctx.getSystemService(DisplayManager.class).getDisplay(0), 3);
         view.setActivityForeground(true);
@@ -161,6 +169,27 @@ public class CompanionCameraActionFeedbackTest {
         Guest.epoch++;
         poll(CAMERA_OUT);
         assertEquals("", notice());
+    }
+
+    @Test public void savedPhotoDisarmsQueuedViewfinderAndRearmsOnlyOnLiveReturn() throws Exception {
+        poll(CAMERA_OUT);
+        button("hideButton").performClick();
+        assertEquals(72L, get("viewfinderRequest"));
+        assertEquals(List.of(true), Guest.commandAvailability);
+        String photo = "gr2port-20261206-123456.png";
+        @SuppressWarnings("unchecked") List<String> receipts = (List<String>)get("photoReceipts");
+        receipts.add(photo);
+        call("openSavedPhoto", new Class<?>[]{String.class}, photo);
+        assertEquals(photo, get("reviewedPhoto"));
+        assertEquals(0L, get("viewfinderRequest"));
+        assertEquals(List.of(true, false), Guest.commandAvailability);
+        assertFalse(button("hideButton").isEnabled());
+        view.setActivityForeground(false);
+        view.setActivityForeground(true);
+        assertEquals(List.of(true, false), Guest.commandAvailability);
+        call("returnToLiveCamera", new Class<?>[0]);
+        assertEquals(List.of(true, false, true), Guest.commandAvailability);
+        assertEquals(0L, get("viewfinderRequest"));
     }
 
     @Test public void pictureRollIsAnInstructionNotAnAcknowledgement() throws Exception {
