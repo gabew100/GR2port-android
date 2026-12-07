@@ -29,6 +29,29 @@ enum CompanionTabText {
 
     enum Camera { OPEN, PUT_AWAY, HIDE_VIEWFINDER, SHOW_VIEWFINDER, SAVE_SCREENSHOT, EXPAND_LIVE, BACK_TO_LIVE }
 
+    enum CameraFeed { GAME_VIEW, PAUSED, WAITING, UNAVAILABLE, TIMEOUT, INTERRUPTED }
+
+    private static final String[][] CAMERA_FEED = {
+            {"Game view", "Game view paused", "Waiting for game view",
+                    "Game view unavailable", "Game view request timed out. Retrying…", "Game view interrupted. Waiting for a fresh frame."}, // ENGLISH
+            {"Vista del juego", "Vista del juego en pausa", "Esperando la vista del juego",
+                    "Vista del juego no disponible", "La vista del juego no respondió a tiempo. Reintentando.", "Vista del juego interrumpida. Esperando una nueva imagen."}, // SPANISH
+            {"Vue du jeu", "Vue du jeu en pause", "En attente de la vue du jeu",
+                    "Vue du jeu indisponible", "La vue du jeu ne répond pas. Nouvelle tentative.", "Vue du jeu interrompue. En attente d’une nouvelle image."}, // FRENCH
+            {"Tela do jogo", "Tela do jogo pausada", "Aguardando a tela do jogo",
+                    "Tela do jogo indisponível", "A tela do jogo não respondeu a tempo. Tentando novamente.", "Tela do jogo interrompida. Aguardando um novo quadro."}, // BRAZILIAN_PORTUGUESE
+            {"Spielansicht", "Spielansicht pausiert", "Warten auf die Spielansicht",
+                    "Spielansicht nicht verfügbar", "Zeitlimit für die Spielansicht erreicht. Neuer Versuch.", "Spielansicht unterbrochen. Warten auf ein neues Bild."}, // GERMAN
+            {"Vista di gioco", "Vista di gioco in pausa", "In attesa della vista di gioco",
+                    "Vista di gioco non disponibile", "La vista di gioco non ha risposto in tempo. Nuovo tentativo.", "Vista di gioco interrotta. In attesa di una nuova immagine."}, // ITALIAN
+            {"ゲーム画面", "ゲーム画面は一時停止中", "ゲーム画面を待機中",
+                    "ゲーム画面を利用できません", "ゲーム画面の取得がタイムアウトしました。再試行します。", "ゲーム画面が途切れました。新しい画面を待機中です。"}, // JAPANESE
+    };
+
+    String cameraFeed(CameraFeed state) {
+        return CAMERA_FEED[ordinal()][state.ordinal()];
+    }
+
     static final int COUNT = 4;
     private final String[] labels;
 

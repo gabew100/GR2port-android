@@ -109,6 +109,22 @@ public class CompanionTabTextTest {
         } finally { p.onStop(); }
     }
 
+    @Test public void cameraFeedAnnouncementsUseTheGameLanguageAcrossPause() throws Exception {
+        Context app = RuntimeEnvironment.getApplication();
+        select(app, "fr-FR");
+        CompanionPresentation p = new CompanionPresentation(app, display(app), 0);
+        try {
+            p.onCreate(null);
+            assertTrue(((Button[]) read(p, "tabs"))[3].performClick());
+            View preview = (View) read(p, "cameraPreview");
+            TextView status = (TextView) read(p, "cameraPreviewStatus");
+            assertEquals("Vue du jeu", preview.getContentDescription());
+            assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, status.getAccessibilityLiveRegion());
+            p.setActivityForeground(false);
+            assertEquals("Vue du jeu en pause", status.getText().toString());
+        } finally { p.onStop(); }
+    }
+
     @Test public void longLabelsRetainTapTargetsAndFullAccessibleNamesWithLargeText() throws Exception {
         Context app = RuntimeEnvironment.getApplication();
         select(app, "it");

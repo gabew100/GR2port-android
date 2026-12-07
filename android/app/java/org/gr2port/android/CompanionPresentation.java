@@ -3463,13 +3463,14 @@ final class CompanionPresentation extends Presentation {
         image.setBackgroundColor(0xff09090f);
         cameraPreview = new CompanionCompositionPreview(getContext());
         cameraPreview.setGuide(compositionGuide);
-        cameraPreview.setContentDescription("Game view");
+        cameraPreview.setContentDescription(tabText.cameraFeed(CompanionTabText.CameraFeed.GAME_VIEW));
         image.addView(cameraPreview, new FrameLayout.LayoutParams(-1, -1));
-        cameraPreviewStatus = label(cameraHostPaused ? "Game view paused" : "Waiting for game view", 14, MUTED);
+        cameraPreviewStatus = label(tabText.cameraFeed(cameraHostPaused
+                ? CompanionTabText.CameraFeed.PAUSED : CompanionTabText.CameraFeed.WAITING), 14, MUTED);
         cameraPreviewStatus.setGravity(Gravity.CENTER);
         cameraPreviewStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         image.addView(cameraPreviewStatus, new FrameLayout.LayoutParams(-1, -1));
-        cameraCaption = overlayLabel("Game view", 12, PAPER);
+        cameraCaption = overlayLabel(tabText.cameraFeed(CompanionTabText.CameraFeed.GAME_VIEW), 12, PAPER);
         FrameLayout.LayoutParams captionSpace = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START);
         captionSpace.setMargins(dp(6), 0, 0, dp(6));
         image.addView(cameraCaption, captionSpace);
@@ -4141,10 +4142,10 @@ final class CompanionPresentation extends Presentation {
         resetPhotoExportControl();
         refreshPhotoExportControl();
         cancelPhotoReviewJob();
-        cameraPreview.setContentDescription("Game view");
+        cameraPreview.setContentDescription(tabText.cameraFeed(CompanionTabText.CameraFeed.GAME_VIEW));
         cameraPreview.setImageDrawable(null);
         cameraPreview.setLive(true);
-        setText(cameraCaption, "Game view");
+        setText(cameraCaption, tabText.cameraFeed(CompanionTabText.CameraFeed.GAME_VIEW));
         backToLive.setVisibility(View.GONE);
         favoriteToggle.setVisibility(View.GONE);
         favoriteStatus.setVisibility(View.GONE);
@@ -4360,13 +4361,13 @@ final class CompanionPresentation extends Presentation {
     }
 
     private String cameraWaitingMessage() {
-        if (cameraHostPaused) return "Game view paused";
-        if (cameraPictureEpoch == 0 && gameState < 0) return "Game view unavailable";
+        if (cameraHostPaused) return tabText.cameraFeed(CompanionTabText.CameraFeed.PAUSED);
+        if (cameraPictureEpoch == 0 && gameState < 0) return tabText.cameraFeed(CompanionTabText.CameraFeed.UNAVAILABLE);
         if (cameraFeedStatus == CameraFeedStatus.REQUEST_TIMED_OUT)
-            return "Game view request timed out. Retrying…";
+            return tabText.cameraFeed(CompanionTabText.CameraFeed.TIMEOUT);
         if (cameraFeedStatus == CameraFeedStatus.FRAME_ACCEPTED)
-            return "Game view interrupted. Waiting for a fresh frame.";
-        return "Waiting for game view";
+            return tabText.cameraFeed(CompanionTabText.CameraFeed.INTERRUPTED);
+        return tabText.cameraFeed(CompanionTabText.CameraFeed.WAITING);
     }
 
     private void refreshCameraWaitingMessage() {
@@ -4391,7 +4392,7 @@ final class CompanionPresentation extends Presentation {
             }
             setText(cameraPreviewStatus, cameraWaitingMessage());
             cameraPreviewStatus.setVisibility(View.VISIBLE);
-            setText(cameraCaption, "Game view");
+            setText(cameraCaption, tabText.cameraFeed(CompanionTabText.CameraFeed.GAME_VIEW));
         } else {
             long age = now - cameraFrameTime;
             setText(cameraCaption, age < 1000 ? "Live preview · <1s old" :
