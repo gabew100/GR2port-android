@@ -1069,7 +1069,8 @@ final class CompanionPresentation extends Presentation {
         setMarkerActionStatus("");
         CompanionMarkerInspector snapshot = readMarkerSnapshot(nativeMapFrameProjection, true);
         if (markerRows.getChildCount() > 1) markerRows.removeViews(1, markerRows.getChildCount() - 1);
-        setText(markerSummary, snapshot == null ? "Marker data unavailable for this frame. Try Refresh."
+        setText(markerSummary, snapshot == null ?
+                tabText.inspectorFeedback(CompanionTabText.InspectorFeedback.NO_SNAPSHOT)
                 : "Map snapshot. " + snapshot.summary());
         if (snapshot != null) {
             final long ticket = snapshot.ticket;

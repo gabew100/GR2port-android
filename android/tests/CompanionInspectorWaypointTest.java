@@ -36,12 +36,14 @@ public class CompanionInspectorWaypointTest {
         static int reads, sets, retired, directTaps, result;
         static long ticket, setTicket, projection, first, second;
         static String current;
+        static boolean noSnapshot;
         @Implementation protected static boolean nativeMapFrameIsCurrent(long page, long view) {
             return page == 1 && (view == 2 || view == 4);
         }
         @Implementation protected static String nativeProjectedMarkers(long page, long view, long proj,
                                                                       boolean retainTicket) {
             ++reads;
+            if (retainTicket && noSnapshot) return null;
             return "{\"producedAt\":" + SystemClock.elapsedRealtime() +
                     ",\"ticket\":" + (retainTicket ? ++ticket : 0) +
                     ",\"ambiguous\":false,\"truncated\":false,\"entries\":[" +
@@ -75,6 +77,7 @@ public class CompanionInspectorWaypointTest {
     @Before public void create() throws Exception {
         Native.reads = Native.sets = Native.retired = Native.directTaps = Native.result = 0;
         Native.ticket = 500;
+        Native.noSnapshot = false;
         Native.current = "[1,4294967295,0,0]";
         createPresentation(1);
     }
@@ -185,6 +188,19 @@ public class CompanionInspectorWaypointTest {
         Native.result = 1;
         poll();
         assertEquals("Point de passage d\u00e9fini.", status());
+    }
+
+    @Test public void frenchInspectorAnnouncesMissingSnapshotWithoutASelectableRow() throws Exception {
+        presentation.onStop();
+        createPresentation(2);
+        Native.noSnapshot = true;
+        assertTrue(((Button) get("mapMarkers")).performClick());
+        TextView summary = (TextView) get("markerSummary");
+        assertEquals("Les rep\u00e8res de cette image sont indisponibles. Essayez d\u2019actualiser.",
+                summary.getText().toString());
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, summary.getAccessibilityLiveRegion());
+        assertEquals(1, ((LinearLayout) get("markerRows")).getChildCount());
+        assertEquals(0, Native.sets);
     }
 
     private Button open() throws Exception {
