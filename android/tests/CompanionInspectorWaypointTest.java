@@ -190,6 +190,18 @@ public class CompanionInspectorWaypointTest {
         assertEquals("Point de passage d\u00e9fini.", status());
     }
 
+    @Test public void frenchMarkerActionRetainsTheExactNativeIdentity() throws Exception {
+        presentation.onStop();
+        createPresentation(2);
+        Button row = open();
+        assertEquals("Définir un point de passage pour le repère 1 : au centre", row.getText().toString());
+        assertEquals(0, Native.sets);
+        assertTrue(row.performClick());
+        assertEquals(1, Native.sets);
+        assertEquals(1L, Native.first);
+        assertEquals(4294967295L, Native.second);
+    }
+
     @Test public void frenchInspectorAnnouncesItsVerifiedMarkerCount() throws Exception {
         presentation.onStop();
         createPresentation(2);

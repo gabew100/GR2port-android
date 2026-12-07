@@ -225,6 +225,35 @@ enum CompanionTabText {
         return result.toString();
     }
 
+    // Visual grid cells in reading order; complete phrases allow natural word order.
+    private static final String[][] INSPECTOR_ROW = {
+            {"Marker %d: %s", "Set waypoint for Marker %d: %s",
+                    "upper left", "upper center", "upper right", "middle left", "middle center",
+                    "middle right", "lower left", "lower center", "lower right"},
+            {"Marcador %d: %s", "Marcar punto de ruta en el marcador %d: %s",
+                    "arriba a la izquierda", "arriba en el centro", "arriba a la derecha", "centro a la izquierda", "centro",
+                    "centro a la derecha", "abajo a la izquierda", "abajo en el centro", "abajo a la derecha"},
+            {"Repère %d : %s", "Définir un point de passage pour le repère %d : %s",
+                    "en haut à gauche", "en haut au centre", "en haut à droite", "au milieu à gauche", "au centre",
+                    "au milieu à droite", "en bas à gauche", "en bas au centre", "en bas à droite"},
+            {"Marcador %d: %s", "Marcar ponto de rota no marcador %d: %s",
+                    "no alto à esquerda", "no alto ao centro", "no alto à direita", "no meio à esquerda", "no centro",
+                    "no meio à direita", "embaixo à esquerda", "embaixo ao centro", "embaixo à direita"},
+            {"Markierung %d: %s", "Wegpunkt für Markierung %d setzen: %s",
+                    "oben links", "oben mittig", "oben rechts", "mittig links", "in der Mitte",
+                    "mittig rechts", "unten links", "unten mittig", "unten rechts"},
+            {"Indicatore %d: %s", "Imposta un punto di percorso per l’indicatore %d: %s",
+                    "in alto a sinistra", "in alto al centro", "in alto a destra", "al centro a sinistra", "al centro",
+                    "al centro a destra", "in basso a sinistra", "in basso al centro", "in basso a destra"},
+            {"マーカー%d：%s", "マーカー%dを目的地に設定：%s",
+                    "左上", "上中央", "右上", "中央左", "中央", "中央右", "左下", "下中央", "右下"},
+    };
+
+    String inspectorRow(int number, int cell, boolean actionable) {
+        String[] copy = INSPECTOR_ROW[ordinal()];
+        return String.format(java.util.Locale.ROOT, copy[actionable ? 1 : 0], number, copy[2 + cell]);
+    }
+
     enum InspectorFeedback { NOT_VISIBLE, UNAVAILABLE, SETTING, SET, NOT_CONFIRMED, NO_SNAPSHOT }
 
     private static final String[][] INSPECTOR_FEEDBACK = {

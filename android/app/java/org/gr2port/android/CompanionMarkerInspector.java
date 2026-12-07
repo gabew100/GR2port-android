@@ -13,10 +13,11 @@ import org.json.JSONObject;
 final class CompanionMarkerInspector {
     static final int MAX_ROWS = 12, MAX_INPUT = 128;
     static final class Row {
-        final String label;
+        final int number, cell;
         final long first, second;
-        Row(String label, long first, long second) {
-            this.label = label;
+        Row(int number, int cell, long first, long second) {
+            this.number = number;
+            this.cell = cell;
             this.first = first;
             this.second = second;
         }
@@ -73,11 +74,9 @@ final class CompanionMarkerInspector {
                 snapshot.visibleKeys.add(key);
                 snapshot.visible++;
                 if (snapshot.rows.size() >= MAX_ROWS) continue;
-                String[] vertical = {"upper", "middle", "lower"}, horizontal = {"left", "center", "right"};
                 int col = Math.min(2, (int) (3 * (x - clip.left) / clip.width()));
                 int row = Math.min(2, (int) (3 * (y - clip.top) / clip.height()));
-                snapshot.rows.add(new Row("Marker " + snapshot.visible + ": " +
-                        vertical[row] + " " + horizontal[col], first, second));
+                snapshot.rows.add(new Row(snapshot.visible, 3 * row + col, first, second));
             }
             return snapshot;
         } catch (JSONException malformed) { return null; }

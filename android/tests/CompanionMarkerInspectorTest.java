@@ -41,9 +41,14 @@ public class CompanionMarkerInspectorTest {
                 "[0,5,-0.41,0],[0,6,0.39,0.23]"));
         assertNotNull(list);
         assertEquals(3,list.visible);
-        assertEquals("Marker 1: upper left",list.rows.get(0).label);
-        assertEquals("Marker 2: middle center",list.rows.get(1).label);
-        assertEquals("Marker 3: lower right",list.rows.get(2).label);
+        assertEquals("Marker 1: upper left",label(list.rows.get(0), CompanionTabText.ENGLISH));
+        assertEquals("Marker 2: middle center",label(list.rows.get(1), CompanionTabText.ENGLISH));
+        assertEquals("Marker 3: lower right",label(list.rows.get(2), CompanionTabText.ENGLISH));
+        assertEquals("Repère 1 : en haut à gauche",label(list.rows.get(0), CompanionTabText.FRENCH));
+        assertEquals(4294967295L,list.rows.get(0).second);
+    }
+    private static String label(CompanionMarkerInspector.Row row, CompanionTabText text) {
+        return text.inspectorRow(row.number, row.cell, false);
     }
     @Test public void incompleteSetsAndRowCapAreExplicit() {
         StringBuilder many = new StringBuilder();

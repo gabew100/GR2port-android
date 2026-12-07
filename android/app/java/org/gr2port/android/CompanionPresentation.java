@@ -1076,9 +1076,9 @@ final class CompanionPresentation extends Presentation {
             final long ticket = snapshot.ticket;
             inspectorTicket = ticket;
             for (CompanionMarkerInspector.Row row : snapshot.rows) {
-                if (ticket > 0) append(markerRows, button("Set waypoint for " + row.label,
+                if (ticket > 0) append(markerRows, button(tabText.inspectorRow(row.number, row.cell, true),
                         () -> setInspectorWaypoint(ticket, row)), 6);
-                else append(markerRows, label(row.label, 15, PAPER), 6);
+                else append(markerRows, label(tabText.inspectorRow(row.number, row.cell, false), 15, PAPER), 6);
             }
         }
         setMarkerActionEnabled(mapWaypointRequest == 0);
