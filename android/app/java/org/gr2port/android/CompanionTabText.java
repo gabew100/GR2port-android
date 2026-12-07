@@ -102,6 +102,45 @@ enum CompanionTabText {
         return MAP_NAV[ordinal()][action.ordinal()];
     }
 
+    enum MapGuide {
+        MENU, WORLD, DISTRICT, GAME_MAP, MARKERS, INSPECT, HELD, FOLLOWING, REFRESH, CLOSE
+    }
+
+    private static final String[][] MAP_GUIDE = {
+            {"Quick map menu.", "World map. Drag to browse, then use Select to enter a district.",
+                    "District map. Use Inspect markers to choose a waypoint.", "Game map.",
+                    "Markers", "Inspect markers in this map view",
+                    "Map held", "Following Kat", "Refresh", "Close"},
+            {"Men\u00fa r\u00e1pido del mapa.", "Mapa del mundo. Arrastra para explorar y usa Seleccionar distrito para entrar.",
+                    "Mapa del distrito. Usa Ver marcadores para elegir un punto de ruta.", "Mapa del juego.",
+                    "Marcadores", "Ver marcadores de este mapa",
+                    "Mapa fijo", "Siguiendo a Kat", "Actualizar", "Cerrar"},
+            {"Menu rapide de la carte.", "Carte du monde. Faites glisser la carte, puis utilisez Choisir un quartier pour y acc\u00e9der.",
+                    "Carte du quartier. Utilisez Voir les rep\u00e8res pour choisir un point de passage.", "Carte du jeu.",
+                    "Rep\u00e8res", "Voir les rep\u00e8res de cette carte",
+                    "Carte fixe", "Suivi de Kat", "Actualiser", "Fermer"},
+            {"Menu r\u00e1pido do mapa.", "Mapa-m\u00fandi. Arraste para navegar e use Selecionar distrito para entrar.",
+                    "Mapa do distrito. Use Ver marcadores para escolher um ponto de rota.", "Mapa do jogo.",
+                    "Marcadores", "Ver marcadores deste mapa",
+                    "Mapa fixo", "Seguindo Kat", "Atualizar", "Fechar"},
+            {"Karten-Schnellmen\u00fc.", "Weltkarte. Zum Erkunden ziehen, dann mit Bezirk ausw\u00e4hlen einen Bezirk \u00f6ffnen.",
+                    "Bezirkskarte. Unter Markierungen ansehen einen Wegpunkt ausw\u00e4hlen.", "Spielkarte.",
+                    "Markierungen", "Markierungen auf dieser Karte ansehen",
+                    "Karte fixiert", "Folgt Kat", "Aktualisieren", "Schlie\u00dfen"},
+            {"Menu rapido della mappa.", "Mappa del mondo. Trascina per esplorare, poi usa Seleziona distretto per entrare.",
+                    "Mappa del distretto. Usa Vedi indicatori per scegliere un punto di percorso.", "Mappa di gioco.",
+                    "Indicatori", "Vedi gli indicatori di questa mappa",
+                    "Mappa fissa", "Segue Kat", "Aggiorna", "Chiudi"},
+            {"\u30de\u30c3\u30d7\u306e\u30af\u30a4\u30c3\u30af\u30e1\u30cb\u30e5\u30fc\u3002", "\u4e16\u754c\u30de\u30c3\u30d7\u3002\u30c9\u30e9\u30c3\u30b0\u3057\u3066\u79fb\u52d5\u3057\u3001\u5730\u533a\u3092\u9078\u629e\u3057\u3066\u958b\u304d\u307e\u3059\u3002",
+                    "\u5730\u533a\u30de\u30c3\u30d7\u3002\u30de\u30fc\u30ab\u30fc\u3092\u8868\u793a\u3057\u3066\u3001\u76ee\u7684\u5730\u3092\u9078\u3073\u307e\u3059\u3002", "\u30b2\u30fc\u30e0\u5185\u306e\u30de\u30c3\u30d7\u3002",
+                    "\u30de\u30fc\u30ab\u30fc", "\u3053\u306e\u30de\u30c3\u30d7\u306e\u30de\u30fc\u30ab\u30fc\u3092\u8868\u793a",
+                    "\u30de\u30c3\u30d7\u56fa\u5b9a\u4e2d", "\u30ad\u30c8\u30a5\u30f3\u3092\u8ffd\u5f93\u4e2d", "\u66f4\u65b0", "\u9589\u3058\u308b"},
+    };
+
+    String mapGuide(MapGuide label) {
+        return MAP_GUIDE[ordinal()][label.ordinal()];
+    }
+
     enum CameraFeed { GAME_VIEW, PAUSED, WAITING, UNAVAILABLE, TIMEOUT, INTERRUPTED }
 
     private static final String[][] CAMERA_FEED = {

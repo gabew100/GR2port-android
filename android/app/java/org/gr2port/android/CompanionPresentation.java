@@ -909,8 +909,8 @@ final class CompanionPresentation extends Presentation {
             clearSpace.setMargins(dp(8), dp(8), dp(8), 0);
             picture.addView(clearMapWaypoint, clearSpace);
         }
-        mapMarkers = button("Markers", this::openMarkerInspector);
-        mapMarkers.setContentDescription("Inspect markers in this map view");
+        mapMarkers = button(tabText.mapGuide(CompanionTabText.MapGuide.MARKERS), this::openMarkerInspector);
+        mapMarkers.setContentDescription(tabText.mapGuide(CompanionTabText.MapGuide.INSPECT));
         mapMarkers.setVisibility(View.GONE);
         FrameLayout.LayoutParams markerSpace = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
         markerSpace.setMargins(dp(8), 0, dp(8), dp(8));
@@ -1010,11 +1010,11 @@ final class CompanionPresentation extends Presentation {
         markerPanel.setVisibility(View.GONE);
         LinearLayout bar = horizontal();
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = heading("Markers", 20);
+        TextView title = heading(tabText.mapGuide(CompanionTabText.MapGuide.MARKERS), 20);
         title.setAccessibilityHeading(true);
         bar.addView(title, weight());
-        bar.addView(button("Refresh", this::refreshMarkerSnapshot), spacedButton());
-        bar.addView(button("Close", this::closeMarkerInspector), spacedButton());
+        bar.addView(button(tabText.mapGuide(CompanionTabText.MapGuide.REFRESH), this::refreshMarkerSnapshot), spacedButton());
+        bar.addView(button(tabText.mapGuide(CompanionTabText.MapGuide.CLOSE), this::closeMarkerInspector), spacedButton());
         markerPanel.addView(bar);
         markerActionStatus = label("", 14, GOLD);
         markerActionStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -1172,10 +1172,10 @@ final class CompanionPresentation extends Presentation {
         if (controls || !hasFrame) nativeMapView.setCropHeader(state(STATE_COMPANION_MAP) && !world);
         nativeMapView.setImportantForAccessibility(controls
                 ? View.IMPORTANT_FOR_ACCESSIBILITY_YES : View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        String mapDescription = !controls ? null : inMenu ? "Quick map menu."
-                : world ? "World map. Drag to browse, then use Select to enter a district."
-                : districtMarkerSource() ? "District map. Use Inspect markers to choose a waypoint."
-                : "Game map.";
+        String mapDescription = !controls ? null : tabText.mapGuide(inMenu ? CompanionTabText.MapGuide.MENU
+                : world ? CompanionTabText.MapGuide.WORLD
+                : districtMarkerSource() ? CompanionTabText.MapGuide.DISTRICT
+                : CompanionTabText.MapGuide.GAME_MAP);
         if (!TextUtils.equals(nativeMapView.getContentDescription(), mapDescription))
             nativeMapView.setContentDescription(mapDescription);
         worldMapButton.setEnabled(controls && !inMenu);
@@ -1195,8 +1195,10 @@ final class CompanionPresentation extends Presentation {
         // A missing/unready player marker also clears Following. That does not establish Browse.
         String follow = !liveDistrict ? ""
                 : mapHoldAfterPan && nativeMapFrameTime > mapHoldNotBefore
-                    && (nativeMapFrameDisplay & STATE_MAP_BROWSE_HELD) != 0 ? "Map held"
-                : (nativeMapFrameDisplay & STATE_MAP_FOLLOWING) != 0 ? "Following Kat" : "";
+                    && (nativeMapFrameDisplay & STATE_MAP_BROWSE_HELD) != 0
+                    ? tabText.mapGuide(CompanionTabText.MapGuide.HELD)
+                : (nativeMapFrameDisplay & STATE_MAP_FOLLOWING) != 0
+                    ? tabText.mapGuide(CompanionTabText.MapGuide.FOLLOWING) : "";
         setText(mapFollow, follow);
         mapFollow.setVisibility(follow.isEmpty() ? View.GONE : View.VISIBLE);
         if (!hasFrame || !controls) {

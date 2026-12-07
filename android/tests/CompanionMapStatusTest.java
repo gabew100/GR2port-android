@@ -276,6 +276,34 @@ public class CompanionMapStatusTest {
         assertEquals("Fermer le menu de la carte", menu.getContentDescription().toString());
     }
 
+    @Test public void frenchMapGuidanceIsOnlyExposedForTheCurrentInteractiveView() throws Exception {
+        open(false, 2);
+        p.setActivityForeground(true);
+        enterMap();
+        View map = (View)get("nativeMapView");
+        Button markers = (Button)get("mapMarkers");
+        TextView follow = (TextView)get("mapFollow");
+        assertNull(map.getContentDescription());
+        firstFrame();
+        assertEquals("Carte du quartier. Utilisez Voir les rep\u00e8res pour choisir un point de passage.",
+                map.getContentDescription().toString());
+        assertEquals(View.VISIBLE, markers.getVisibility());
+        assertEquals("Rep\u00e8res", markers.getText().toString());
+        assertEquals("Voir les rep\u00e8res de cette carte", markers.getContentDescription().toString());
+        assertEquals("Suivi de Kat", follow.getText().toString());
+
+        int world = 32 | 64 | 256;
+        set("gameState", world);
+        set("nativeMapRequest", 8L);
+        frame(8L, world, 1L, 2L, 4L, 256, 102L, 103L);
+        assertTrue(map.getContentDescription().toString().contains("Choisir un quartier"));
+        assertEquals(View.GONE, markers.getVisibility());
+        assertEquals(View.GONE, follow.getVisibility());
+        p.setActivityForeground(false);
+        assertNull(map.getContentDescription());
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, map.getImportantForAccessibility());
+    }
+
     @Test public void followBadgeUsesOnlyTheAcceptedDrawNotTheLatestPolledFollowingBit() throws Exception {
         enterMap();
         TextView badge = (TextView)get("mapFollow");
