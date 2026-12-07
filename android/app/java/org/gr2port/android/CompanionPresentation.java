@@ -899,8 +899,9 @@ final class CompanionPresentation extends Presentation {
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         noticeSpace.setMargins(dp(10), 0, dp(10), dp(42));
         picture.addView(waypointConfirmation, noticeSpace);
-        clearMapWaypoint = button(controlsAcross ? "Clear" : "Clear waypoint", this::clearDisplayedMapWaypoint);
-        clearMapWaypoint.setContentDescription("Clear waypoint");
+        clearMapWaypoint = button(tabText.mapWaypoint(controlsAcross ? CompanionTabText.MapWaypoint.CLEAR_SHORT
+                : CompanionTabText.MapWaypoint.CLEAR), this::clearDisplayedMapWaypoint);
+        clearMapWaypoint.setContentDescription(tabText.mapWaypoint(CompanionTabText.MapWaypoint.CLEAR));
         if (controlsAcross) {
             // Keep Clear in the same row so it cannot overlap the zoom controls.
             controls.addView(clearMapWaypoint, spacedButton());
@@ -1418,13 +1419,15 @@ final class CompanionPresentation extends Presentation {
         cancelMapObjective();
         mapWaypointNoticeCurrent = true;
         if (request == 0) {
-            showMapWaypointNotice("Waypoint unavailable", now + WAYPOINT_NOTICE_MS);
+            showMapWaypointNotice(tabText.mapWaypoint(CompanionTabText.MapWaypoint.UNAVAILABLE),
+                    now + WAYPOINT_NOTICE_MS);
             return;
         }
         mapWaypointRequest = request;
         clearingMapWaypoint = clear;
         clearMapWaypoint.setEnabled(false);
-        showMapWaypointNotice(clear ? "Clearing waypoint…" : "Setting waypoint…", now + MAP_TIMEOUT_MS);
+        showMapWaypointNotice(tabText.mapWaypoint(clear ? CompanionTabText.MapWaypoint.CLEARING
+                : CompanionTabText.MapWaypoint.SETTING), now + MAP_TIMEOUT_MS);
     }
 
     private void pollMapWaypoint(long now) {
@@ -1448,12 +1451,14 @@ final class CompanionPresentation extends Presentation {
         setMarkerActionEnabled(true);
         String message;
         if (result > 0) {
-            message = clearingMapWaypoint ? "Waypoint cleared" : "Waypoint set";
+            message = tabText.mapWaypoint(clearingMapWaypoint ? CompanionTabText.MapWaypoint.CLEARED
+                    : CompanionTabText.MapWaypoint.SET);
             nextJournalSample = 0;
         } else if (result == -2) {
-            message = "No marker here";
+            message = tabText.mapWaypoint(CompanionTabText.MapWaypoint.NO_MARKER);
         } else {
-            message = clearingMapWaypoint ? "Could not clear waypoint" : "Could not set waypoint";
+            message = tabText.mapWaypoint(clearingMapWaypoint ? CompanionTabText.MapWaypoint.CLEAR_FAILED
+                    : CompanionTabText.MapWaypoint.SET_FAILED);
         }
         if (mapWaypointNoticeCurrent) showMapWaypointNotice(message, now + WAYPOINT_NOTICE_MS);
         else showMapWaypointNotice("", 0);

@@ -141,6 +141,45 @@ enum CompanionTabText {
         return MAP_GUIDE[ordinal()][label.ordinal()];
     }
 
+    enum MapWaypoint {
+        CLEAR_SHORT, CLEAR, UNAVAILABLE, CLEARING, SETTING, CLEARED, SET, NO_MARKER, CLEAR_FAILED, SET_FAILED
+    }
+
+    private static final String[][] MAP_WAYPOINT = {
+            {"Clear", "Clear waypoint", "Waypoint unavailable",
+                    "Clearing waypoint\u2026", "Setting waypoint\u2026",
+                    "Waypoint cleared", "Waypoint set", "No marker here",
+                    "Could not clear waypoint", "Could not set waypoint"},
+            {"Borrar", "Borrar punto de ruta", "Punto de ruta no disponible",
+                    "Borrando punto de ruta\u2026", "Marcando punto de ruta\u2026",
+                    "Punto de ruta borrado", "Punto de ruta marcado", "No hay ning\u00fan marcador aqu\u00ed",
+                    "No se pudo borrar el punto de ruta", "No se pudo marcar el punto de ruta"},
+            {"Effacer", "Effacer le point de passage", "Point de passage indisponible",
+                    "Effacement du point de passage\u2026", "D\u00e9finition du point de passage\u2026",
+                    "Point de passage effac\u00e9", "Point de passage d\u00e9fini", "Aucun rep\u00e8re ici",
+                    "Impossible d\u2019effacer le point de passage", "Impossible de d\u00e9finir le point de passage"},
+            {"Limpar", "Limpar ponto de rota", "Ponto de rota indispon\u00edvel",
+                    "Limpando ponto de rota\u2026", "Marcando ponto de rota\u2026",
+                    "Ponto de rota removido", "Ponto de rota marcado", "N\u00e3o h\u00e1 marcador aqui",
+                    "N\u00e3o foi poss\u00edvel limpar o ponto de rota", "N\u00e3o foi poss\u00edvel marcar o ponto de rota"},
+            {"L\u00f6schen", "Wegpunkt l\u00f6schen", "Wegpunkt nicht verf\u00fcgbar",
+                    "Wegpunkt wird gel\u00f6scht\u2026", "Wegpunkt wird gesetzt\u2026",
+                    "Wegpunkt gel\u00f6scht", "Wegpunkt gesetzt", "Keine Markierung hier",
+                    "Wegpunkt konnte nicht gel\u00f6scht werden", "Wegpunkt konnte nicht gesetzt werden"},
+            {"Rimuovi", "Rimuovi punto di percorso", "Punto di percorso non disponibile",
+                    "Rimozione del punto di percorso\u2026", "Impostazione del punto di percorso\u2026",
+                    "Punto di percorso rimosso", "Punto di percorso impostato", "Nessun indicatore qui",
+                    "Impossibile rimuovere il punto di percorso", "Impossibile impostare il punto di percorso"},
+            {"\u89e3\u9664", "\u76ee\u7684\u5730\u3092\u89e3\u9664", "\u76ee\u7684\u5730\u3092\u5229\u7528\u3067\u304d\u307e\u305b\u3093",
+                    "\u76ee\u7684\u5730\u3092\u89e3\u9664\u3057\u3066\u3044\u307e\u3059\u2026", "\u76ee\u7684\u5730\u3092\u8a2d\u5b9a\u3057\u3066\u3044\u307e\u3059\u2026",
+                    "\u76ee\u7684\u5730\u3092\u89e3\u9664\u3057\u307e\u3057\u305f", "\u76ee\u7684\u5730\u3092\u8a2d\u5b9a\u3057\u307e\u3057\u305f", "\u3053\u3053\u306b\u30de\u30fc\u30ab\u30fc\u306f\u3042\u308a\u307e\u305b\u3093",
+                    "\u76ee\u7684\u5730\u3092\u89e3\u9664\u3067\u304d\u307e\u305b\u3093\u3067\u3057\u305f", "\u76ee\u7684\u5730\u3092\u8a2d\u5b9a\u3067\u304d\u307e\u305b\u3093\u3067\u3057\u305f"},
+    };
+
+    String mapWaypoint(MapWaypoint label) {
+        return MAP_WAYPOINT[ordinal()][label.ordinal()];
+    }
+
     enum CameraFeed { GAME_VIEW, PAUSED, WAITING, UNAVAILABLE, TIMEOUT, INTERRUPTED }
 
     private static final String[][] CAMERA_FEED = {

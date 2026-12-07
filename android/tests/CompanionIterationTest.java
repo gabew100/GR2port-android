@@ -512,6 +512,38 @@ public class CompanionIterationTest {
     }
 
     @Test
+    @Config(shadows = CancelDragRecorder.class, qualifiers = "en-rUS-w320dp-h360dp-mdpi")
+    public void frenchMapClearDistinguishesPendingFailureAndConfirmedSuccess() throws Exception {
+        view.onStop();
+        Context app = RuntimeEnvironment.getApplication();
+        view = new CompanionPresentation(app, app.getSystemService(DisplayManager.class).getDisplay(0),
+                CompanionViewState.DEFAULT, 2);
+        view.onCreate(null);
+        prepareTransitionFrame(11L, 12L, 13L);
+        long now = android.os.SystemClock.elapsedRealtime();
+        openMap(32 | 64 | 2048 | 4096, now);
+        Button clear = (Button) get("clearMapWaypoint");
+        assertEquals("Effacer", clear.getText().toString());
+        assertEquals("Effacer le point de passage", clear.getContentDescription().toString());
+        assertTrue(clear.performClick());
+        assertEquals("Effacement du point de passage\u2026", text("waypointConfirmation"));
+        assertFalse(clear.isEnabled());
+        CancelDragRecorder.waypointResult = 0;
+        call("pollMapWaypoint", new Class<?>[]{long.class}, now);
+        assertEquals("Effacement du point de passage\u2026", text("waypointConfirmation"));
+        CancelDragRecorder.waypointResult = -1;
+        call("pollMapWaypoint", new Class<?>[]{long.class}, now + 1);
+        assertEquals("Impossible d\u2019effacer le point de passage", text("waypointConfirmation"));
+        assertTrue(clear.isEnabled());
+        assertTrue(clear.performClick());
+        CancelDragRecorder.waypointResult = 1;
+        call("pollMapWaypoint", new Class<?>[]{long.class}, now + 2);
+        assertEquals("Point de passage effac\u00e9", text("waypointConfirmation"));
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE,
+                ((View) get("waypointConfirmation")).getAccessibilityLiveRegion());
+    }
+
+    @Test
     @Config(shadows = CancelDragRecorder.class)
     public void objectiveShortcutWaitsForDistrictAfterClosingWorldAndItsMenu() throws Exception {
         int world = 32 | 64 | 256;
