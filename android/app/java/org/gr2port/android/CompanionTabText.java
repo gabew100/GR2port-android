@@ -52,6 +52,20 @@ enum CompanionTabText {
         return CAMERA_FEED[ordinal()][state.ordinal()];
     }
 
+    private static final String[][] CAMERA_CADENCE = {
+            {"Preview: 1 fps", "Preview: up to 4 fps", "Camera preview: 1 frame per second. Tap for smoother framing.", "Camera preview: up to 4 frames per second. Tap to use 1."},
+            {"Vista previa: 1 fps", "Vista previa: hasta 4 fps", "Vista previa de la c\u00e1mara: 1 fotograma por segundo. Toca para ver una imagen m\u00e1s fluida.", "Vista previa de la c\u00e1mara: hasta 4 fotogramas por segundo. Toca para volver a 1."},
+            {"Aper\u00e7u : 1 i/s", "Aper\u00e7u : jusqu\u2019\u00e0 4 i/s", "Aper\u00e7u de l\u2019appareil photo : 1 image par seconde. Touchez pour un aper\u00e7u plus fluide.", "Aper\u00e7u de l\u2019appareil photo : jusqu\u2019\u00e0 4 images par seconde. Touchez pour revenir \u00e0 1."},
+            {"Pr\u00e9via: 1 fps", "Pr\u00e9via: at\u00e9 4 fps", "Pr\u00e9via da c\u00e2mera: 1 quadro por segundo. Toque para uma pr\u00e9via mais fluida.", "Pr\u00e9via da c\u00e2mera: at\u00e9 4 quadros por segundo. Toque para voltar a 1."},
+            {"Vorschau: 1 Bild/s", "Vorschau: bis zu 4 Bilder/s", "Kameravorschau: 1 Bild pro Sekunde. F\u00fcr eine fl\u00fcssigere Vorschau antippen.", "Kameravorschau: bis zu 4 Bilder pro Sekunde. Antippen, um zu 1 zur\u00fcckzukehren."},
+            {"Anteprima: 1 fps", "Anteprima: fino a 4 fps", "Anteprima della fotocamera: 1 fotogramma al secondo. Tocca per un\u2019anteprima pi\u00f9 fluida.", "Anteprima della fotocamera: fino a 4 fotogrammi al secondo. Tocca per tornare a 1."},
+            {"\u30d7\u30ec\u30d3\u30e5\u30fc\uff1a\u6bce\u79d21\u30b3\u30de", "\u30d7\u30ec\u30d3\u30e5\u30fc\uff1a\u6700\u5927\u6bce\u79d24\u30b3\u30de", "\u30ab\u30e1\u30e9\u30d7\u30ec\u30d3\u30e5\u30fc\u306f\u6bce\u79d21\u30b3\u30de\u3067\u3059\u3002\u30bf\u30c3\u30d7\u3059\u308b\u3068\u6ed1\u3089\u304b\u306b\u306a\u308a\u307e\u3059\u3002", "\u30ab\u30e1\u30e9\u30d7\u30ec\u30d3\u30e5\u30fc\u306f\u6700\u5927\u6bce\u79d24\u30b3\u30de\u3067\u3059\u3002\u30bf\u30c3\u30d7\u3059\u308b\u3068\u6bce\u79d21\u30b3\u30de\u306b\u623b\u308a\u307e\u3059\u3002"},
+    };
+
+    String cameraCadence(boolean smoother, boolean accessible) {
+        return CAMERA_CADENCE[ordinal()][(accessible ? 2 : 0) + (smoother ? 1 : 0)];
+    }
+
     static final int COUNT = 4;
     private final String[] labels;
 

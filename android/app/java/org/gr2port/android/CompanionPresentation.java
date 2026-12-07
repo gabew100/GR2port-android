@@ -3511,7 +3511,7 @@ final class CompanionPresentation extends Presentation {
             guideButton.setContentDescription("Preview guides: " + compositionGuide.label + ". Tap to change. Saved photos are unchanged.");
         });
         append(actions, guideButton, 5);
-        framingButton = button("Preview: 1 fps", () -> {
+        framingButton = button(tabText.cameraCadence(false, false), () -> {
             if (preview != cameraPreview || !canFrameCamera()) return;
             smootherFraming = !smootherFraming;
             // Toggling never bypasses an outstanding capture, slow-source backoff, or timeout.
@@ -3684,10 +3684,8 @@ final class CompanionPresentation extends Presentation {
         rollButton.setEnabled(ready && camera && activityForeground);
         framingButton.setVisibility(camera ? View.VISIBLE : View.GONE);
         framingButton.setEnabled(canFrameCamera());
-        setText(framingButton, smootherFraming ? "Preview: up to 4 fps" : "Preview: 1 fps");
-        framingButton.setContentDescription(smootherFraming
-                ? "Camera preview: up to 4 frames per second. Tap to use 1."
-                : "Camera preview: 1 frame per second. Tap for smoother framing.");
+        setText(framingButton, tabText.cameraCadence(smootherFraming, false));
+        framingButton.setContentDescription(tabText.cameraCadence(smootherFraming, true));
     }
 
     private boolean canFrameCamera() {

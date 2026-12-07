@@ -109,6 +109,38 @@ public class CompanionTabTextTest {
         } finally { p.onStop(); }
     }
 
+    @Test public void cameraCadenceLabelsAndActionsAreLocalizedInBothStates() throws Exception {
+        Context app = RuntimeEnvironment.getApplication();
+        select(app, "fr-FR");
+        CompanionPresentation p = new CompanionPresentation(app, display(app), 0);
+        try {
+            p.onCreate(null);
+            p.onStart();
+            p.setActivityForeground(true);
+            assertTrue(((Button[]) read(p, "tabs"))[3].performClick());
+            write(p, "gameState", 4);
+            write(p, "cameraPictureEpoch", 1L);
+            java.lang.reflect.Method update = CompanionPresentation.class.getDeclaredMethod("updateCameraControls");
+            update.setAccessible(true);
+            update.invoke(p);
+            Button rate = (Button) read(p, "framingButton");
+            assertTrue(rate.isEnabled());
+            assertEquals("Aper\u00e7u : 1 i/s", rate.getText().toString());
+            assertTrue(rate.getContentDescription().toString().contains("1 image par seconde"));
+            assertTrue(rate.performClick());
+            assertEquals("Aper\u00e7u : jusqu\u2019\u00e0 4 i/s", rate.getText().toString());
+            assertTrue(rate.getContentDescription().toString().contains("jusqu\u2019\u00e0 4 images par seconde"));
+            assertTrue(rate.performClick());
+            assertEquals("Aper\u00e7u : 1 i/s", rate.getText().toString());
+        } finally { p.onStop(); }
+    }
+
+    private static void write(CompanionPresentation presentation, String name, Object value) throws Exception {
+        Field field = CompanionPresentation.class.getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(presentation, value);
+    }
+
     @Test public void cameraFeedAnnouncementsUseTheGameLanguageAcrossPause() throws Exception {
         Context app = RuntimeEnvironment.getApplication();
         select(app, "fr-FR");
