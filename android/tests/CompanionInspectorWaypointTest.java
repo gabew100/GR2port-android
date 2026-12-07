@@ -76,9 +76,13 @@ public class CompanionInspectorWaypointTest {
         Native.reads = Native.sets = Native.retired = Native.directTaps = Native.result = 0;
         Native.ticket = 500;
         Native.current = "[1,4294967295,0,0]";
+        createPresentation(1);
+    }
+
+    private void createPresentation(int language) throws Exception {
         Context ctx = RuntimeEnvironment.getApplication();
         presentation = new CompanionPresentation(ctx,
-                ctx.getSystemService(DisplayManager.class).getDisplay(0), 0);
+                ctx.getSystemService(DisplayManager.class).getDisplay(0), CompanionViewState.DEFAULT, language);
         presentation.onCreate(null);
         presentation.setActivityForeground(true);
         ((ImageView) get("nativeMapView")).layout(0,0,240,180);
@@ -156,6 +160,31 @@ public class CompanionInspectorWaypointTest {
         assertEquals("", status());
         current.performClick();
         assertEquals(1, Native.sets);
+    }
+
+    @Test public void frenchInspectorFeedbackRequiresAnAcknowledgement() throws Exception {
+        presentation.onStop();
+        createPresentation(2);
+        Button row = open();
+        Native.current = "[2,88,0,0]";
+        assertTrue(row.performClick());
+        assertEquals("Impossible de confirmer que le rep\u00e8re est visible. Essayez d\u2019actualiser.", status());
+        assertEquals(0, Native.sets);
+        Native.current = "[1,4294967295,0,0]";
+        assertTrue(row.performClick());
+        assertEquals("D\u00e9finition du point de passage.", status());
+        assertFalse(row.isEnabled());
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, ((View) get("markerActionStatus")).getAccessibilityLiveRegion());
+        poll();
+        assertEquals("D\u00e9finition du point de passage.", status());
+        Native.result = -1;
+        poll();
+        assertEquals("Point de passage non confirm\u00e9. Essayez d\u2019actualiser.", status());
+        Native.result = 0;
+        assertTrue(row.performClick());
+        Native.result = 1;
+        poll();
+        assertEquals("Point de passage d\u00e9fini.", status());
     }
 
     private Button open() throws Exception {

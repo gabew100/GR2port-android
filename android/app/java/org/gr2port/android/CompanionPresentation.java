@@ -1106,13 +1106,13 @@ final class CompanionPresentation extends Presentation {
         // an old row number/position as an action on whichever marker is underneath it now.
         CompanionMarkerInspector current = readMarkerSnapshot(projection, false);
         if (current == null || !current.shows(row)) {
-            setMarkerActionStatus("That marker is not confirmed in view. Try Refresh.");
+            setMarkerActionStatus(tabText.inspectorFeedback(CompanionTabText.InspectorFeedback.NOT_VISIBLE));
             return;
         }
         long request = nativeSetInspectorWaypoint(ticket, inspectorPage, inspectorView, projection,
                 row.first, row.second);
         if (request <= 0) {
-            setMarkerActionStatus("Waypoint unavailable for this marker. Try Refresh.");
+            setMarkerActionStatus(tabText.inspectorFeedback(CompanionTabText.InspectorFeedback.UNAVAILABLE));
             return;
         }
         startMapWaypoint(request, false);
@@ -1120,7 +1120,7 @@ final class CompanionPresentation extends Presentation {
         inspectorWaypointRequest = request;
         inspectorRequestTicket = ticket;
         setMarkerActionEnabled(false);
-        setMarkerActionStatus("Setting waypoint.");
+        setMarkerActionStatus(tabText.inspectorFeedback(CompanionTabText.InspectorFeedback.SETTING));
     }
 
     private void setMarkerActionStatus(String text) {
@@ -1443,7 +1443,8 @@ final class CompanionPresentation extends Presentation {
         boolean inspectorAction = inspectorWaypointRequest == mapWaypointRequest;
         if (inspectorAction) {
             if (inspectorRequestTicket == inspectorTicket && markerPanel.getVisibility() == View.VISIBLE)
-                setMarkerActionStatus(result > 0 ? "Waypoint set." : "Waypoint not confirmed. Try Refresh.");
+                setMarkerActionStatus(tabText.inspectorFeedback(result > 0 ? CompanionTabText.InspectorFeedback.SET
+                        : CompanionTabText.InspectorFeedback.NOT_CONFIRMED));
             inspectorWaypointRequest = inspectorRequestTicket = 0;
         }
         mapWaypointRequest = 0;
