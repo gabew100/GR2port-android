@@ -1,6 +1,9 @@
 # SPDX-FileCopyrightText: 2026 GR2port Android contributors
 # SPDX-License-Identifier: GPL-2.0-or-later
 
+import hashlib
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -11,6 +14,8 @@ ANDROID_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ANDROID_DIR / "scripts"))
 from package_game import (ANDROID, COMPANION_QA_ID, COMPANION_QA_LABEL, PRODUCTION_ID,
                           COMPANION_QA_KEY_NAME, configure_manifest, select_debug_key, verify_qa_badging)
+
+from verify_companion_qa_update import compare
 
 
 def fixture():
@@ -107,6 +112,67 @@ class CompanionQaPackageTest(unittest.TestCase):
                                 ("SetupActivity", "OtherActivity")]:
             with self.assertRaises(ValueError):
                 verify_qa_badging(report.replace(original, wrong))
+
+
+@unittest.skipUnless(os.environ.get("GR2_QA_SIGNING_SDK") and os.environ.get("ANDROID_JAR"),
+                     "requires aapt2, apksigner.jar, Android platform jar and JDK")
+class CompanionQaLocalSigningTest(unittest.TestCase):
+    """Exercise real SDK tools on manifest-only APKs, never a device or developer key."""
+
+    def test_pinned_local_key_allows_newer_apk_and_rejects_wrong_signer(self):
+        sdk = Path(os.environ["GR2_QA_SIGNING_SDK"])
+        aapt = sdk / ("aapt2.exe" if os.name == "nt" else "aapt2")
+        signer = sdk / "lib" / "apksigner.jar"
+        platform = Path(os.environ["ANDROID_JAR"])
+
+        def run(*args):
+            result = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True,
+                                    timeout=45, text=True, encoding="utf-8")
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+        def digest(path):
+            return hashlib.sha256(path.read_bytes()).hexdigest()
+
+        def make_key(folder):
+            folder.mkdir()
+            path = folder / COMPANION_QA_KEY_NAME
+            run("keytool", "-genkeypair", "-keystore", path, "-storepass", "android",
+                "-keypass", "android", "-alias", "androiddebugkey", "-keyalg", "RSA",
+                "-keysize", "2048", "-validity", "1", "-dname", "CN=Companion QA Test")
+            return path
+
+        def make_apk(folder, version, qa_key):
+            folder.mkdir()
+            apk = folder / "companion-qa.apk"
+            manifest = folder / "AndroidManifest.xml"
+            manifest.write_text(
+                f'<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
+                f'package="{COMPANION_QA_ID}" android:versionCode="{version}">'
+                '<uses-sdk android:minSdkVersion="33" />'
+                '<application android:label="Companion QA test" android:debuggable="true" />'
+                '</manifest>', encoding="utf-8")
+            raw = folder / "unsigned.apk"
+            run(aapt, "link", "-I", platform, "--manifest", manifest, "-o", raw)
+            key, created = select_debug_key(apk, companion_qa=True, qa_key=qa_key)
+            self.assertFalse(created)
+            run("java", "-jar", signer, "sign", "--ks", key, "--ks-key-alias", "androiddebugkey",
+                "--ks-pass", "pass:android", "--key-pass", "pass:android", "--out", apk, raw)
+            return apk
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            stable = make_key(root / "stable")
+            other = make_key(root / "unrelated")
+            before = digest(stable)
+            old = make_apk(root / "first", 1, stable)
+            new = make_apk(root / "next", 2, stable)
+            wrong = make_apk(root / "other", 3, other)
+            self.assertEqual((1, 2), compare(old, digest(old), new, digest(new), str(aapt), str(signer)))
+            with self.assertRaisesRegex(ValueError, "different APK signing certificates"):
+                compare(old, digest(old), wrong, digest(wrong), str(aapt), str(signer))
+            with self.assertRaisesRegex(ValueError, "candidate version code is older"):
+                compare(new, digest(new), old, digest(old), str(aapt), str(signer))
+            self.assertEqual(before, digest(stable))
 
 
 if __name__ == "__main__":

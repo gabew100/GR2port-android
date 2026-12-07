@@ -90,6 +90,13 @@ from its own CI build. The script checks both files, rejects non-QA packages,
 checks for a single verified matching signer, and rejects an older version code.
 It does not contact ADB, evaluate device state, back up data, or install anything.
 
+To exercise real SDK signing without a device, set `GR2_QA_SIGNING_SDK` to the
+installed Android SDK Build Tools directory and `ANDROID_JAR` to the platform
+jar. With JDK tools on PATH, run
+`python -B android/tests/test_companion_qa_package.py`. The optional test
+creates its own disposable keys and manifest-only APKs. It checks a matching
+signer, an unrelated signer, and a version rollback, and never signs game data.
+
 The locations below are fixture suggestions from the port plan and checked-in benchmark routes.
 They're not claims that these checks have passed on Thor. Record the verified scene at run time
 and choose an equivalent fixture if a marker, activity, or camera mode is unavailable.
