@@ -104,6 +104,22 @@ class CompanionQaBenchmarkPlanTest(unittest.TestCase):
         self.assertEqual("look-left", plan["route"]["upper_screen_steps"][0]["action"])
         self.assertNotIn("seed_setup", plan["route"])
 
+    def test_run_sheet_has_unique_labels_and_keeps_camera_controls_paired(self):
+        plan = self.call(self.options() + ["--window-seconds", "30"])
+        runs = plan["run_sheet"]
+        self.assertEqual(12, len(runs))
+        self.assertEqual(360, plan["planned_recording_seconds_excluding_warmup"])
+        self.assertEqual(12, len({run["label"] for run in runs}))
+        self.assertEqual(["camera_guest_only", "camera_active", "camera_active", "camera_guest_only"],
+                         [run["mode"] for run in runs[-4:]])
+        for comparison, passes in plan["comparison_order"].items():
+            for index, mode_ids in enumerate(passes, 1):
+                self.assertEqual(mode_ids, [run["mode"] for run in runs
+                                           if run["comparison"] == comparison and run["pass"] == index])
+        labels = " ".join(run["label"] for run in runs)
+        self.assertNotIn(plan["device"]["serial"], labels)
+        self.assertNotIn(plan["fixture"]["id"], labels)
+
     def test_window_timing_excludes_warmup_and_preserves_route_identity(self):
         plan = self.call(self.options())
         shorter = self.call(self.options() + ["--window-seconds", "20"])

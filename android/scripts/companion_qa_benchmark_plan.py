@@ -159,6 +159,22 @@ def build_plan(args):
     def mode(entry):
         return dict(zip(("id", "label", "operator_condition"), entry))
     normal_ids = [row[0] for row in MODES[:4]]
+    camera_ids = [CAMERA_CONTROL[0], MODES[-1][0]]
+    comparison_order = {
+        "non_camera": [normal_ids, normal_ids[::-1]],
+        "matched_guest_camera": [camera_ids, camera_ids[::-1]],
+    }
+    # These labels contain no device or fixture identity and cannot be executed.
+    run_sheet = []
+    for comparison, passes in comparison_order.items():
+        for pass_index, ids in enumerate(passes, 1):
+            for mode_id in ids:
+                run_sheet.append({
+                    "label": f"{comparison}-{pass_index}-{mode_id}",
+                    "comparison": comparison,
+                    "pass": pass_index,
+                    "mode": mode_id,
+                })
     return {
         "schema": 1,
         "dry_run": True,
@@ -173,11 +189,9 @@ def build_plan(args):
         "route": route,
         "modes": [mode(row) for row in MODES],
         "extra_control": mode(CAMERA_CONTROL),
-        "comparison_order": {
-            "non_camera": [normal_ids, normal_ids[::-1]],
-            "matched_guest_camera": [["camera_guest_only", "camera_active"],
-                                     ["camera_active", "camera_guest_only"]],
-        },
+        "comparison_order": comparison_order,
+        "run_sheet": run_sheet,
+        "planned_recording_seconds_excluding_warmup": len(run_sheet) * args.window_seconds,
         "not_executed": (
             "No connection, launch, input, logcat clear, settings change, capture, save import, or device cleanup. "
             "Neither the installed app nor the device or imported fixture has been verified."

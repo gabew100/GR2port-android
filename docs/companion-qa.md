@@ -146,6 +146,9 @@ District follow and Camera windows, with a separate guest-Camera-only control.
 The plan reports the upper-screen route duration and remaining neutral-input
 time separately from warm-up. Begin capture after warm-up, then keep the
 upper-screen controls neutral after the last step until the fixed window ends.
+Use the twelve run labels to distinguish both pass orders and the matched
+guest-Camera runs. Total recording time excludes warm-up, cooling and reset
+time. Reset to the same copied checkpoint between comparable captures.
 It does not launch, send input, collect, verify the device or unpack the save.
 Treat the disposable-fixture confirmation as an operator attestation and verify
 the running QA app and copied checkpoint before any real measurement. Do not
