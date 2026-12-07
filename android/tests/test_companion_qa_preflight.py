@@ -183,6 +183,28 @@ class FixtureShell(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exceeds size limit"):
             self.probe(patch_sha256=hashlib.sha256(payload).hexdigest())
 
+    def test_verify_both_digests_independently_for_each_layout(self):
+        expected_base = hashlib.sha256(b"base fixture").hexdigest()
+        expected_patch = hashlib.sha256(b"patch fixture").hexdigest()
+        for imported in (False, True):
+            with self.subTest(imported=imported):
+                base, patch = self.add_game(imported)
+                base.write_bytes(b"base fixture")
+                patch.write_bytes(b"patch fixture")
+                self.assertEqual(1, self.probe(base_sha256=expected_base,
+                                              patch_sha256=expected_patch))
+                with self.assertRaisesRegex(ValueError, "base metadata differs"):
+                    self.probe(base_sha256=expected_patch, patch_sha256=expected_patch)
+                with self.assertRaisesRegex(ValueError, "patch metadata differs"):
+                    self.probe(base_sha256=expected_base, patch_sha256=expected_base)
+
+    def test_does_not_hash_oversized_base_metadata(self):
+        base, _ = self.add_game(imported=True)
+        payload = b"x" * 65537
+        base.write_bytes(payload)
+        with self.assertRaisesRegex(ValueError, "exceeds size limit"):
+            self.probe(base_sha256=hashlib.sha256(payload).hexdigest())
+
     def test_staged_and_launcher_import_layouts(self):
         self.add_game(imported=False)
         self.assertEqual(1, self.probe())

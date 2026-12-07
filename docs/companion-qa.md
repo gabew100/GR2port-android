@@ -54,12 +54,12 @@ exact installed bytes without opening a screen or changing files. This is an
 identity check only; separately verify the device is idle before any test input.
 Add `--fixture-title CUSA03694` (or the corresponding supported title ID) to
 also check that the QA copy has base/update metadata and at least one save slot
-in its private storage. To verify that the installed update metadata matches a specific
-local fixture, add `--patch-metadata-sha256 <local-update-param.sfo-SHA256>`.
-Compute the digest from the known local update, not the device under test. The probe
-compares that file on the device and reports the match and slot count without
-exporting metadata or saves. This does not verify every game file, a playable
-checkpoint, or gameplay.
+in its private storage. To verify that the installed base and update metadata match known local fixtures, add
+`--base-metadata-sha256 <local-base-param.sfo-SHA256>` and
+`--patch-metadata-sha256 <local-update-param.sfo-SHA256>`. Either option may be used alone.
+Compute each digest from its own local fixture, not the device under test. The probe reports each
+requested match and the slot count without exporting metadata or saves. This does not verify
+every game file, a playable checkpoint, or gameplay.
 Use fresh imports and copies of saves in QA app storage.
 To copy an already-extracted local dump, open the QA launcher first to create its
 game folder, then run `python android/scripts/stage_game.py --companion-qa
