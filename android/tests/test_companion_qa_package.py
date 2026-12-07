@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from xml.etree import ElementTree
@@ -9,7 +10,7 @@ from xml.etree import ElementTree
 ANDROID_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ANDROID_DIR / "scripts"))
 from package_game import (ANDROID, COMPANION_QA_ID, COMPANION_QA_LABEL, PRODUCTION_ID,
-                          configure_manifest, verify_qa_badging)
+                          COMPANION_QA_KEY_NAME, configure_manifest, select_debug_key, verify_qa_badging)
 
 
 def fixture():
@@ -17,6 +18,40 @@ def fixture():
 
 
 class CompanionQaPackageTest(unittest.TestCase):
+    def test_local_qa_key_persists_across_build_directories(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            key = root / COMPANION_QA_KEY_NAME
+            key.write_bytes(b"synthetic fixture")
+            for folder in ("first", "next"):
+                apk = root / folder / "gr2port-companion-qa.apk"
+                self.assertEqual((key.resolve(), False),
+                                 select_debug_key(apk, companion_qa=True, qa_key=key))
+                self.assertEqual((apk.parent / COMPANION_QA_KEY_NAME, True),
+                                 select_debug_key(apk, companion_qa=True))
+                self.assertEqual((apk.parent / "gr2-game-debug.keystore", True),
+                                 select_debug_key(apk))
+            self.assertEqual(key.read_bytes(), b"synthetic fixture")
+
+    def test_local_qa_key_refuses_missing_wrong_mode_and_output_collision(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            key = root / COMPANION_QA_KEY_NAME
+            apk = root / "out.apk"
+            with self.assertRaisesRegex(ValueError, "existing regular"):
+                select_debug_key(apk, companion_qa=True, qa_key=key)
+            key.write_bytes(b"synthetic fixture")
+            for release in (False, True):
+                with self.assertRaisesRegex(ValueError, "only for"):
+                    select_debug_key(apk, unsigned_release=release, qa_key=key)
+            wrong = root / "gr2-game-debug.keystore"
+            wrong.write_bytes(b"not a QA key")
+            with self.assertRaisesRegex(ValueError, "existing regular"):
+                select_debug_key(apk, companion_qa=True, qa_key=wrong)
+            with self.assertRaisesRegex(ValueError, "overwrite"):
+                select_debug_key(key, companion_qa=True, qa_key=key)
+            self.assertFalse(apk.exists())
+
     def test_production_semantics_unchanged(self):
         for release in (False, True):
             with self.subTest(release=release):

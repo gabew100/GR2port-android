@@ -67,7 +67,12 @@ game folder, then run `python android/scripts/stage_game.py --companion-qa
 The QA option requires a verified QA `run-as` sandbox and refuses shell fallback.
 It copies game data only; import a disposable save separately through the QA
 launcher's Save Data screen. Do not use `thor_benchmark.py` here; it still targets
-production. CI debug keys may differ between runs. Before updating a prepared QA
+production. For repeated local builds into different output directories, pass
+`--companion-qa-keystore <existing-directory>/gr2-companion-qa-debug.keystore`.
+Keep that dedicated debug key outside Git and reuse the key that signed the installed
+local QA APK. The option never creates or replaces the supplied key and does not
+make a local build compatible with a CI-signed installation.
+CI debug keys may differ between runs. Before updating a prepared QA
 install, compare the original and candidate APKs with `apksigner verify --verbose
 --print-certs <apk>`, after checking both against their build manifests. Compare
 the signer certificate SHA-256, not the APK file SHA-256. If the signers differ

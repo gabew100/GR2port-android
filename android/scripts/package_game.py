@@ -120,6 +120,27 @@ def verify_native_library(path):
             raise ValueError("ELF has no loadable segments")
 
 
+COMPANION_QA_KEY_NAME = "gr2-companion-qa-debug.keystore"
+
+
+def select_debug_key(output, *, companion_qa=False, unsigned_release=False, qa_key=None):
+    """Return the debug keystore path and whether this run should create it."""
+    if qa_key is not None:
+        if not companion_qa or unsigned_release:
+            raise ValueError("--companion-qa-keystore is only for --companion-qa")
+        if qa_key.name != COMPANION_QA_KEY_NAME or qa_key.is_symlink() or not qa_key.is_file():
+            raise ValueError("Use an existing regular Companion QA debug keystore with its standard name")
+        if qa_key.resolve() == output.resolve() or (output.exists() and qa_key.samefile(output)):
+            raise ValueError("The APK output must not overwrite the Companion QA debug keystore")
+        return qa_key.resolve(), False
+    name = COMPANION_QA_KEY_NAME if companion_qa else "gr2-game-debug.keystore"
+    key = output.parent / name
+    if not unsigned_release and (key.resolve() == output.resolve() or
+                                 (key.exists() and output.exists() and key.samefile(output))):
+        raise ValueError("The APK output must not overwrite the debug keystore")
+    return key, not unsigned_release and not key.exists()
+
+
 def main():
     parser = argparse.ArgumentParser(description="Package the Android GR2port app")
     parser.add_argument("--sdk", required=True, type=Path)
@@ -138,6 +159,8 @@ def main():
                         help="Build a non-debuggable, aligned APK for external signing")
     mode.add_argument("--companion-qa", action="store_true",
                       help="Build a separately installable debug APK with isolated app data")
+    parser.add_argument("--companion-qa-keystore", type=Path,
+                        help="Use an existing dedicated Companion QA debug key instead of the output folder's key")
     parser.add_argument("--version-name", default="0.1-dev")
     parser.add_argument("--version-code", type=int, default=1)
     parser.add_argument("--license-bundle", type=Path, help="Additional third-party license notices")
@@ -148,6 +171,13 @@ def main():
         parser.error("--ffmpeg-dir and --openal must be provided together")
     if args.unsigned_release and not (args.ffmpeg_dir and args.license_bundle):
         parser.error("--unsigned-release requires the shared media libraries and --license-bundle")
+
+    try:
+        debug_key, create_debug_key = select_debug_key(args.output, companion_qa=args.companion_qa,
+                                                       unsigned_release=args.unsigned_release,
+                                                       qa_key=args.companion_qa_keystore)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
 
     source = Path(__file__).resolve().parents[2]
     app = source / "android" / "app"
@@ -196,10 +226,8 @@ def main():
         subprocess.run(command, env=env, check=True)
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    debug_key = args.output.parent / ("gr2-companion-qa-debug.keystore" if args.companion_qa
-                                      else "gr2-game-debug.keystore")
     password = "pass:android"
-    if not args.unsigned_release and not debug_key.exists():
+    if create_debug_key:
         run(keytool, "-genkeypair", "-keystore", debug_key, "-storepass", "android",
             "-keypass", "android", "-alias", "androiddebugkey", "-keyalg", "RSA", "-keysize",
             "2048", "-validity", "3650", "-dname", "CN=GR2port Debug")
