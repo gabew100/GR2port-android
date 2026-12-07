@@ -51,11 +51,16 @@ public class CompanionMarkerInspectorTest {
         CompanionMarkerInspector list = read(data(1000,true,true,many.toString()));
         assertEquals(18,list.visible);
         assertEquals(12,list.rows.size());
-        String text = list.summary();
+        String text = list.summary(CompanionTabText.ENGLISH);
         assertTrue(text.contains("At least 18") && text.contains("first 12") &&
                 text.contains("reliably") && text.contains("incomplete"));
-        assertEquals("No markers in view.",read(data(1100,false,false,"")).summary());
-        assertTrue(read(data(1100,true,false,"")).summary().startsWith("No confirmed markers"));
+        assertEquals("Map snapshot. No markers in view.",
+                read(data(1100,false,false,"")).summary(CompanionTabText.ENGLISH));
+        assertTrue(read(data(1100,true,false,"")).summary(CompanionTabText.ENGLISH)
+                .startsWith("Map snapshot. No confirmed markers"));
+        String french = list.summary(CompanionTabText.FRENCH);
+        assertTrue(french.contains("Au moins 18 repères visibles.") && french.contains("les 12 premiers")
+                && french.contains("avec certitude") && french.contains("incomplète"));
     }
     @Test public void rejectStaleFutureMalformedOrInvalidView() {
         assertNull(read(null));

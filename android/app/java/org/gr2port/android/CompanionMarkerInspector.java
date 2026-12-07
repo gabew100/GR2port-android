@@ -83,14 +83,7 @@ final class CompanionMarkerInspector {
         } catch (JSONException malformed) { return null; }
     }
 
-    String summary() {
-        boolean partial = ambiguous || truncated;
-        String count = visible == 0 ? (partial ? "No confirmed markers in view." : "No markers in view.")
-                : (partial ? "At least " : "") + visible +
-                        (visible == 1 ? " marker in view." : " markers in view.");
-        if (visible > rows.size()) count += " Showing the first " + rows.size() + ".";
-        if (ambiguous) count += " Some markers could not be identified reliably.";
-        if (truncated) count += " The game's marker list is incomplete.";
-        return count;
+    String summary(CompanionTabText text) {
+        return text.inspectorSummary(visible, rows.size(), ambiguous, truncated);
     }
 }

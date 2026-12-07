@@ -180,6 +180,51 @@ enum CompanionTabText {
         return MAP_WAYPOINT[ordinal()][label.ordinal()];
     }
 
+    // Order: prefix, definite/uncertain zero, definite one/many, uncertain one/many,
+    // display cap, ambiguity and truncation. Each entry is a full sentence.
+    private static final String[][] INSPECTOR_SUMMARY = {
+            {"Map snapshot.", "No markers in view.", "No confirmed markers in view.",
+                    "1 marker in view.", "%d markers in view.", "At least 1 marker in view.",
+                    "At least %d markers in view.", "Showing the first %d.",
+                    "Some markers could not be identified reliably.", "The game's marker list is incomplete."},
+            {"Vista del mapa.", "No hay marcadores visibles.", "No hay marcadores confirmados en esta vista.",
+                    "Hay 1 marcador visible.", "Hay %d marcadores visibles.", "Hay al menos 1 marcador visible.",
+                    "Hay al menos %d marcadores visibles.", "Se muestran los primeros %d.",
+                    "No se pudieron identificar algunos marcadores con certeza.", "La lista de marcadores del juego está incompleta."},
+            {"Vue de la carte.", "Aucun repère visible.", "Aucun repère confirmé dans cette vue.",
+                    "1 repère visible.", "%d repères visibles.", "Au moins 1 repère visible.",
+                    "Au moins %d repères visibles.", "Seuls les %d premiers sont affichés.",
+                    "Certains repères n’ont pas pu être identifiés avec certitude.", "La liste des repères du jeu est incomplète."},
+            {"Imagem do mapa.", "Nenhum marcador visível.", "Nenhum marcador confirmado nesta imagem.",
+                    "1 marcador visível.", "%d marcadores visíveis.", "Pelo menos 1 marcador visível.",
+                    "Pelo menos %d marcadores visíveis.", "Apenas os %d primeiros são exibidos.",
+                    "Não foi possível identificar alguns marcadores com segurança.", "A lista de marcadores do jogo está incompleta."},
+            {"Kartenansicht.", "Keine Markierungen sichtbar.", "Keine bestätigten Markierungen in dieser Ansicht.",
+                    "1 Markierung sichtbar.", "%d Markierungen sichtbar.", "Mindestens 1 Markierung sichtbar.",
+                    "Mindestens %d Markierungen sichtbar.", "Die ersten %d werden angezeigt.",
+                    "Einige Markierungen konnten nicht eindeutig erkannt werden.", "Die Markierungsliste des Spiels ist unvollständig."},
+            {"Vista della mappa.", "Nessun indicatore visibile.", "Nessun indicatore confermato in questa vista.",
+                    "1 indicatore visibile.", "%d indicatori visibili.", "Almeno 1 indicatore visibile.",
+                    "Almeno %d indicatori visibili.", "Sono mostrati solo i primi %d.",
+                    "Non è stato possibile identificare con certezza alcuni indicatori.", "L’elenco degli indicatori del gioco è incompleto."},
+            {"マップの表示。", "表示範囲にマーカーはありません。", "表示範囲に確認済みのマーカーはありません。",
+                    "マーカーが1個表示されています。", "マーカーが%d個表示されています。", "マーカーが少なくとも1個表示されています。",
+                    "マーカーが少なくとも%d個表示されています。", "最初の%d個を表示しています。",
+                    "一部のマーカーを特定できませんでした。", "ゲームのマーカー一覧は不完全です。"},
+    };
+
+    String inspectorSummary(int visible, int shown, boolean ambiguous, boolean truncated) {
+        String[] copy = INSPECTOR_SUMMARY[ordinal()];
+        boolean partial = ambiguous || truncated;
+        int count = visible == 0 ? (partial ? 2 : 1) : (partial ? 5 : 3) + (visible == 1 ? 0 : 1);
+        StringBuilder result = new StringBuilder(copy[0]).append(' ')
+                .append(String.format(java.util.Locale.ROOT, copy[count], visible));
+        if (visible > shown) result.append(' ').append(String.format(java.util.Locale.ROOT, copy[7], shown));
+        if (ambiguous) result.append(' ').append(copy[8]);
+        if (truncated) result.append(' ').append(copy[9]);
+        return result.toString();
+    }
+
     enum InspectorFeedback { NOT_VISIBLE, UNAVAILABLE, SETTING, SET, NOT_CONFIRMED, NO_SNAPSHOT }
 
     private static final String[][] INSPECTOR_FEEDBACK = {

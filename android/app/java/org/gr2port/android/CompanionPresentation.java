@@ -1071,7 +1071,7 @@ final class CompanionPresentation extends Presentation {
         if (markerRows.getChildCount() > 1) markerRows.removeViews(1, markerRows.getChildCount() - 1);
         setText(markerSummary, snapshot == null ?
                 tabText.inspectorFeedback(CompanionTabText.InspectorFeedback.NO_SNAPSHOT)
-                : "Map snapshot. " + snapshot.summary());
+                : snapshot.summary(tabText));
         if (snapshot != null) {
             final long ticket = snapshot.ticket;
             inspectorTicket = ticket;

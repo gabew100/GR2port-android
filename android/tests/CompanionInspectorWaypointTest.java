@@ -190,6 +190,16 @@ public class CompanionInspectorWaypointTest {
         assertEquals("Point de passage d\u00e9fini.", status());
     }
 
+    @Test public void frenchInspectorAnnouncesItsVerifiedMarkerCount() throws Exception {
+        presentation.onStop();
+        createPresentation(2);
+        assertNotNull(open());
+        TextView summary = (TextView) get("markerSummary");
+        assertEquals("Vue de la carte. 1 repère visible.", summary.getText().toString());
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, summary.getAccessibilityLiveRegion());
+        assertEquals(0, Native.sets);
+    }
+
     @Test public void frenchInspectorAnnouncesMissingSnapshotWithoutASelectableRow() throws Exception {
         presentation.onStop();
         createPresentation(2);
