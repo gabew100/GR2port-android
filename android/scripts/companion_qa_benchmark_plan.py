@@ -120,24 +120,26 @@ def checked_route(path, checkpoint, window):
     steps = entry.get("route")
     if not isinstance(steps, list) or not 1 <= len(steps) <= 200:
         raise ValueError("expected a bounded upper-screen movement route")
-    duration = 0
+    step_seconds = []
     for step in steps:
         if not isinstance(step, dict):
             raise ValueError("invalid route step")
         if set(step) == {"wait"} and bounded_number(step["wait"], 0, 180):
-            duration += step["wait"]
+            step_seconds.append(step["wait"])
         elif (set(step) in ({"action"}, {"action", "hold"})
               and isinstance(step["action"], str) and step["action"] in MOVEMENT
               and bounded_number(step.get("hold", 0.2), 0.05, 10)):
-            duration += step.get("hold", 0.2)
+            step_seconds.append(step.get("hold", 0.2))
         else:
             raise ValueError("route may only contain bounded movement, camera-look, and wait steps")
+    duration = math.fsum(step_seconds)
     warmup = entry.get("warmup", 8)
     if not bounded_number(warmup, 0, 300) or duration > window:
         raise ValueError("warm-up is invalid or the movement route does not fit the capture window")
     route = {"checkpoint": checkpoint, "upper_screen_steps": steps, "warmup_seconds": warmup}
     encoded = json.dumps(route, sort_keys=True, separators=(",", ":")).encode("ascii")
     return {**route, "sha256": hashlib.sha256(encoded).hexdigest(),
+            "planned_step_seconds": duration, "planned_neutral_tail_seconds": window - duration,
             "scope": "Operator reference only. No launcher, seed, save, or setup steps are executed."}
 
 
@@ -184,7 +186,9 @@ def build_plan(args):
             "Verify the exact APK and QA sandbox, selected device and copied in-game fixture; "
             "only proceed when the operator has armed idle QA and the QA game is foreground.",
             "Use the same profile, top-screen scene and route, power conditions, measured starting "
-            "temperature and equal warmed windows. Require each mode to remain observed through its run.",
+            "temperature and equal warmed windows. Begin capture after warm-up; replay the planned steps, "
+            "then hold upper-screen movement and look inputs neutral until the window ends. "
+            "Require each mode to remain observed through its run.",
             "For active World, record a repeatable lower-screen pan/zoom pattern. For Camera, verify an "
             "equivalent guest-Camera-open workload; don't treat camera-closed runs as its matched baseline.",
         ],

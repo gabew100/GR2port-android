@@ -143,6 +143,9 @@ Use `android/scripts/companion_qa_benchmark_plan.py --help` for a host-only
 dry run. It binds an explicit Thor serial, expected QA APK hash, copied-fixture
 hash and standalone checkpoint to the planned Off, idle World, active World,
 District follow and Camera windows, with a separate guest-Camera-only control.
+The plan reports the upper-screen route duration and remaining neutral-input
+time separately from warm-up. Begin capture after warm-up, then keep the
+upper-screen controls neutral after the last step until the fixed window ends.
 It does not launch, send input, collect, verify the device or unpack the save.
 Treat the disposable-fixture confirmation as an operator attestation and verify
 the running QA app and copied checkpoint before any real measurement. Do not

@@ -104,6 +104,25 @@ class CompanionQaBenchmarkPlanTest(unittest.TestCase):
         self.assertEqual("look-left", plan["route"]["upper_screen_steps"][0]["action"])
         self.assertNotIn("seed_setup", plan["route"])
 
+    def test_window_timing_excludes_warmup_and_preserves_route_identity(self):
+        plan = self.call(self.options())
+        shorter = self.call(self.options() + ["--window-seconds", "20"])
+        self.assertEqual(8, plan["route"]["warmup_seconds"])
+        self.assertAlmostEqual(2.35, plan["route"]["planned_step_seconds"])
+        self.assertAlmostEqual(57.65, plan["route"]["planned_neutral_tail_seconds"])
+        self.assertAlmostEqual(17.65, shorter["route"]["planned_neutral_tail_seconds"])
+        self.assertEqual(plan["route"]["sha256"], shorter["route"]["sha256"])
+        self.assertIn("Begin capture after warm-up", " ".join(plan["future_run_requirements"]))
+
+    def test_decimal_steps_can_fill_a_window_exactly_but_not_exceed_it(self):
+        self.set_route([{"action": "look-left", "hold": 0.2}] * 100)
+        args = self.options() + ["--window-seconds", "20"]
+        full = self.call(args)
+        self.assertEqual(20, full["route"]["planned_step_seconds"])
+        self.assertEqual(0, full["route"]["planned_neutral_tail_seconds"])
+        self.set_route([{"action": "look-left", "hold": 0.2}] * 100 + [{"wait": 0.01}])
+        self.assertIn("does not fit", self.call(args, success=False))
+
     def test_dry_run_disposable_attestation_and_qa_package_are_not_overridable(self):
         for flag in ("--dry-run", "--confirm-disposable-fixture"):
             args = self.options()
