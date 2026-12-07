@@ -240,6 +240,42 @@ public class CompanionMapStatusTest {
         return box;
     }
 
+    @Test @Config(qualifiers = "en-rUS-w320dp-h360dp-mdpi")
+    public void frenchMapNavigationAndAccessibilityLabelsFollowTheVisibleMapMode() throws Exception {
+        open(false, 2);
+        enterMap();
+        firstFrame();
+        Button world = (Button)get("worldMapButton");
+        Button menu = (Button)get("quickMenuButton");
+        assertEquals("Monde", world.getText().toString());
+        assertEquals("Carte du monde", world.getContentDescription().toString());
+        assertEquals("Menu rapide", menu.getContentDescription().toString());
+        assertEquals("Agrandir", ((View)get("zoomInButton")).getContentDescription().toString());
+        assertEquals("R\u00e9duire", ((View)get("zoomOutButton")).getContentDescription().toString());
+        assertEquals("Centrer sur Kat", ((View)get("centerMapButton")).getContentDescription().toString());
+
+        int worldState = 32 | 64 | 256;
+        set("gameState", worldState);
+        set("nativeMapRequest", 8L);
+        frame(8L, worldState, 1L, 2L, 4L, 256, 102L, 103L);
+        assertEquals("Quartier", world.getText().toString());
+        assertEquals("Revenir \u00e0 la carte du quartier", world.getContentDescription().toString());
+        assertEquals("Carte du monde", ((TextView)get("areaStatus")).getText().toString());
+        assertEquals("Choisir un quartier", ((View)get("selectMapButton")).getContentDescription().toString());
+        ViewGroup root = (ViewGroup)get("root");
+        root.measure(View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY),
+                     View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY));
+        root.layout(0, 0, 320, 360);
+        Rect worldBounds = bounds(root, "worldMapButton");
+        assertTrue(worldBounds.toString(), worldBounds.width() >= 48 && worldBounds.height() >= 48
+                && worldBounds.left >= 0 && worldBounds.right <= 320);
+        assertFalse(Rect.intersects(worldBounds, bounds(root, "quickMenuButton")));
+
+        set("gameState", 32 | 64 | 1024);
+        invoke("updateMapHeader", new Class<?>[0]);
+        assertEquals("Fermer le menu de la carte", menu.getContentDescription().toString());
+    }
+
     @Test public void followBadgeUsesOnlyTheAcceptedDrawNotTheLatestPolledFollowingBit() throws Exception {
         enterMap();
         TextView badge = (TextView)get("mapFollow");

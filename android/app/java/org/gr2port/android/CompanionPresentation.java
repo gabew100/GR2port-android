@@ -833,8 +833,9 @@ final class CompanionPresentation extends Presentation {
         mapRegion = label("", 12, MUTED);
         titles.addView(mapRegion);
         header.addView(titles, weight());
-        worldMapButton = button("World", () -> mapAction(state(STATE_MAP_WORLD) ? MAP_BACK : MAP_WORLD));
-        quickMenuButton = button(compact() ? "☰" : "☰  Quick menu",
+        worldMapButton = button(tabText.mapNav(CompanionTabText.MapNav.WORLD),
+                () -> mapAction(state(STATE_MAP_WORLD) ? MAP_BACK : MAP_WORLD));
+        quickMenuButton = button(compact() ? "☰" : "☰  " + tabText.mapNav(CompanionTabText.MapNav.QUICK_MENU),
                 () -> mapAction(state(STATE_MAP_MENU) ? MAP_BACK : MAP_MENU));
         header.addView(worldMapButton, spacedButton());
         header.addView(quickMenuButton, spacedButton());
@@ -866,10 +867,10 @@ final class CompanionPresentation extends Presentation {
         boolean controlsAcross = config.screenWidthDp >= 300
                 && config.screenHeightDp / Math.max(config.fontScale, 1f) < 420;
         LinearLayout controls = controlsAcross ? horizontal() : column();
-        zoomInButton = mapControl(controls, "+", "Zoom in", MAP_ZOOM_IN);
-        zoomOutButton = mapControl(controls, "−", "Zoom out", MAP_ZOOM_OUT);
-        centerMapButton = mapControl(controls, "◎", "Center on Kat", MAP_CENTER);
-        selectMapButton = mapControl(controls, "✓", "Select district", MAP_SELECT);
+        zoomInButton = mapControl(controls, "+", tabText.mapNav(CompanionTabText.MapNav.ZOOM_IN), MAP_ZOOM_IN);
+        zoomOutButton = mapControl(controls, "−", tabText.mapNav(CompanionTabText.MapNav.ZOOM_OUT), MAP_ZOOM_OUT);
+        centerMapButton = mapControl(controls, "◎", tabText.mapNav(CompanionTabText.MapNav.CENTER), MAP_CENTER);
+        selectMapButton = mapControl(controls, "✓", tabText.mapNav(CompanionTabText.MapNav.SELECT_DISTRICT), MAP_SELECT);
         // Runtime validation of held browsing is intentionally limited to the separate QA APK.
         if (isolatedCompanionQa) {
             mapFollowModeButton = button("", this::toggleMapFollowMode);
@@ -1272,14 +1273,18 @@ final class CompanionPresentation extends Presentation {
         boolean world = state(STATE_MAP_WORLD);
         boolean inMenu = state(STATE_MAP_MENU);
         String region = regionName();
-        setText(areaStatus, world ? "World map" : areaName());
+        setText(areaStatus, world ? tabText.mapNav(CompanionTabText.MapNav.WORLD_MAP) : areaName());
         setText(mapRegion, world ? region : districtSubtitle(region));
         mapRegion.setVisibility(mapRegion.length() == 0 ? View.GONE : View.VISIBLE);
-        setText(worldMapButton, world ? "District" : "World");
-        worldMapButton.setContentDescription(world ? "Return to district map" : "World map");
+        setText(worldMapButton, tabText.mapNav(world ? CompanionTabText.MapNav.DISTRICT
+                : CompanionTabText.MapNav.WORLD));
+        worldMapButton.setContentDescription(tabText.mapNav(world ? CompanionTabText.MapNav.RETURN_DISTRICT
+                : CompanionTabText.MapNav.WORLD_MAP));
         setText(quickMenuButton, compact() ? (inMenu ? "×" : "☰") :
-                inMenu ? "Close menu" : "☰  Quick menu");
-        quickMenuButton.setContentDescription(inMenu ? "Close map menu" : "Quick menu");
+                inMenu ? tabText.mapNav(CompanionTabText.MapNav.CLOSE_MENU)
+                        : "☰  " + tabText.mapNav(CompanionTabText.MapNav.QUICK_MENU));
+        quickMenuButton.setContentDescription(tabText.mapNav(inMenu ? CompanionTabText.MapNav.CLOSE_MAP_MENU
+                : CompanionTabText.MapNav.QUICK_MENU));
     }
 
     private int mapMode() {

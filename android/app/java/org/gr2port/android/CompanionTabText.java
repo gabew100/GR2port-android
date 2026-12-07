@@ -69,6 +69,39 @@ enum CompanionTabText {
         return MAP_FEED[ordinal()][state.ordinal()];
     }
 
+    enum MapNav {
+        WORLD, DISTRICT, WORLD_MAP, RETURN_DISTRICT, QUICK_MENU, CLOSE_MENU, CLOSE_MAP_MENU,
+        ZOOM_IN, ZOOM_OUT, CENTER, SELECT_DISTRICT
+    }
+
+    private static final String[][] MAP_NAV = {
+            {"World", "District", "World map", "Return to district map",
+                    "Quick menu", "Close menu", "Close map menu",
+                    "Zoom in", "Zoom out", "Center on Kat", "Select district"},
+            {"Mundo", "Distrito", "Mapa del mundo", "Volver al mapa del distrito",
+                    "Men\u00fa r\u00e1pido", "Cerrar men\u00fa", "Cerrar el men\u00fa del mapa",
+                    "Acercar", "Alejar", "Centrar en Kat", "Seleccionar distrito"},
+            {"Monde", "Quartier", "Carte du monde", "Revenir \u00e0 la carte du quartier",
+                    "Menu rapide", "Fermer le menu", "Fermer le menu de la carte",
+                    "Agrandir", "R\u00e9duire", "Centrer sur Kat", "Choisir un quartier"},
+            {"Mundo", "Distrito", "Mapa-m\u00fandi", "Voltar ao mapa do distrito",
+                    "Menu r\u00e1pido", "Fechar menu", "Fechar o menu do mapa",
+                    "Aumentar zoom", "Diminuir zoom", "Centralizar em Kat", "Selecionar distrito"},
+            {"Welt", "Bezirk", "Weltkarte", "Zur Bezirkskarte zur\u00fcck",
+                    "Schnellmen\u00fc", "Men\u00fc schlie\u00dfen", "Kartenmen\u00fc schlie\u00dfen",
+                    "Vergr\u00f6\u00dfern", "Verkleinern", "Auf Kat zentrieren", "Bezirk ausw\u00e4hlen"},
+            {"Mondo", "Distretto", "Mappa del mondo", "Torna alla mappa del distretto",
+                    "Menu rapido", "Chiudi menu", "Chiudi il menu della mappa",
+                    "Ingrandisci", "Riduci", "Centra su Kat", "Seleziona distretto"},
+            {"\u4e16\u754c", "\u5730\u533a", "\u4e16\u754c\u30de\u30c3\u30d7", "\u5730\u533a\u30de\u30c3\u30d7\u306b\u623b\u308b",
+                    "\u30af\u30a4\u30c3\u30af\u30e1\u30cb\u30e5\u30fc", "\u30e1\u30cb\u30e5\u30fc\u3092\u9589\u3058\u308b", "\u30de\u30c3\u30d7\u30e1\u30cb\u30e5\u30fc\u3092\u9589\u3058\u308b",
+                    "\u62e1\u5927", "\u7e2e\u5c0f", "\u30ad\u30c8\u30a5\u30f3\u3092\u4e2d\u5fc3\u306b\u8868\u793a", "\u5730\u533a\u3092\u9078\u629e"},
+    };
+
+    String mapNav(MapNav action) {
+        return MAP_NAV[ordinal()][action.ordinal()];
+    }
+
     enum CameraFeed { GAME_VIEW, PAUSED, WAITING, UNAVAILABLE, TIMEOUT, INTERRUPTED }
 
     private static final String[][] CAMERA_FEED = {
