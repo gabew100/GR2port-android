@@ -149,7 +149,14 @@ upper-screen controls neutral after the last step until the fixed window ends.
 Use the twelve run labels to distinguish both pass orders and the matched
 guest-Camera runs. Total recording time excludes warm-up, cooling and reset
 time. Reset to the same copied checkpoint between comparable captures.
-It does not launch, send input, collect, verify the device or unpack the save.
+The planner does not launch, send input, collect traces, verify the device or
+unpack the save.
+Add `--format worksheet-csv` to print a blank capture worksheet in the same
+order without the serial, fixture identifiers, hashes, paths or route steps.
+Record the actual window and confirm the mode before comparing results.
+Leave missing metrics blank, not zero; preview updates are not game FPS.
+The CSV does not validate measurements. Keep the private JSON plan and raw
+captures local, and review any filled-in worksheet before sharing.
 Treat the disposable-fixture confirmation as an operator attestation and verify
 the running QA app and copied checkpoint before any real measurement. Do not
 run the production-oriented `thor_benchmark.py` against the Companion QA app.

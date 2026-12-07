@@ -5,6 +5,7 @@
 """Print a host-only dry-run plan for an isolated Companion QA comparison."""
 
 import argparse
+import csv
 import hashlib
 import json
 import math
@@ -12,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import sys
 
 
 PACKAGE = "org.gr2port.android.companionqa"
@@ -217,6 +219,22 @@ def build_plan(args):
     }
 
 
+def write_worksheet(plan, output):
+    """Print a blank worksheet, not a result or a copy of the private plan."""
+    fields = (
+        "run_label", "comparison", "pass", "mode", "planned_window_seconds",
+        "observed_window_seconds", "mode_confirmed", "starting_temperature_c",
+        "game_fps", "game_frame_gap_p95_ms", "preview_updates_per_second",
+    )
+    writer = csv.writer(output, lineterminator="\n")
+    writer.writerow(fields)
+    for run in plan["run_sheet"]:
+        writer.writerow((
+            run["label"], run["comparison"], run["pass"], run["mode"], plan["window_seconds"],
+            "", "", "", "", "", "",
+        ))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--dry-run", required=True, action="store_true", help="Required; no live mode exists")
@@ -231,6 +249,8 @@ def main(argv=None):
     parser.add_argument("--route", type=Path, required=True, help="A standalone checkpoint route JSON")
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--window-seconds", type=int, choices=range(20, 181), metavar="20..180", default=60)
+    parser.add_argument("--format", choices=("json", "worksheet-csv"), default="json",
+                        help="Private JSON plan or blank CSV with only run labels and planned windows")
     args = parser.parse_args(argv)
     try:
         plan = build_plan(args)
@@ -238,7 +258,10 @@ def main(argv=None):
         parser.exit(2, "Could not plan Companion QA comparison: an input file could not be read.\n")
     except (TypeError, ValueError, RecursionError) as exc:
         parser.exit(2, f"Could not plan Companion QA comparison: {exc}\n")
-    print(json.dumps(plan, indent=2, allow_nan=False))
+    if args.format == "worksheet-csv":
+        write_worksheet(plan, sys.stdout)
+    else:
+        print(json.dumps(plan, indent=2, allow_nan=False))
 
 
 if __name__ == "__main__":

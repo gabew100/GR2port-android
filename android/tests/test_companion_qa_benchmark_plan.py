@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 from contextlib import redirect_stderr, redirect_stdout
+import csv
 import hashlib
 import importlib.util
 import io
@@ -52,7 +53,7 @@ class CompanionQaBenchmarkPlanTest(unittest.TestCase):
             "--confirm-disposable-fixture", "--route", str(self.route), "--checkpoint", "episode-04",
         ]
 
-    def call(self, args, success=True):
+    def call(self, args, success=True, parse=json.loads):
         out = io.StringIO()
         err = io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
@@ -67,7 +68,7 @@ class CompanionQaBenchmarkPlanTest(unittest.TestCase):
                         planner.main(args)
                     self.assertEqual(2, exc.exception.code)
                     self.assertFalse(out.getvalue())
-        return json.loads(out.getvalue()) if success else err.getvalue()
+        return parse(out.getvalue()) if success else err.getvalue()
 
     def replace(self, option, value):
         args = self.options()
@@ -129,6 +130,27 @@ class CompanionQaBenchmarkPlanTest(unittest.TestCase):
         self.assertAlmostEqual(17.65, shorter["route"]["planned_neutral_tail_seconds"])
         self.assertEqual(plan["route"]["sha256"], shorter["route"]["sha256"])
         self.assertIn("Begin capture after warm-up", " ".join(plan["future_run_requirements"]))
+
+    def test_blank_worksheet_matches_plan_without_exporting_private_fields(self):
+        args = self.options() + ["--window-seconds", "30"]
+        plan = self.call(args)
+        raw = self.call(args + ["--format", "worksheet-csv"], parse=str)
+        rows = list(csv.DictReader(io.StringIO(raw)))
+        self.assertEqual(len(plan["run_sheet"]), len(rows))
+        fields = ("observed_window_seconds", "mode_confirmed", "starting_temperature_c",
+                  "game_fps", "game_frame_gap_p95_ms", "preview_updates_per_second")
+        for run, row in zip(plan["run_sheet"], rows):
+            self.assertEqual({"run_label": run["label"], "comparison": run["comparison"],
+                              "pass": str(run["pass"]), "mode": run["mode"],
+                              "planned_window_seconds": "30", **dict.fromkeys(fields, "")}, row)
+        for value in (plan["device"]["serial"], plan["app"]["expected_apk_sha256"],
+                      plan["fixture"]["id"], plan["fixture"]["title_id"], self.fixture_sha,
+                      plan["route"]["sha256"], self.copy.name, self.route.name, "look-left"):
+            self.assertNotIn(value, raw)
+
+    def test_worksheet_still_requires_matching_fixture(self):
+        args = self.replace("--fixture-sha256", "b" * 64) + ["--format", "worksheet-csv"]
+        self.assertIn("SHA-256 mismatch", self.call(args, success=False))
 
     def test_decimal_steps_can_fill_a_window_exactly_but_not_exceed_it(self):
         self.set_route([{"action": "look-left", "hold": 0.2}] * 100)
