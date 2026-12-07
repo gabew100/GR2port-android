@@ -95,6 +95,20 @@ public class CompanionTabTextTest {
         } finally { p.onStop(); }
     }
 
+    @Test public void cameraPrimaryActionsFollowTheRunningGameLanguage() throws Exception {
+        Context app = RuntimeEnvironment.getApplication();
+        select(app, "fr-FR");
+        CompanionPresentation p = new CompanionPresentation(app, display(app), 0);
+        try {
+            p.onCreate(null);
+            assertTrue(((Button[]) read(p, "tabs"))[3].performClick());
+            assertEquals("Sortir l\u2019appareil photo", ((Button) read(p, "cameraButton")).getText().toString());
+            assertEquals("Masquer le viseur", ((Button) read(p, "hideButton")).getText().toString());
+            assertEquals("Enregistrer la capture", ((Button) read(p, "captureButton")).getText().toString());
+            assertEquals("Revenir \u00e0 la vue en direct", ((Button) read(p, "backToLive")).getText().toString());
+        } finally { p.onStop(); }
+    }
+
     @Test public void longLabelsRetainTapTargetsAndFullAccessibleNamesWithLargeText() throws Exception {
         Context app = RuntimeEnvironment.getApplication();
         select(app, "it");

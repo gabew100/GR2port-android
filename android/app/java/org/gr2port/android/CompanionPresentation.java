@@ -3476,15 +3476,15 @@ final class CompanionPresentation extends Presentation {
         LinearLayout actions = column();
         cameraActions = actions;
         final CompanionCompositionPreview preview = cameraPreview;
-        cameraButton = button("Open camera", () -> requestCameraAction(preview, CAMERA));
+        cameraButton = button(tabText.camera(CompanionTabText.Camera.OPEN), () -> requestCameraAction(preview, CAMERA));
         styleButton(cameraButton, true);
         actions.addView(cameraButton, new LinearLayout.LayoutParams(-1, -2));
-        expandCameraButton = button("Expand live view", () -> {
+        expandCameraButton = button(tabText.camera(CompanionTabText.Camera.EXPAND_LIVE), () -> {
             if (preview == cameraPreview) setCameraExpanded(true);
         });
         append(actions, expandCameraButton, 5);
-        hideButton = button("Hide viewfinder", this::requestViewfinderCommand);
-        captureButton = button("Save screenshot", () -> {
+        hideButton = button(tabText.camera(CompanionTabText.Camera.HIDE_VIEWFINDER), this::requestViewfinderCommand);
+        captureButton = button(tabText.camera(CompanionTabText.Camera.SAVE_SCREENSHOT), () -> {
             if (!cameraExpanded) requestScreenshot();
         });
         rollButton = button("Picture roll", () -> requestCameraAction(preview, ROLL));
@@ -3531,7 +3531,7 @@ final class CompanionPresentation extends Presentation {
             content.addView(actions, space);
         }
         append(body, content, 14);
-        backToLive = button("Back to live view", this::returnToLiveCamera);
+        backToLive = button(tabText.camera(CompanionTabText.Camera.BACK_TO_LIVE), this::returnToLiveCamera);
         append(body, backToLive, 6);
         backToLive.setVisibility(View.GONE);
         favoriteToggle = button("Add to favorites", this::setReviewedFavorite);
@@ -3616,7 +3616,7 @@ final class CompanionPresentation extends Presentation {
         LinearLayout controls = horizontal();
         controls.setBaselineAligned(false);
         controls.addView(button("Back to Camera", () -> setCameraExpanded(false)), weight());
-        expandedCaptureButton = button("Save screenshot", () -> {
+        expandedCaptureButton = button(tabText.camera(CompanionTabText.Camera.SAVE_SCREENSHOT), () -> {
             if (canSaveExpandedScreenshot(SystemClock.elapsedRealtime())) requestScreenshot();
         });
         LinearLayout.LayoutParams shutterSpace = weight();
@@ -3672,11 +3672,11 @@ final class CompanionPresentation extends Presentation {
         boolean camera = state(STATE_CAMERA);
         boolean ready = gameState >= 0 && !state(STATE_BUSY) && viewfinderRequest == 0 &&
                 cameraToggleDeadline == 0;
-        setText(cameraButton, camera ? "Put away camera" : "Open camera");
+        setText(cameraButton, camera ? tabText.camera(CompanionTabText.Camera.PUT_AWAY) : tabText.camera(CompanionTabText.Camera.OPEN));
         cameraButton.setEnabled(ready && activityForeground && (camera || state(STATE_LIVE_CONTROLS)));
         expandCameraButton.setEnabled(activityForeground && !stopped && reviewedPhoto == null);
         hideButton.setVisibility(camera ? View.VISIBLE : View.GONE);
-        setText(hideButton, state(STATE_VIEWFINDER_HIDDEN) ? "Show viewfinder" : "Hide viewfinder");
+        setText(hideButton, state(STATE_VIEWFINDER_HIDDEN) ? tabText.camera(CompanionTabText.Camera.SHOW_VIEWFINDER) : tabText.camera(CompanionTabText.Camera.HIDE_VIEWFINDER));
         hideButton.setEnabled(ready && camera && viewfinderCommandsArmed);
         captureButton.setEnabled(canSaveScreenshot());
         updateExpandedCapture(SystemClock.elapsedRealtime());

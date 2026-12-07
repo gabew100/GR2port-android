@@ -3,21 +3,46 @@
 
 package org.gr2port.android;
 
-/** Only the navigation labels, also used for their accessible names and page headings. */
+/** Companion navigation and primary Camera controls in the running game's language. */
 enum CompanionTabText {
-    ENGLISH("Map", "Missions", "Gear", "Camera"),
-    SPANISH("Mapa", "Misiones", "Equipo", "Cámara"),
-    FRENCH("Carte", "Missions", "Équipement", "Appareil photo"),
-    BRAZILIAN_PORTUGUESE("Mapa", "Missões", "Equipamento", "Câmera"),
-    GERMAN("Karte", "Missionen", "Ausrüstung", "Kamera"),
-    ITALIAN("Mappa", "Missioni", "Equipaggiamento", "Fotocamera"),
-    JAPANESE("マップ", "ミッション", "装備", "カメラ");
+    ENGLISH("Map", "Missions", "Gear", "Camera",
+            "Open camera", "Put away camera", "Hide viewfinder", "Show viewfinder",
+            "Save screenshot", "Expand live view", "Back to live view"),
+    SPANISH("Mapa", "Misiones", "Equipo", "Cámara",
+            "Abrir cámara", "Guardar cámara", "Ocultar visor", "Mostrar visor",
+            "Guardar captura", "Ampliar vista en directo", "Volver a la vista en directo"),
+    FRENCH("Carte", "Missions", "Équipement", "Appareil photo",
+            "Sortir l’appareil photo", "Ranger l’appareil photo", "Masquer le viseur", "Afficher le viseur",
+            "Enregistrer la capture", "Agrandir la vue en direct", "Revenir à la vue en direct"),
+    BRAZILIAN_PORTUGUESE("Mapa", "Missões", "Equipamento", "Câmera",
+            "Abrir câmera", "Guardar câmera", "Ocultar visor", "Mostrar visor",
+            "Salvar captura", "Ampliar visualização ao vivo", "Voltar à visualização ao vivo"),
+    GERMAN("Karte", "Missionen", "Ausrüstung", "Kamera",
+            "Kamera öffnen", "Kamera wegstecken", "Sucher ausblenden", "Sucher einblenden",
+            "Screenshot speichern", "Livebild vergrößern", "Zurück zum Livebild"),
+    ITALIAN("Mappa", "Missioni", "Equipaggiamento", "Fotocamera",
+            "Apri fotocamera", "Riponi fotocamera", "Nascondi mirino", "Mostra mirino",
+            "Salva schermata", "Ingrandisci vista live", "Torna alla vista live"),
+    JAPANESE("マップ", "ミッション", "装備", "カメラ",
+            "カメラを出す", "カメラをしまう", "ビューファインダーを隠す", "ビューファインダーを表示",
+            "スクリーンショットを保存", "ライブビューを拡大", "ライブビューに戻る");
+
+    enum Camera { OPEN, PUT_AWAY, HIDE_VIEWFINDER, SHOW_VIEWFINDER, SAVE_SCREENSHOT, EXPAND_LIVE, BACK_TO_LIVE }
 
     static final int COUNT = 4;
     private final String[] labels;
 
-    CompanionTabText(String map, String missions, String gear, String camera) {
+    private final String[] cameraLabels;
+
+    CompanionTabText(String map, String missions, String gear, String camera,
+                     String open, String putAway, String hide, String show, String save,
+                     String expand, String back) {
         labels = new String[] {map, missions, gear, camera};
+        cameraLabels = new String[] {open, putAway, hide, show, save, expand, back};
+    }
+
+    String camera(Camera action) {
+        return cameraLabels[action.ordinal()];
     }
 
     String label(int index) {
