@@ -52,6 +52,22 @@ enum CompanionTabText {
         return CAMERA_FEED[ordinal()][state.ordinal()];
     }
 
+    enum CameraPhoto { GAME_ALBUM, PORT_NOTE, REVIEW_LATEST, NO_PORT_CAPTURES }
+
+    private static final String[][] CAMERA_PHOTO = {
+            {"Picture roll", "Port PNGs are separate from the game's picture roll.", "Review latest photo", "No recorded port screenshots yet. Game Picture Roll is separate."},
+            {"\u00c1lbum del juego", "Las capturas PNG del port no se guardan en el \u00e1lbum del juego.", "Ver la \u00faltima captura", "A\u00fan no hay capturas del port. El \u00e1lbum del juego es independiente."},
+            {"Album du jeu", "Les captures PNG du port ne sont pas enregistr\u00e9es dans l\u2019album du jeu.", "Voir la derni\u00e8re capture", "Pas encore de captures du port. L\u2019album du jeu est s\u00e9par\u00e9."},
+            {"\u00c1lbum do jogo", "As capturas PNG do port n\u00e3o s\u00e3o salvas no \u00e1lbum do jogo.", "Ver a \u00faltima captura", "Ainda n\u00e3o h\u00e1 capturas do port. O \u00e1lbum do jogo \u00e9 separado."},
+            {"Fotoalbum im Spiel", "PNG-Aufnahmen des Ports werden nicht im Fotoalbum des Spiels gespeichert.", "Letzte Aufnahme ansehen", "Noch keine Aufnahmen des Ports. Das Fotoalbum im Spiel ist separat."},
+            {"Album di gioco", "Le catture PNG del port non vengono salvate nell\u2019album di gioco.", "Vedi l\u2019ultima cattura", "Nessuna cattura del port. L\u2019album di gioco \u00e8 separato."},
+            {"\u30b2\u30fc\u30e0\u5185\u30a2\u30eb\u30d0\u30e0", "\u79fb\u690d\u7248\u306ePNG\u753b\u50cf\u306f\u30b2\u30fc\u30e0\u5185\u30a2\u30eb\u30d0\u30e0\u306b\u306f\u4fdd\u5b58\u3055\u308c\u307e\u305b\u3093\u3002", "\u6700\u65b0\u306e\u30b9\u30af\u30ea\u30fc\u30f3\u30b7\u30e7\u30c3\u30c8\u3092\u8868\u793a", "\u79fb\u690d\u7248\u306e\u30b9\u30af\u30ea\u30fc\u30f3\u30b7\u30e7\u30c3\u30c8\u306f\u307e\u3060\u3042\u308a\u307e\u305b\u3093\u3002\u30b2\u30fc\u30e0\u5185\u30a2\u30eb\u30d0\u30e0\u3068\u306f\u5225\u3067\u3059\u3002"},
+    };
+
+    String cameraPhoto(CameraPhoto text) {
+        return CAMERA_PHOTO[ordinal()][text.ordinal()];
+    }
+
     private static final String[][] CAMERA_CADENCE = {
             {"Preview: 1 fps", "Preview: up to 4 fps", "Camera preview: 1 frame per second. Tap for smoother framing.", "Camera preview: up to 4 frames per second. Tap to use 1."},
             {"Vista previa: 1 fps", "Vista previa: hasta 4 fps", "Vista previa de la c\u00e1mara: 1 fotograma por segundo. Toca para ver una imagen m\u00e1s fluida.", "Vista previa de la c\u00e1mara: hasta 4 fotogramas por segundo. Toca para volver a 1."},

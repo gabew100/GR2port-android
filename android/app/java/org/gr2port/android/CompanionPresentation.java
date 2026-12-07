@@ -3488,14 +3488,14 @@ final class CompanionPresentation extends Presentation {
         captureButton = button(tabText.camera(CompanionTabText.Camera.SAVE_SCREENSHOT), () -> {
             if (!cameraExpanded) requestScreenshot();
         });
-        rollButton = button("Picture roll", () -> requestCameraAction(preview, ROLL));
+        rollButton = button(tabText.cameraPhoto(CompanionTabText.CameraPhoto.GAME_ALBUM), () -> requestCameraAction(preview, ROLL));
         append(actions, hideButton, 5);
         append(actions, captureButton, 5);
         expandedScreenshotMessage = "";
-        screenshotStatus = label("Port PNGs are separate from the game's picture roll.", 13, MUTED);
+        screenshotStatus = label(tabText.cameraPhoto(CompanionTabText.CameraPhoto.PORT_NOTE), 13, MUTED);
         screenshotStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         append(actions, screenshotStatus, 3);
-        reviewLatest = button("Review latest photo", () -> {
+        reviewLatest = button(tabText.cameraPhoto(CompanionTabText.CameraPhoto.REVIEW_LATEST), () -> {
             if (!photoReceipts.isEmpty()) openSavedPhoto(photoReceipts.get(0));
         });
         append(actions, reviewLatest, 5);
@@ -3838,7 +3838,7 @@ final class CompanionPresentation extends Presentation {
             else if (favoritesOnly) status = names.isEmpty() ? "No favorites yet. Open a saved photo to add one."
                     : "Favorite screenshots " + (start + 1) + "–" + end + " of " + names.size()
                             + " · Kept here when they leave recent captures";
-            else status = names.isEmpty() ? "No recorded port screenshots yet. Game Picture Roll is separate."
+            else status = names.isEmpty() ? tabText.cameraPhoto(CompanionTabText.CameraPhoto.NO_PORT_CAPTURES)
                     : "Port screenshots " + (start + 1) + "–" + end + " of " + names.size()
                             + " · Latest " + CompanionPhotoCatalog.LIMIT + " receipts";
             setText(galleryStatus, status);

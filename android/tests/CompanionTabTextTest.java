@@ -103,6 +103,9 @@ public class CompanionTabTextTest {
             p.onCreate(null);
             assertTrue(((Button[]) read(p, "tabs"))[3].performClick());
             assertEquals("Sortir l\u2019appareil photo", ((Button) read(p, "cameraButton")).getText().toString());
+            assertEquals("Album du jeu", ((Button) read(p, "rollButton")).getText().toString());
+            assertEquals("Voir la derni\u00e8re capture", ((Button) read(p, "reviewLatest")).getText().toString());
+            assertTrue(((TextView) read(p, "screenshotStatus")).getText().toString().contains("l\u2019album du jeu"));
             assertEquals("Masquer le viseur", ((Button) read(p, "hideButton")).getText().toString());
             assertEquals("Enregistrer la capture", ((Button) read(p, "captureButton")).getText().toString());
             assertEquals("Revenir \u00e0 la vue en direct", ((Button) read(p, "backToLive")).getText().toString());
