@@ -40,6 +40,46 @@ public class CompanionPanelReachabilityTest {
     @Test @Config(qualifiers = "w800dp-h480dp-mdpi")
     public void wideExternalPanel() throws Exception { exercise(800, 480, 1f); }
 
+    @Test @Config(qualifiers = "en-rUS-w320dp-h360dp-mdpi")
+    public void localizedCameraActionsRemainReachableAtTwoHundredPercent() throws Exception {
+        width = 320;
+        height = 360;
+        Context ctx = RuntimeEnvironment.getApplication();
+        p = new CompanionPresentation(ctx, ctx.getSystemService(DisplayManager.class).getDisplay(0),
+                new CompanionViewState(0, CompanionUiState.MissionFilter.ALL,
+                        CompanionViewState.GearSection.EQUIPPED, 0, 0), 2);
+        Resources resources = p.getContext().getResources();
+        Configuration prior = new Configuration(resources.getConfiguration());
+        Configuration cfg = new Configuration(prior);
+        cfg.fontScale = 2f;
+        try {
+            resources.updateConfiguration(cfg, null);
+            p.onCreate(null);
+            p.onStart();
+            p.setActivityForeground(true);
+            root = (ViewGroup) get("root");
+            scroll = (ScrollView) get("scroll");
+            field("gameState").setInt(p, 4);
+            page(3);
+            Method picture = CompanionPresentation.class.getDeclaredMethod("updateCameraPictureEpoch", long.class);
+            picture.setAccessible(true);
+            picture.invoke(p, 1L);
+            for (String label : new String[] {"Ranger l\u2019appareil photo",
+                    "Agrandir la vue en direct", "Enregistrer la capture"}) {
+                TextView target = (TextView) required(label);
+                reachable(target);
+                android.text.Layout layout = target.getLayout();
+                assertNotNull(label, layout);
+                for (int line = 0; line < layout.getLineCount(); line++)
+                    assertEquals(label, 0, layout.getEllipsisCount(line));
+                assertEquals(label, label.length(), layout.getLineEnd(layout.getLineCount() - 1));
+            }
+        } finally {
+            p.onStop();
+            resources.updateConfiguration(prior, null);
+        }
+    }
+
     private static final String LONG_NAME = "Look for the lost pendant near the entrance to the clock tower";
     private static final String LONG_SKILL = "Extended gravity recovery while exploring the upper districts";
     private static final String OBJECTIVE = "Follow the signal and find the marked person at the eastern end of the plaza";
