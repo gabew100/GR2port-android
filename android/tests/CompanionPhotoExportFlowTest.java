@@ -156,6 +156,7 @@ public class CompanionPhotoExportFlowTest {
     }
 
     private ShadowActivity.IntentForResult launch() throws Exception {
+        int previousOpens = document.opens;
         host.flow.begin(RECEIPT, review);
         ShadowActivity.IntentForResult[] actual = {null};
         until(() -> (actual[0] = Shadows.shadowOf(host).getNextStartedActivityForResult()) != null);
@@ -166,7 +167,7 @@ public class CompanionPhotoExportFlowTest {
         assertTrue(actual[0].intent.getBooleanExtra(Intent.EXTRA_LOCAL_ONLY, false));
         assertNull(actual[0].intent.getData());
         assertNull(actual[0].intent.getClipData());
-        assertEquals(0, document.opens);
+        assertEquals(previousOpens, document.opens);
         return actual[0];
     }
 
@@ -319,6 +320,43 @@ public class CompanionPhotoExportFlowTest {
         assertTrue(review.status.contains("may contain an incomplete file"));
         assertFalse(review.status.contains("saved"));
         assertEquals(1, document.opens);
+        assertEquals(0, document.deletes);
+    }
+
+    @Test public void partialWritePreservesOriginalAndAllowsAnExplicitRetry() throws Exception {
+        host.flow.close();
+        host.flow = new CompanionPhotoExportFlow(host, () -> host.foreground, new Access() {
+            @Override public OutputStream open(Activity host, Uri uri, CancellationSignal signal)
+                    throws IOException {
+                OutputStream out = super.open(host, uri, signal);
+                if (document.opens != 1) return out;
+                return new java.io.FilterOutputStream(out) {
+                    @Override public void write(byte[] bytes, int offset, int size) throws IOException {
+                        out.write(bytes, offset, Math.min(12, size));
+                        throw new IOException("Synthetic provider stopped mid-write");
+                    }
+                };
+            }
+        });
+        int failed = launch().requestCode;
+        host.flow.onResult(failed, Activity.RESULT_OK, selected(one()));
+        until(() -> !review.busy);
+        assertTrue(review.status.contains("may contain an incomplete file"));
+        assertArrayEquals(java.util.Arrays.copyOf(pixels, 12), Files.readAllBytes(document.target));
+        assertArrayEquals(pixels, Files.readAllBytes(original));
+        assertEquals(0, document.deletes);
+        assertNull(activeRequest());
+
+        int retry = launch().requestCode;
+        assertNotEquals(failed, retry);
+        host.flow.onResult(failed, Activity.RESULT_OK, selected(one()));
+        assertEquals(1, document.opens);
+        host.flow.onResult(retry, Activity.RESULT_OK, selected(one()));
+        until(() -> !review.busy);
+        assertEquals("Original PNG saved.", review.status);
+        assertArrayEquals(pixels, Files.readAllBytes(document.target));
+        assertArrayEquals(pixels, Files.readAllBytes(original));
+        assertEquals(2, document.opens);
         assertEquals(0, document.deletes);
     }
 
