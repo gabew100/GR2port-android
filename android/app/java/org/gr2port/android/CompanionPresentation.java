@@ -855,7 +855,7 @@ final class CompanionPresentation extends Presentation {
         picture.setBackgroundColor(0xff09090f);
         nativeMapView = new NativeMapView();
         picture.addView(nativeMapView, new FrameLayout.LayoutParams(-1, -1));
-        nativeMapStatus = label("Waiting for game data", 15, MUTED);
+        nativeMapStatus = label(tabText.mapFeed(CompanionTabText.MapFeed.WAITING_DATA), 15, MUTED);
         nativeMapStatus.setGravity(Gravity.CENTER);
         nativeMapStatus.setBackgroundColor(INK);
         nativeMapStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -1252,19 +1252,20 @@ final class CompanionPresentation extends Presentation {
     // Only the Android host can confirm the companion is paused. A late frame, retained style
     // or an empty marker snapshot says nothing about whether the player paused the actual game.
     private String mapFrameStatus(boolean hasFrame) {
-        if (mapHostPaused) return "Companion paused. Return to the game.";
-        if (gameState < 0) return "Waiting for game data";
+        if (mapHostPaused) return tabText.mapFeed(CompanionTabText.MapFeed.PAUSED);
+        if (gameState < 0) return tabText.mapFeed(CompanionTabText.MapFeed.WAITING_DATA);
         if (mapTransitionRequest != 0) {
-            if (!mapTransitionSettled) return "Switching map view…";
-            if (mapTransitionStatus > 0) return "Waiting for the new map frame";
-            if (mapTransitionStatus == -3) return "Map change timed out. Refreshing view…";
-            if (mapTransitionStatus == -1) return "Map change unavailable. Refreshing view…";
+            if (!mapTransitionSettled) return tabText.mapFeed(CompanionTabText.MapFeed.SWITCHING);
+            if (mapTransitionStatus > 0) return tabText.mapFeed(CompanionTabText.MapFeed.WAITING_NEW);
+            if (mapTransitionStatus == -3) return tabText.mapFeed(CompanionTabText.MapFeed.TIMEOUT);
+            if (mapTransitionStatus == -1) return tabText.mapFeed(CompanionTabText.MapFeed.UNAVAILABLE);
             // Canceled or no known page change: the guest may still have acted on a menu row.
-            return "Refreshing map view…";
+            return tabText.mapFeed(CompanionTabText.MapFeed.REFRESHING);
         }
-        if (hasFrame) return "Showing last map frame";
-        if (mapFrameSeenThisVisit) return "Map interrupted. Waiting for a fresh frame.";
-        return state(STATE_NATIVE_MAP) ? "Waiting for first map frame" : "Waiting for the game's map";
+        if (hasFrame) return tabText.mapFeed(CompanionTabText.MapFeed.LAST_FRAME);
+        if (mapFrameSeenThisVisit) return tabText.mapFeed(CompanionTabText.MapFeed.INTERRUPTED);
+        return tabText.mapFeed(state(STATE_NATIVE_MAP) ? CompanionTabText.MapFeed.WAITING_FIRST
+                : CompanionTabText.MapFeed.WAITING_GAME_MAP);
     }
 
     private void updateMapHeader() {

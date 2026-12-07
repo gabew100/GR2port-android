@@ -29,6 +29,46 @@ enum CompanionTabText {
 
     enum Camera { OPEN, PUT_AWAY, HIDE_VIEWFINDER, SHOW_VIEWFINDER, SAVE_SCREENSHOT, EXPAND_LIVE, BACK_TO_LIVE }
 
+    enum MapFeed {
+        PAUSED, WAITING_DATA, SWITCHING, WAITING_NEW, TIMEOUT, UNAVAILABLE, REFRESHING,
+        LAST_FRAME, INTERRUPTED, WAITING_FIRST, WAITING_GAME_MAP
+    }
+
+    private static final String[][] MAP_FEED = {
+            {"Companion paused. Return to the game.", "Waiting for game data", "Switching map view\u2026",
+                    "Waiting for the new map frame", "Map change timed out. Refreshing view\u2026", "Map change unavailable. Refreshing view\u2026",
+                    "Refreshing map view\u2026", "Showing last map frame", "Map interrupted. Waiting for a fresh frame.",
+                    "Waiting for first map frame", "Waiting for the game's map"},
+            {"Compa\u00f1ero en pausa. Vuelve al juego.", "Esperando datos del juego", "Cambiando la vista del mapa\u2026",
+                    "Esperando una imagen del nuevo mapa", "El cambio de mapa tard\u00f3 demasiado. Actualizando la vista\u2026", "No se pudo cambiar de mapa. Actualizando la vista\u2026",
+                    "Actualizando la vista del mapa\u2026", "Mostrando la \u00faltima imagen del mapa", "Vista del mapa interrumpida. Esperando una nueva imagen.",
+                    "Esperando la primera imagen del mapa", "Esperando el mapa del juego"},
+            {"Compagnon en pause. Revenez au jeu.", "En attente des donn\u00e9es du jeu", "Changement de vue de la carte\u2026",
+                    "En attente d\u2019une image de la nouvelle carte", "Le changement de carte n\u2019a pas abouti \u00e0 temps. Actualisation de la vue\u2026", "Impossible de changer de carte. Actualisation de la vue\u2026",
+                    "Actualisation de la carte\u2026", "Derni\u00e8re image de la carte affich\u00e9e", "Affichage interrompu. En attente d\u2019une nouvelle image.",
+                    "En attente de la premi\u00e8re image de la carte", "En attente de la carte du jeu"},
+            {"Companheiro pausado. Volte ao jogo.", "Aguardando dados do jogo", "Alterando a visualiza\u00e7\u00e3o do mapa\u2026",
+                    "Aguardando uma imagem do novo mapa", "A mudan\u00e7a de mapa demorou demais. Atualizando a visualiza\u00e7\u00e3o\u2026", "N\u00e3o foi poss\u00edvel mudar de mapa. Atualizando a visualiza\u00e7\u00e3o\u2026",
+                    "Atualizando a visualiza\u00e7\u00e3o do mapa\u2026", "Mostrando a \u00faltima imagem do mapa", "Visualiza\u00e7\u00e3o interrompida. Aguardando uma nova imagem.",
+                    "Aguardando a primeira imagem do mapa", "Aguardando o mapa do jogo"},
+            {"Begleiter pausiert. Kehre zum Spiel zur\u00fcck.", "Warten auf Spieldaten", "Kartenansicht wird gewechselt\u2026",
+                    "Warten auf ein Bild der neuen Karte", "Zeitlimit f\u00fcr Kartenwechsel erreicht. Ansicht wird aktualisiert\u2026", "Kartenwechsel nicht verf\u00fcgbar. Ansicht wird aktualisiert\u2026",
+                    "Kartenansicht wird aktualisiert\u2026", "Letztes Kartenbild wird angezeigt", "Kartenansicht unterbrochen. Warten auf ein neues Bild.",
+                    "Warten auf das erste Kartenbild", "Warten auf die Karte im Spiel"},
+            {"Companion in pausa. Torna al gioco.", "In attesa dei dati di gioco", "Cambio della vista della mappa\u2026",
+                    "In attesa di un\u2019immagine della nuova mappa", "Tempo scaduto per il cambio di mappa. Aggiornamento della vista\u2026", "Impossibile cambiare mappa. Aggiornamento della vista\u2026",
+                    "Aggiornamento della vista della mappa\u2026", "Ultima immagine della mappa", "Visualizzazione interrotta. In attesa di una nuova immagine.",
+                    "In attesa della prima immagine della mappa", "In attesa della mappa di gioco"},
+            {"\u30b3\u30f3\u30d1\u30cb\u30aa\u30f3\u306f\u4e00\u6642\u505c\u6b62\u4e2d\u3067\u3059\u3002\u30b2\u30fc\u30e0\u306b\u623b\u3063\u3066\u304f\u3060\u3055\u3044\u3002", "\u30b2\u30fc\u30e0\u30c7\u30fc\u30bf\u3092\u5f85\u3063\u3066\u3044\u307e\u3059", "\u30de\u30c3\u30d7\u306e\u8868\u793a\u3092\u5207\u308a\u66ff\u3048\u3066\u3044\u307e\u3059\u2026",
+                    "\u5207\u308a\u66ff\u3048\u5f8c\u306e\u30de\u30c3\u30d7\u753b\u50cf\u3092\u5f85\u3063\u3066\u3044\u307e\u3059", "\u30de\u30c3\u30d7\u306e\u5207\u308a\u66ff\u3048\u304c\u30bf\u30a4\u30e0\u30a2\u30a6\u30c8\u3057\u307e\u3057\u305f\u3002\u8868\u793a\u3092\u66f4\u65b0\u3057\u3066\u3044\u307e\u3059\u2026", "\u30de\u30c3\u30d7\u3092\u5207\u308a\u66ff\u3048\u3089\u308c\u307e\u305b\u3093\u3002\u8868\u793a\u3092\u66f4\u65b0\u3057\u3066\u3044\u307e\u3059\u2026",
+                    "\u30de\u30c3\u30d7\u306e\u8868\u793a\u3092\u66f4\u65b0\u3057\u3066\u3044\u307e\u3059\u2026", "\u6700\u5f8c\u306b\u53d6\u5f97\u3057\u305f\u30de\u30c3\u30d7\u753b\u50cf\u3092\u8868\u793a\u3057\u3066\u3044\u307e\u3059", "\u30de\u30c3\u30d7\u306e\u8868\u793a\u304c\u4e2d\u65ad\u3055\u308c\u307e\u3057\u305f\u3002\u65b0\u3057\u3044\u753b\u50cf\u3092\u5f85\u3063\u3066\u3044\u307e\u3059\u3002",
+                    "\u6700\u521d\u306e\u30de\u30c3\u30d7\u753b\u50cf\u3092\u5f85\u3063\u3066\u3044\u307e\u3059", "\u30b2\u30fc\u30e0\u5185\u306e\u30de\u30c3\u30d7\u3092\u5f85\u3063\u3066\u3044\u307e\u3059"},
+    };
+
+    String mapFeed(MapFeed state) {
+        return MAP_FEED[ordinal()][state.ordinal()];
+    }
+
     enum CameraFeed { GAME_VIEW, PAUSED, WAITING, UNAVAILABLE, TIMEOUT, INTERRUPTED }
 
     private static final String[][] CAMERA_FEED = {

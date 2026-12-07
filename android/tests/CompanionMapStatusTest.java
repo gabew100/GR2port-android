@@ -79,13 +79,17 @@ public class CompanionMapStatusTest {
         open(false);
     }
     private void open(boolean qa) {
+        open(qa, 1);
+    }
+    private void open(boolean qa, int language) {
         if (p != null) p.onStop();
         Context c = new ContextWrapper(RuntimeEnvironment.getApplication()) {
             @Override public String getPackageName() {
                 return qa ? "org.gr2port.android.companionqa" : "org.gr2port.android";
             }
         };
-        p = new CompanionPresentation(c, c.getSystemService(DisplayManager.class).getDisplay(0), 0);
+        p = new CompanionPresentation(c, c.getSystemService(DisplayManager.class).getDisplay(0),
+                CompanionViewState.DEFAULT, language);
         p.onCreate(null);
     }
     @After public void finish() { p.onStop(); }
@@ -127,6 +131,27 @@ public class CompanionMapStatusTest {
         set("nativeMapRequest", 7L);
         frame(7L, 100L, 100L);
         assertEquals(View.GONE, status().getVisibility());
+    }
+
+    @Test public void frenchMapStatusKeepsPauseWaitingAndTimeoutDistinct() throws Exception {
+        open(false, 2);
+        says("En attente des donn\u00e9es du jeu");
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, status().getAccessibilityLiveRegion());
+        p.onStart();
+        p.setActivityForeground(true);
+        enterMap();
+        says("En attente de la premi\u00e8re image de la carte");
+        firstFrame();
+        p.setActivityForeground(false);
+        says("Compagnon en pause. Revenez au jeu.");
+        p.setActivityForeground(true);
+        says("En attente de la premi\u00e8re image de la carte");
+        set("mapTransitionRequest", 44L);
+        set("mapTransitionDeadline", 200L);
+        refresh();
+        says("Changement de vue de la carte\u2026");
+        tick(200L);
+        says("Le changement de carte n\u2019a pas abouti \u00e0 temps. Actualisation de la vue\u2026");
     }
 
     @Test public void heldBrowseIsNotAnOrdinaryBuildControlOrInference() throws Exception {
